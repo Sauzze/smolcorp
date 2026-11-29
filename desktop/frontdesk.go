@@ -60,6 +60,9 @@ type Hire struct {
 	TmuxPane        int    `json:"tmuxPane,omitempty"`
 	TmuxPaneStarted int64  `json:"tmuxPaneStarted,omitempty"`
 	Unguarded       string `json:"unguarded,omitempty"`
+	// TmuxPaneID is the pane the start TmuxPane records made, as its tmux named it (%0): the one tab the prune asks that
+	// process about (deskPaneRuns, FXDESKPRUNER1). Written with TmuxPane.
+	TmuxPaneID string `json:"tmuxPaneID,omitempty"`
 	// Sandboxed: its last start was in its sandbox, its server checked as TmuxServer says (SA-X13). A desk started
 	// before this version, while the sandbox was off, or anywhere else has it false, and keeps that tag until it starts
 	// again (inSandbox, sandboxswitch.go). Written only when true.
@@ -91,6 +94,19 @@ type Hire struct {
 	// (SA-X8), the one Hand back brings back there and then takes away. Set only by Take over, in the same save as
 	// the copy's place, and cleared with it: never told from where a transcript is (RT126SAX9R2 F2).
 	T3Copied bool `json:"t3Copied,omitempty"`
+	// T3LetGo: a Hand back let it go from T3 Code but couldn't resume it, as it has no Claude folder of its own
+	// (t3LetGoUnresumed). Set only by that Hand back, and cleared by a Take over and by a Hand back that resumes it:
+	// no state a Take over leaves on record, stopped anywhere, is ever taken for it (RT126GMRES-AGENTMODER3 N1).
+	T3LetGo bool `json:"t3LetGo,omitempty"`
+	// The core's records of its desk's conversations (DSGMRESUME §3.3, hiresessions.go), each written by the core alone
+	// and never by editHire. Session is its last session, from a SessionStart its own key sent whose transcript is in
+	// its own Claude folder, never the one it was resumed from. ResumedFrom is the conversation its first start carried
+	// on, saved before that start. Sessions is every id its key ever named, wherever its transcript was, never one taken
+	// out again (RT126GMRESUMEDR1 N4): what keeps a desk's conversation from being offered as the owner's. By id with a
+	// comma between: text, so a row stays comparable.
+	Session     string `json:"session,omitempty"`
+	ResumedFrom string `json:"resumedFrom,omitempty"`
+	Sessions    string `json:"sessions,omitempty"`
 	// Scope: a General Manager the owner hired held to one project (gmscope.go), as the full path of that
 	// project; written only when set. Go only: the Mac's Swift engine has no scope (M7).
 	Scope string `json:"scope,omitempty"`
@@ -413,9 +429,15 @@ func editHire(path string, body []byte, session func(Hire) deskLook) (Hire, *ref
 		if json.Unmarshal(v, &text) != nil || !slices.Contains(hireStates, text) {
 			return Hire{}, &refusal{http.StatusBadRequest, "State is one of " + strings.Join(hireStates, ", ") + "."}
 		}
+		// Never while a Take over holds it, whatever its row says yet, as Setup's fire refuses (fireEngineHireSaid): a
+		// row a Take over is still writing isn't one to mark gone (RT126GMRES-AGENTMODER3 N1).
+		if (text == "fired" || text == "failed") && isOpen(file.hires[i]) && t3TakingOver(id) {
+			return Hire{}, &refusal{http.StatusConflict, t3BeingTakenOver(file.hires[i])}
+		}
 		// A hire taken over (in T3 Code, or waiting for Hand back) is handed back first, as a fire is refused: marked
-		// gone, Hand back would never be offered again and T3 Code's project would stay (RM5c2 N2).
-		if (text == "fired" || text == "failed") && isOpen(file.hires[i]) && file.hires[i].T3Session != "" {
+		// gone, Hand back would never be offered again and T3 Code's project would stay (RM5c2 N2). One Hand back let go
+		// from T3 Code but couldn't resume (t3LetGoUnresumed) has nothing of T3 Code's left: Hand back says to fire it.
+		if (text == "fired" || text == "failed") && isOpen(file.hires[i]) && file.hires[i].T3Session != "" && !t3LetGoUnresumed(file.hires[i]) {
 			return Hire{}, &refusal{http.StatusConflict, calledHire(file.hires[i]) + " was taken over in T3 Code: hand it back first, then mark it " + text + "."}
 		}
 		// Again under the lock: a start under way now, or a row the look didn't find open and ended, is never marked
@@ -684,6 +706,14 @@ func (rt *router) team(w http.ResponseWriter) {
 	now := float64(time.Now().UnixMilli())
 	rows := teamRows(file.hires, file.hookKeys, live, now, statusLine)
 	nameRows(rows, file.hires, live, names)
+	// A desk whose hook dropped events says so, and why (hookdrop.go).
+	for _, row := range rows {
+		if id, _ := row["id"].(string); id != "" && row["registered"] != false {
+			if text := rt.deck.hookDropText(id); text != "" {
+				row["hookDropped"] = text
+			}
+		}
+	}
 	if byHand != "" && !file.gmIsHired() {
 		for _, row := range rows {
 			if row["registered"] == false && row["sessionId"] == byHand {

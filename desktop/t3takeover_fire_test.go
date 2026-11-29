@@ -86,11 +86,13 @@ func TestT3ARegistryEditDoesntMarkAHireTakenOverGone(t *testing.T) {
 // own name (so the next start's sweep knows a left one for a resume), and gives tmux's socket for Hand back's
 // checked save rather than writing the registry itself.
 func TestT3TheResumeNamesItsScriptAndGivesItsSocket(t *testing.T) {
+	resumeClaude(t, "2.1.332 (Claude Code)") // Hand back goes on only on a Claude Code that keeps a held call from running (FXREALROWS)
 	d, r, hire := hiredForFire(t, "")
 	// Its tmux server gone, its socket with it.
 	r.tmux.up = false
 	_ = os.Remove(hire.TmuxSocket)
 	before := registered(t)[0]
+	transcript := handBackSession(t, hire, "")
 	resumed, err := d.t3ResumeInTmux(hire, t3TakeOverSession, nil)
 	if err != nil || resumed.Socket == "" || !r.tmux.up {
 		t.Fatalf("%+v %v", resumed, err)
@@ -99,8 +101,10 @@ func TestT3TheResumeNamesItsScriptAndGivesItsSocket(t *testing.T) {
 	if scripts, _ := filepath.Glob(filepath.Join(hireFolder(supportDir, hire.ID), "*.sh")); len(scripts) != 0 {
 		t.Errorf("resume scripts: %q", scripts)
 	}
+	// It goes on from a checked copy of its session, forked (FXGMRES-AGENTMODER1 N2).
+	copy, _ := ownCopyIn(t, filepath.Dir(transcript), t3TakeOverSession)
 	plan, ok := issuedPlan(hire.ID)
-	if !ok || !strings.Contains(strings.Join(plan.Words, " "), t3TakeOverSession) {
+	if !ok || !strings.Contains(strings.Join(plan.Words, " "), "--resume "+copy+" --fork-session") {
 		t.Errorf("its ticket: %v %q", ok, plan.Words)
 	}
 	key := plan.Changes[slices.IndexFunc(plan.Changes, func(c envChange) bool { return c.Name == hireKeyEnvironment })].Value

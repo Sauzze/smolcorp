@@ -65,9 +65,13 @@ func (d *Deck) gmHire(w http.ResponseWriter, r *request) {
 	}
 	// A role that isn't there is said first, before anything else is looked at, as the Mac's hireRequest.
 	d.mu.Lock()
-	known := slices.ContainsFunc(d.config.Roles, func(r Role) bool { return r.ID == role })
+	var hired Role
+	i := slices.IndexFunc(d.config.Roles, func(r Role) bool { return r.ID == role })
+	if i >= 0 {
+		hired = d.config.Roles[i]
+	}
 	d.mu.Unlock()
-	if !known {
+	if i < 0 {
 		reply(http.StatusNotFound, "That role isn't there any more. Pick another.")
 		return
 	}
@@ -156,6 +160,26 @@ func (d *Deck) gmHire(w http.ResponseWriter, r *request) {
 		return
 	}
 	named = strings.Trim(named, " \t")
+	// A conversation to carry on (gmhireresume.go), read by the one key the hire reads: a body that names it in any
+	// other spelling encoding/json would take for it ("Resume", "reſume") is refused, never read as a fresh hire.
+	if body["resume"] == nil && namesResume(body) {
+		reply(http.StatusBadRequest, `Name the conversation to keep as "resume".`)
+		return
+	}
+	if t3 && body["resume"] != nil {
+		reply(http.StatusConflict, resumeHireRefusal(hired, true, false))
+		return
+	}
+	asker, by := actorOf(r.caller), ""
+	if r.caller == callerGM {
+		by = gmTokenTag(r.Header.Get(gmTokenHeader))
+	}
+	source, grant, status, why := d.gmHireResume(asker, by, body["resume"], hired, folder, named, nickname)
+	if status != 0 {
+		reply(status, why)
+		return
+	}
+	defer source.Close() // the engine closes it once copied; this, on every other way out
 	if t3 {
 		// T3 Code works on its own account: what was named is kept for its own refusal, as setup's hire does.
 		d.gmHireIntoT3(w, setupHire{Role: role, Folder: folder, Floor: int(floor), Answers: []string{}, Worktree: true, T3: true,
@@ -165,10 +189,22 @@ func (d *Deck) gmHire(w http.ResponseWriter, r *request) {
 	seat := -1
 	// Where it works, as this hire alone set it (hireSpec.placed): an owner's hire made meanwhile doesn't change it.
 	var place hiredPlace
+	asked := verdict{kind: verdictRefuse} // until the owner is asked (hireSpec.asked)
 	// The account goes to hireWith, which asks which with more than one saved (as the Mac's route), and finds
 	// its folder; a GM held to one project has its own filled in (gmScopeRefusal).
 	if status, text := d.hireWith(hireSpec{roleID: role, floor: int(floor), fromSetup: true, folder: folder, fenced: true, seat: &seat,
-		account: named, task: briefTask(task), model: model, nickname: nickname, held: r.heldTo, placed: &place}); status != http.StatusNoContent {
+		account: named, task: briefTask(task), model: model, nickname: nickname, held: r.heldTo, placed: &place,
+		resume: source, grant: grant, asker: asker, asked: &asked}); status != http.StatusNoContent {
+		// Waiting for the owner: the GM is told the ask's id and its brief, never what the owner is shown.
+		if asked.kind == verdictAskOwner {
+			writeJSON(w, http.StatusForbidden, map[string]any{"error": text, "waitsForOwner": true, "ask": asked.ask, "brief": asked.brief})
+			return
+		}
+		// A yes is used once, and this try used it: the next asks the owner again (RT126GMRES-R6A O3). Never said to the
+		// owner's own page, which gave no yes: its pick is its act (RT126GMRES-R6B O2).
+		if grant != nil && asked.allowed() && asker.kind() != "page" {
+			text += " The owner's yes went with this try, so trying again asks them again."
+		}
 		reply(status, text)
 		return
 	}

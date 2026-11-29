@@ -72,6 +72,13 @@ func RunCore(args []string, in io.Reader, out, errs io.Writer) int {
 	}
 	recordPid()
 	defer forgetPid()
+	// The office on 7710 says so in its folder, its port alone, as every office does (officeproof.go): a command naming
+	// this folder for another port then sends nothing there. A test copy's core (another port) writes none. A first
+	// record it can't write stops it (RT126CLISUPPORTR3 O1).
+	if err := recordOfficeProof(true); err != nil {
+		fmt.Fprintln(errs, "smolcorp core:", err)
+		return 1
+	}
 	host = bridge
 	// Hires' windows open in Terminal, iTerm2 or Ghostty, through the app.
 	useMacOpeners(bridge)
@@ -391,7 +398,7 @@ func answerShell(deck *Deck, line []byte) shellAnswer {
 		// Only what the app's menus open setup at.
 		switch request.Then {
 		case "", "pair", "unpair", "viewer", "guide":
-			answer.Link = deck.setupLink(request.Then)
+			answer.Link = deck.shellSetupLink(request.Then)
 		default:
 			answer.Error = "unknown page"
 		}

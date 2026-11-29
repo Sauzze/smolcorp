@@ -22,6 +22,9 @@ import (
 //
 //	smolcorp gm login                  ask, then start `claude` here as the GM
 //	smolcorp gm login -- <command…>    ask, then start that command instead
+//	smolcorp gm login --tmux <session> [-- <command…>]
+//	                                   the same, in a new detached tmux session of yours (`smolcorp tmux`), whose code
+//	                                   you see by attaching to it: nothing is allowed for you
 //
 // AskForKey is the asking itself, which `smolcorp demo` uses too (desktop/demooffice.go).
 
@@ -124,9 +127,21 @@ func AskForKey(env Env, kind, folder string, out io.Writer) (string, error) {
 	return "", &Error{Code: exitApp, Msg: "no answer in time. Run this again when you're at Smolcorp's window."}
 }
 
-// runLogin is `smolcorp gm login [-- command…]`.
+// LoginInTmux starts `smolcorp gm login -- command…` in a new detached tmux session of the owner's called session,
+// through `smolcorp tmux` (desktop/ownertmux.go), and says where to see its code: its exit status. cmd/smolcorp puts it
+// here, as this package can't import desktop. Unset, --tmux starts nothing.
+var LoginInTmux func(session string, command []string, stdout, stderr io.Writer) int
+
+// runLogin is `smolcorp gm login [--tmux <session>] [-- command…]`.
 func runLogin(args []string, env Env, stdout, stderr io.Writer) int {
 	command := gmLoginCommand
+	session := ""
+	if len(args) > 0 && args[0] == "--tmux" {
+		if len(args) < 2 || args[1] == "" || strings.HasPrefix(args[1], "-") {
+			return usageError(stderr, "--tmux takes the name of the tmux session to start the login in")
+		}
+		session, args = args[1], args[2:]
+	}
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
 	}
@@ -138,6 +153,16 @@ func runLogin(args []string, env Env, stdout, stderr io.Writer) int {
 	}
 	if strings.TrimSpace(env.Getenv(tokenEnv)) != "" {
 		return finish(&Error{Code: exitUsage, Msg: "$" + tokenEnv + " is set already: this is a GM's environment. Start a new terminal for login."}, stderr)
+	}
+	if session != "" {
+		if strings.TrimSpace(env.Getenv(hireKeyEnv)) != "" {
+			return finish(&Error{Code: exitApp, Msg: "a hire can't ask for a key: only you can, in your own terminal."}, stderr)
+		}
+		if LoginInTmux == nil {
+			return finish(&Error{Code: exitApp, Msg: "this smolcorp has no tmux of its own to start the login in."}, stderr)
+		}
+		// The login itself, in the session, finds and checks the program, asks, and waits for your Allow.
+		return LoginInTmux(session, command, stdout, stderr)
 	}
 	program, err := exec.LookPath(command[0])
 	if err != nil {

@@ -40,6 +40,10 @@ func prOpenURL(badge *PRBadge, repo string) string {
 // itself (deskReadsIn, the hire's checked accessors), so a worktree moved or replaced since its hire has git and gh
 // run nowhere (FXGMHIRENOGIT126R8's found 1, FXCOREWORKTREES126).
 func (d *Deck) deskPROpen(id string) (int, any) {
+	// A test copy never brings the owner's browser forward (RTCH N1), whoever clicks: before anything is read.
+	if why := testCopyKeepsAway(testCopyKeepsBrowser); why != "" {
+		return http.StatusConflict, why
+	}
 	desks := currentHookDesks()
 	d.mu.Lock()
 	s := d.sessions.Get(id)

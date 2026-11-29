@@ -12,8 +12,8 @@ import (
 // FXPOLISHA (RT126FIXREVIEW-DORMANTOFF's O1): the three gates no row pinned (its mutants M10, M11 and M12), each with
 // its switch on as the control.
 
-// M10: no photo sweep starts with the deck while photos are off: a photo in a gone desk's folder stays. With them on,
-// the sweep takes it.
+// M10: no photo sweep starts with the deck while photos are off (turned off here: on since 1.26.2): a photo in a gone
+// desk's folder stays. With them on, as in this version, the sweep takes it.
 func TestNoPhotoSweepStartsWhilePhotosAreOff(t *testing.T) {
 	was := photoSweepEvery
 	photoSweepEvery = 10 * time.Millisecond
@@ -25,8 +25,8 @@ func TestNoPhotoSweepStartsWhilePhotosAreOff(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			isolate(t)
-			if on {
-				turnOn(t, &photoOn)
+			if !on {
+				turnOff(t, &photoOn)
 			}
 			d := startDeck(t)
 			folder := strings.Repeat("ab", 16)
@@ -38,7 +38,7 @@ func TestNoPhotoSweepStartsWhilePhotosAreOff(t *testing.T) {
 				t.Fatal(err)
 			}
 			d.mu.Lock()
-			d.photoDesks = map[string]string{"a-gone-desk": folder}
+			d.staged = map[string]*stagedPhoto{strings.Repeat("cd", 16): {session: "a-gone-desk", folder: folder, name: photoPrefix + "1.png", at: time.Now()}}
 			d.mu.Unlock()
 			deadline := time.Now().Add(2 * time.Second)
 			for time.Now().Before(deadline) {
@@ -70,10 +70,12 @@ func TestTheHireQueueTakesNoNightApprovalWhileTheNightShiftIsOff(t *testing.T) {
 	}
 }
 
-// M12 and O2: GET /grants's refusal, while spend asks are off, says who reads the list, truly on a Mac too, where the
-// office's window reads it as well; it names no ask for a command.
+// M12 and O2: GET /grants's refusal, while no ask is made (spend asks and resume asks off), says who reads the list,
+// truly on a Mac too, where the office's window reads it as well; it names no ask for a command. With resume asks on,
+// as this version ships, it says where the owner's asks show (RT126GMRESUMEDR1 O6).
 func TestTheGrantsListsRefusalSaysWhoReadsItWhileSpendAsksAreOff(t *testing.T) {
 	d, phoneKey := probeDeck(t)
+	turnOff(t, &resumeAsksOn)
 	for caller, want := range map[string]string{
 		"browser-mac-app": "Only your paired phone, over Tailscale's HTTPS address, and the office's window on your Mac read this.",
 		"browser":         "Only your paired phone, over Tailscale's HTTPS address, reads this.",
@@ -81,6 +83,15 @@ func TestTheGrantsListsRefusalSaysWhoReadsItWhileSpendAsksAreOff(t *testing.T) {
 		status, body := probeRoute(t, d, "GET", "/grants", phoneKey, ownerCall(caller))
 		if status != http.StatusForbidden || !strings.Contains(body, want) || strings.Contains(body, "asks") {
 			t.Errorf("GET /grants as %s: %d %q, want 403 and %q", caller, status, body, want)
+		}
+	}
+	resumeAsksOn = true
+	for caller, want := range map[string]string{
+		"browser-mac-app": "Your asks show in the office's window on your Mac, on the setup page, and on your paired phone over Tailscale's HTTPS address.",
+		"browser":         "Your asks show on the setup page and on your paired phone over Tailscale's HTTPS address.",
+	} {
+		if status, body := probeRoute(t, d, "GET", "/grants", phoneKey, ownerCall(caller)); status != http.StatusForbidden || !strings.Contains(body, want) {
+			t.Errorf("GET /grants as %s with resume asks on: %d %q, want 403 and %q", caller, status, body, want)
 		}
 	}
 }

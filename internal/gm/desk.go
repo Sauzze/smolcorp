@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -24,14 +25,18 @@ const T3HireRefusal = "The General Manager can't hire into T3 Code. Only you can
 // HireOptions is what `gm hire` asks for. Empty fields are left out of the request.
 type HireOptions struct {
 	Role, Folder, Account, Model, Nickname, Task string
-	Floor                                        int // -1: not given
-	Worktree, APIKey                             bool
+	// Resume is a conversation of the owner's for the hire to carry on, by its id, or "last": the owner is asked first.
+	Resume   string
+	Floor    int // -1: not given
+	Worktree bool
+	APIKey   bool
 }
 
 // body is the request as POST /setup/gm/hire takes it.
 func (o HireOptions) body() map[string]any {
 	m := map[string]any{"role": o.Role}
-	for k, v := range map[string]string{"folder": o.Folder, "account": o.Account, "model": o.Model, "nickname": o.Nickname, "task": o.Task} {
+	for k, v := range map[string]string{"folder": o.Folder, "account": o.Account, "model": o.Model, "nickname": o.Nickname, "task": o.Task,
+		"resume": o.Resume} {
 		if v != "" {
 			m[k] = v
 		}
@@ -51,6 +56,47 @@ func (o HireOptions) body() map[string]any {
 // Hire asks the app to hire; raw is its answer as served.
 func Hire(c *Client, o HireOptions) ([]byte, error) {
 	return c.Post("/setup/gm/hire", nil, o.body())
+}
+
+// The wait for the owner's OK to a hire that carries on one of their conversations (`gm hire --resume … --wait S`):
+// at most resumeWaitMost, asking again every resumeWaitEvery, which is longer than a hire's cooldown, so a retry is
+// never refused for it. Without --wait, the command answers at once. Vars, for the tests.
+var (
+	resumeWaitMost  = 90 * time.Second
+	resumeWaitEvery = 10 * time.Second
+	resumeSleep     = time.Sleep
+)
+
+// ownersAsk is the ask a refused hire waits on (its id and what the GM is told of it), when the app says it waits for
+// the owner's OK.
+func ownersAsk(err error) (id, brief string, waits bool) {
+	var e *Error
+	var a struct {
+		Waits bool   `json:"waitsForOwner"`
+		Ask   string `json:"ask"`
+		Brief string `json:"brief"`
+	}
+	if !errors.As(err, &e) || e.Status != 403 || json.Unmarshal(e.Answer, &a) != nil || !a.Waits {
+		return "", "", false
+	}
+	return a.Ask, a.Brief, true
+}
+
+// hireWaiting is Hire for a hire that may wait for the owner's OK: asked again every resumeWaitEvery while the app says
+// it waits, for wait at most, then said in words that name the ask, so the GM can run the same command again.
+func hireWaiting(c *Client, o HireOptions, wait time.Duration) ([]byte, error) {
+	for waited := time.Duration(0); ; waited += resumeWaitEvery {
+		raw, err := Hire(c, o)
+		id, brief, waits := ownersAsk(err)
+		if !waits {
+			return raw, err
+		}
+		if waited+resumeWaitEvery > wait {
+			return nil, &Error{Code: exitApp, Status: 403, Msg: fmt.Sprintf("Waiting for the owner's OK in Setup or on their phone (ask %s): %s "+
+				"Run the same command again once they've answered.", oneLine(id), oneLine(brief))}
+		}
+		resumeSleep(resumeWaitEvery)
+	}
 }
 
 // resolveHire turns what was typed into a hire's id: an id as it is, else the
@@ -212,6 +258,7 @@ func runDesk(cmd string, args []string, env Env, stdout, stderr io.Writer) int {
 	o := HireOptions{Floor: -1}
 	var taskFile, text, file string
 	var force, removeWorktree, t3 bool
+	var wait int
 	switch cmd {
 	case "hire":
 		fs.StringVar(&o.Role, "role", "", "the role to hire")
@@ -227,6 +274,8 @@ func runDesk(cmd string, args []string, env Env, stdout, stderr io.Writer) int {
 		fs.BoolVar(&t3, "t3", false, "refused")
 		fs.StringVar(&o.Task, "task", "", "what to do")
 		fs.StringVar(&taskFile, "task-file", "", "a file with what to do (- for standard input)")
+		fs.StringVar(&o.Resume, "resume", "", "a conversation of the owner's to carry on: its id, or last")
+		fs.IntVar(&wait, "wait", 0, "seconds to wait for the owner's OK")
 	case "brief":
 		fs.StringVar(&text, "text", "", "the brief")
 		fs.StringVar(&file, "file", "", "a file with the brief (- for standard input)")
@@ -271,6 +320,12 @@ func runDesk(cmd string, args []string, env Env, stdout, stderr io.Writer) int {
 		if len([]rune(o.Task)) > maxTaskChars {
 			return usageError(stderr, fmt.Sprintf("the task is at most %d characters", maxTaskChars))
 		}
+		if wait < 0 || time.Duration(wait)*time.Second > resumeWaitMost {
+			return usageError(stderr, fmt.Sprintf("--wait is 0 to %d seconds", int(resumeWaitMost/time.Second)))
+		}
+		if wait > 0 && strings.TrimSpace(o.Resume) == "" {
+			return usageError(stderr, "--wait goes with --resume")
+		}
 	case "brief":
 		if (text == "") == (file == "") {
 			return usageError(stderr, "brief needs --text or --file, one of them")
@@ -302,7 +357,7 @@ func runDesk(cmd string, args []string, env Env, stdout, stderr io.Writer) int {
 		}), stderr)
 	}
 	if cmd == "hire" {
-		raw, err := Hire(c, o)
+		raw, err := hireWaiting(c, o, time.Duration(wait)*time.Second)
 		return finish(show(err, *asJSON, stdout, raw, func() error {
 			_, err := fmt.Fprintf(stdout, "Hired a %s.%s%s\n", oneLine(o.Role), deskNote(raw), worksNote(raw))
 			return err

@@ -588,6 +588,39 @@ func markRespawned(run tmuxRunner) {
 	}
 }
 
+// deskPaneRuns is whether pane on socket is a desk's own start pane that still runs the process its start made: the
+// pid its row records is there, and started when the row says (paneRespawned's check). A kernel lookup, no tmux: when
+// its tmux fails to answer under load, or its guard refuses, the desk's own agent says whether it's still there
+// (FXDESKPRUNE). known is false when there's nothing to tell by: not a desk's socket, another pane on it, or nothing
+// recorded. The row is found as tmuxFor finds it: a sandboxed desk's by its id, an older desk's by its socket's name.
+func deskPaneRuns(socket, pane string) (runs, known bool) {
+	var h Hire
+	var ok bool
+	if id := deskSocketID(socket, testCopyPort()); id != "" {
+		for _, r := range readRegistry(registryPath(), false).hires {
+			if r.ID == id && r.TmuxSocket != "" && sameSocket(r.TmuxSocket, socket) {
+				h, ok = r, true
+				break
+			}
+		}
+	} else {
+		h, ok = engineHireAt(socket)
+	}
+	if !ok || h.TmuxPane <= 1 || h.TmuxPaneStarted == 0 || pane == "" || pane != deskStartPane(h) {
+		return false, false
+	}
+	return !processGone(h.TmuxPane) && paneStartedAt(h.TmuxPane) == h.TmuxPaneStarted, true
+}
+
+// deskStartPane is the pane desk h's start made: as its row records it, or, for a sandboxed desk started before rows
+// recorded it, %0, its server's first (a sandboxed desk's server is new at each start: makeDeskSocketFolder).
+func deskStartPane(h Hire) string {
+	if h.TmuxPaneID == "" && deskSocketID(h.TmuxSocket, testCopyPort()) != "" {
+		return "%0"
+	}
+	return h.TmuxPaneID
+}
+
 // markRespawnedDesks is markRespawned with the engine's tmux.
 func (d *Deck) markRespawnedDesks() {
 	d.mu.Lock()
@@ -597,9 +630,12 @@ func (d *Deck) markRespawnedDesks() {
 }
 
 // alive says whether the session is there; known is false when tmux couldn't
-// be asked. No server at all (the hire's ended) is a no.
+// be asked, or its guard refused the call. No server at all (the hire's ended) is a no.
 func (h *hireTmux) alive() (alive, known bool) {
 	_, status, ran := h.run(h.command("has-session", "-t", "="+hireSession))
+	if ran && (status == tmuxGuardRefused || status == tmuxGuardPeer) {
+		return false, false // its guard refused the call: tmux said nothing of the session (FXDESKPRUNER1)
+	}
 	return ran && status == 0, ran
 }
 

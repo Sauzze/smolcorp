@@ -242,18 +242,25 @@ func (d *Deck) t3Entry(s *Session, h Hire) map[string]any {
 // moves into such a worktree stays as it was. So a terminal you open in a T3 hire's worktree has no desk until the
 // hire is let go. Only a worktree where hires' are made counts (t3InHiresFolder). With the lock held.
 func (d *Deck) isT3HiresOwn(event map[string]any, startedIn string) bool {
+	return d.t3HireOwning(event, startedIn) != ""
+}
+
+// t3HireOwning is the hire in T3 Code whose own Claude Code a hook event is (isT3HiresOwn), by its id, or "": the
+// core's records keep its conversations in that hire's row (hiresessions.go). With the lock held.
+func (d *Deck) t3HireOwning(event map[string]any, startedIn string) string {
 	id, _ := event["session_id"].(string)
 	if id == "" || d.sessions.Get(id) != nil || d.sessions.WasDropped(id) {
-		return false
+		return ""
 	}
-	var worktrees []string
+	type worktree struct{ place, hire string }
+	var worktrees []worktree
 	for _, h := range d.t3Desks.registryHires() {
 		if h.Engine == t3Engine && isOpen(h) && t3InHiresFolder(h, d.worktreesFolder(d.engine.worktrees())) {
-			worktrees = append(worktrees, h.Worktree.storedOnly(), plainPath(h.Worktree.storedOnly())) // compared only
+			worktrees = append(worktrees, worktree{h.Worktree.storedOnly(), h.ID}, worktree{plainPath(h.Worktree.storedOnly()), h.ID}) // compared only
 		}
 	}
 	if len(worktrees) == 0 {
-		return false
+		return ""
 	}
 	cwd, _ := event["cwd"].(string)
 	for _, place := range []string{startedIn, cwd} {
@@ -261,12 +268,12 @@ func (d *Deck) isT3HiresOwn(event map[string]any, startedIn string) bool {
 			continue
 		}
 		for _, p := range []string{place, plainPath(place)} {
-			if slices.ContainsFunc(worktrees, func(w string) bool { return inFolder(p, w) }) {
-				return true
+			if i := slices.IndexFunc(worktrees, func(w worktree) bool { return inFolder(p, w.place) }); i >= 0 {
+				return worktrees[i].hire
 			}
 		}
 	}
-	return false
+	return ""
 }
 
 // keepT3Seats keeps where each hire in T3 Code sits now in the registry, so it sits there again after a restart.

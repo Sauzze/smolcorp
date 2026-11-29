@@ -69,6 +69,10 @@ type deskAt struct {
 	// Tree is the worktree the desk was hired with, as its record keeps it (resolved at its hire), and TreeRepo the
 	// repo it is a worktree of: "" for a desk with none. Its start checks the tree is still that folder (deskTreeWords).
 	Tree, TreeRepo string
+	// Start is, for a desk with a worktree hired into a folder below its repo's top, the folder below Tree it starts in
+	// (startBelow), as its record spells it: its Policy holds it and each folder up to the tree (FXSTARTBELOW). "" for
+	// one that starts at its tree, and for a desk with none.
+	Start string
 	// CheckPlaced is set for a desk working in the folder it was hired into (Root: no worktree, no GM workspace): its
 	// start checks Root still resolves to Placed, that folder as resolved at its hire (Hire.FolderResolved), or, for a
 	// row from before that was kept (PlacedBefore), as deskPlacedWords rules (FXGMHIRENOGIT126R4, R10).
@@ -645,6 +649,9 @@ func deskAtOf(h Hire, socket string, accounts []claudeProfile, o engineOptions) 
 	if tree != "" && h.Repo != "" {
 		d.Root, d.Checkout = tree, h.Repo
 		d.Tree, d.TreeRepo = tree, h.Repo
+		if start := startBelow(tree, folder, h.Repo); start != tree {
+			d.Start = start
+		}
 	}
 	if h.Repo != "" {
 		d.Hires = legacyHiresFolder(h.Repo)
@@ -770,6 +777,8 @@ func deskPlacesOf(d deskAt, own string) (sandbox.Places, error) {
 	// tmux's own folder (FXTMUXDIR), spelled as the kernel checks it even before tmux has made it: its parent resolved.
 	tmux := tmuxSocketFolder()
 	pl.TmuxFolder = filepath.Join(physical(filepath.Dir(tmux)), filepath.Base(tmux))
+	// Claude Code's shared temp folders (FXCLAUDETMP): the desk's own Claude Code keeps its files in its own (desktemp.go).
+	pl.ClaudeTemps = claudeSharedTemps(os.Getenv)
 	if testCopyPort() != 0 {
 		// A test copy's desks are denied the owner's own folder with no exception.
 		if real := realSupportDir(); real != "" {
@@ -779,6 +788,7 @@ func deskPlacesOf(d deskAt, own string) (sandbox.Places, error) {
 	if d.Checkout != "" {
 		pl.Checkout = physical(d.Checkout)
 	}
+	pl.Starts = deskStartsBelow(d, root)
 	if d.Hires != "" {
 		pl.HiresFolder = physical(d.Hires)
 	}
@@ -871,6 +881,22 @@ func deskPlacesOf(d deskAt, own string) (sandbox.Places, error) {
 	slices.Sort(pl.GitNamed)
 	pl.GitNamed = slices.Compact(pl.GitNamed)
 	return pl, nil
+}
+
+// deskStartsBelow are the folder desk d starts in below its tree, root as its Places spell it (FXSTARTBELOW): by name
+// below root, as the core starts it there, and as that resolves when it resolves elsewhere (a link in the repo), for
+// Claude Code reads its settings from the folder it finds itself in. None for a desk that starts at its tree.
+func deskStartsBelow(d deskAt, root string) []string {
+	rest, err := filepath.Rel(d.Tree, d.Start)
+	if d.Start == "" || err != nil || rest == "." || !filepath.IsLocal(rest) {
+		return nil
+	}
+	byName := filepath.Join(root, rest)
+	starts := []string{byName}
+	if real, resolved := resolvedFolder(byName); resolved && real != byName {
+		starts = append(starts, real)
+	}
+	return starts
 }
 
 // deskTreeWords say why desk d, hired with a worktree of its own (d.Tree), doesn't start: on a Mac, the worktree as

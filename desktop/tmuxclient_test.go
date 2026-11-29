@@ -131,6 +131,7 @@ var tmuxPickedIn = map[string]string{
 	"tabs.go alive":                     "runs it through tmuxClient",
 	"gmtile_unix.go showTeamGrid":       "runs it through tmuxStartCall and oneShotTmux; its panes and window run smolcorp attach",
 	"attach.go attachCommand":           "runs it through tmuxClient (attachClient): the team grid's, a plain hire's",
+	"ownertmux.go ownerTmuxCommand":     "runs the bundled tmux through tmuxClient (attachClient), and the owner's own server's start through tmuxOwnerStart",
 	"gmpreflight.go tmuxAvailable":      "says which tmux this computer has",
 	"hire.go hireWays":                  "says whether there is a tmux",
 	"server.go Serve":                   "finds it early, so a login shell is asked in the background; runs nothing",
@@ -174,6 +175,9 @@ var tmuxExecSites = map[string]string{
 	"hiretmux.go hireTmuxUsing tmuxStartCall(program)":      "tmux, a desk's start on a computer with no sandbox yet",
 	"tmuxclient.go tmuxClient exec.CommandContext(program)": "tmux, a one-shot client: guarded, a clean environment, stdin /dev/null",
 	"tmuxclient.go tmuxStartCall exec.CommandContext(path)": "tmux, a start outside any sandbox, its guard off for that call alone",
+	// `smolcorp tmux` (FXTMUXHAND): the owner's own server's start, by hand, only with nothing at its socket yet.
+	"tmuxclient.go tmuxOwnerStart exec.CommandContext(program)": "tmux, the owner's own server's start by hand: its guard off for that call alone, taken out of the server first",
+	"ownertmux.go ownerTmuxCommand tmuxOwnerStart(program)":     "tmux, the owner's own server's start by hand (smolcorp tmux), only with nothing at its socket",
 	// A package the core imports, where it can run a tmux (RT126SAM7R2 D3).
 	"internal/sandbox/enter_unix.go enter syscall.Exec(e.program)": "tmux, a sandboxed desk's start or attach: smolcorp sandbox enter becomes the bundled tmux in its sandbox",
 	// A desk's start-only runner (RT126SAM7R2 B1′): every place one is named, made, kept or called. It's called by
@@ -212,6 +216,7 @@ var tmuxExecSites = map[string]string{
 	"t3deskdeck.go t3FenceSettings hireSettingsObject(hireSettingsOptions{…})":    "smolcorp's own guard tool",
 	"t3takeover_tmux.go t3ResumeInTmux writeHireSettings(hireSettingsOptions{…})": "smolcorp's own guard tool",
 	"sandboxrestart.go restartDesk writeHireSettings(hireSettingsOptions{…})":     "smolcorp's own guard tool (SA-X14's restart in the sandbox)",
+	"gmbringback.go bringBackDesk writeHireSettings(hireSettingsOptions{…})":      "smolcorp's own guard tool (R3b's bring back of the General Manager)",
 	"t3code.go t3Detect .Run(program)":                                            "T3 Code's command line",
 	"t3code.go t3Open .Run(program)":                                              "T3 Code's command line",
 	"t3code.go t3Open .Run(program) #2":                                           "T3 Code's command line",
@@ -341,9 +346,11 @@ var tmuxExecSites = map[string]string{
 	"tabs.go frontOn terminalCommand(\"ps\")":                              "ps, what runs on a terminal",
 }
 
-// tmuxExecAllowed are the sites whose program may be tmux: the helper's own and the start's own. A call of tmuxStartCall
-// may be too (by its way), and must be listed above.
+// tmuxExecAllowed are the sites whose program may be tmux: the helper's own, the start's own, and the owner's own start by
+// hand (smolcorp tmux). A call of tmuxStartCall may be too (by its way), and must be listed above.
 var tmuxExecAllowed = map[string]string{
+	"tmuxclient.go tmuxOwnerStart exec.CommandContext(program)":    "the owner's own server's start by hand: nothing at its socket, its guard off for that call alone",
+	"ownertmux.go ownerTmuxCommand tmuxOwnerStart(program)":        "the owner's own server's start by hand (smolcorp tmux): every other call of it goes through tmuxClient",
 	"tmuxclient.go tmuxClient exec.CommandContext(program)":        "the one helper",
 	"tmuxclient.go tmuxStartCall exec.CommandContext(path)":        "the one start outside a sandbox",
 	"hiretmux.go start .startOnly(h.command(args...))":             "a desk's start, through its start-only runner (onlyStarts refuses any other call)",
@@ -354,6 +361,8 @@ var tmuxExecAllowed = map[string]string{
 	"hireengine.go runManagedHire writeHireSettings(hireSettingsOptions{…})": "not a tmux: smolcorp's own guard tool",
 	// Not a tmux: the same read of tmux.sandboxed, for the restarted desk's kept folder (RT126SAL2 S1); it runs the guard tool.
 	"sandboxrestart.go restartDesk writeHireSettings(hireSettingsOptions{…})": "not a tmux: smolcorp's own guard tool",
+	// Not a tmux: the same read of tmux.sandboxed, for the brought-back GM's kept folder; it runs the guard tool.
+	"gmbringback.go bringBackDesk writeHireSettings(hireSettingsOptions{…})": "not a tmux: smolcorp's own guard tool",
 }
 
 // execStarters are the standard library's ways to start a program, by package path, each with the argument that is the

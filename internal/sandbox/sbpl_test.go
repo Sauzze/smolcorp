@@ -18,12 +18,19 @@ import (
 
 // profileSetups are the golden columns: policy_test.go's, a desk at the project, and the GM hired into the projects
 // folder, in its workspace (FXGMROOT, gmroot_test.go), a hire under it, and a hire held to its own worktree in the
-// projects folder (FXHIREPROJECTS, projects_test.go).
+// projects folder (FXHIREPROJECTS, projects_test.go), and a hire started below its place (FXSTARTBELOWR1,
+// startbelow_test.go), so its start rows are played as Seatbelt reads them too. Each names Claude Code's shared temp folder, as every desk's
+// start on a Mac does (FXCLAUDETMP), so each golden is the generation a desk's start writes (IMG1).
 func profileSetups() []setup {
 	atProject := hirePlaces(realSupport)
 	atProject.Root, atProject.Checkout, atProject.OwnWorktree = repo, "", ""
-	return append(setups(), setup{"project", atProject}, setup{"GM in the projects folder", projectsGMPlaces()},
-		setup{"hire under the GM in the projects folder", projectsHirePlaces()}, setup{"hire in the projects folder", inProjectsPlaces()})
+	all := append(setups(), setup{"project", atProject}, setup{"GM in the projects folder", projectsGMPlaces()},
+		setup{"hire under the GM in the projects folder", projectsHirePlaces()}, setup{"hire in the projects folder", inProjectsPlaces()},
+		setup{"hire started below its place", startBelowPlaces()}) // FXSTARTBELOWR1 (RT126STARTBELOW O4)
+	for i := range all {
+		all[i].pl.ClaudeTemps = []string{claudeTemp}
+	}
+	return all
 }
 
 // goldenName is a column's file in testdata.
@@ -506,7 +513,10 @@ var sbExtraPaths = []string{"$ROOT/sub/xclaude", "$ROOT/sub/.CLAUDE", "$ROOT/sub
 	"$H/.sshx/id", "$H/.ssh/id.pubx", "$H/.ssh/x.pub/inner", "$H/.ssh/KNOWN_HOSTS", "$H/.claudeXjson", "$H/.claude.jsonl",
 	"$S/hires/$ID/BRIEFmd", "$S/hires/$ID/BRIEF.md/inner", "$S/hires/$ID/a/b.md", "$S/sandbox-canary-", "$S/sandbox-canaryX1",
 	"$G/worktrees/$WT/sub/commondir", "$G/worktrees/commondir", "$G/refs/heads/MAIN", "$H/.ZSHRC", "$S/hires/$ID/claude/SETTINGS.JSON",
-	"$S/Hires/$ID/STATUS.md", "/", "/Users", "$H/Library/Application Support/AgentDeck2/x"}
+	"$S/Hires/$ID/STATUS.md", "/", "/Users", "$H/Library/Application Support/AgentDeck2/x",
+	// Where startBelowPlaces' desk starts, each folder up to its place, and what's in them (FXSTARTBELOWR1).
+	"$ROOT/sub/deeper", "$ROOT/sub/deeper/x", "$ROOT/sub/Deeper", "$ROOT/sub", "$ROOT/sub/x", "$ROOT/linked/to", "$ROOT/linked/to/x",
+	"$ROOT/linked", "$ROOT/linked/x"}
 
 // The profile, played as Seatbelt reads it, says what Decide says: for each Op, every Seatbelt operation it is checked
 // as, for every path of the Policy's table and more, in every column, a desk at the project, and the roots New refuses
@@ -563,14 +573,16 @@ func TestTheMacProfilePlayedAsSeatbeltSaysWhatDecideSays(t *testing.T) {
 // The profile is in the documented order, as policy_test.go's TestAProfileInTheDocumentedOrderSaysWhatDecideSays
 // plays it: the plain allows, the Wide denies, the exceptions, the final denies; SA-M2's defaults and what it may
 // still reach before them, and what nothing opens after. Its sections say so in its text, and each heading comes
-// once, in that order, after the header.
+// once, in that order, after the header, which comes after its generation's line (IMG1).
 func TestTheMacProfilesSectionsAreInTheDocumentedOrder(t *testing.T) {
 	profile, err := mustNew(t, hirePlaces(realSupport)).Profile(goldenServices(hirePlaces(realSupport)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(profile, ";; A desk's sandbox") || !strings.Contains(profile, "\n(version 1)\n(allow default)\n") {
-		t.Errorf("the header: %q", profile[:min(len(profile), 200)])
+	line, profile, _ := strings.Cut(profile, "\n")
+	if !strings.HasPrefix(line, "; smolcorp-profile ") || !strings.HasPrefix(profile, ";; A desk's sandbox") ||
+		!strings.Contains(profile, "\n(version 1)\n(allow default)\n") {
+		t.Errorf("the header: %q %q", line, profile[:min(len(profile), 200)])
 	}
 	last := -1
 	for _, heading := range slices.Concat([]string{"Denied by default: unix sockets, Mach services, IOKit, signals, terminals", "What it may still reach"},
@@ -950,7 +962,7 @@ func TestNoDesksProfileNamesAFeatureThisVersionLeavesOff(t *testing.T) {
 			t.Fatalf("%s: %v", s.name, err)
 		}
 		lower := strings.ToLower(profile)
-		for _, phrase := range []string{"night shift", "night job", "company template", "hire plan", "paired mac", "other macs", "photo", "spend"} {
+		for _, phrase := range []string{"night shift", "night job", "company template", "hire plan", "paired mac", "other macs", "photo", "image", "spend"} {
 			if strings.Contains(lower, phrase) {
 				t.Errorf("%s's profile says %q", s.name, phrase)
 			}

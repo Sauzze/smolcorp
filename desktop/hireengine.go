@@ -4,6 +4,7 @@ package desktop
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -50,6 +51,9 @@ type engineOptions struct {
 	SandboxOff bool
 	// DatabaseOptIn: AQ21's opt-in, as the deck's config held it when this start was asked for (sandboxchecks.go).
 	DatabaseOptIn bool
+	// EndOnly: a send with images left the desk's box under a late mark (photolate.go), where a read may still be
+	// open: the fire types no « /exit » and only ends its server (RT126IMG3D O2).
+	EndOnly bool
 }
 
 // sandboxing is whether the engine starts this desk in its sandbox: on a Mac with the real tmux (deskSandboxed), or
@@ -181,9 +185,16 @@ func hirePlansRoot(place hirePlace, gmWorkspace bool) (*os.Root, error) {
 // nothing left behind. The hire is in the registry as "starting".
 func runManagedHire(r engineRequest, o engineOptions) (Hire, error) {
 	o = o.withDefaults()
+	// A conversation it carries on is let go once the hire is made or refused: the copy is made below.
+	defer r.Resume.Close()
 	// Before anything is made.
 	if err := testCopyRefusal(r.TestPort, string(Claude), r.ConfigDir); err != nil {
 		return Hire{}, err
+	}
+	if r.Resume != nil {
+		if err := r.Resume.startRefusal(r); err != nil {
+			return Hire{}, err
+		}
 	}
 	// A Claude Code that can't make a stopped guard refuse gets no desk (SANDBOX-PLAN §3.4), nor does a Smolcorp
 	// whose own files changed (ownseal.go).
@@ -244,6 +255,12 @@ func runManagedHire(r engineRequest, o engineOptions) (Hire, error) {
 		undo()
 		return Hire{}, &hireRefusal{Status: status, Message: message}
 	}
+	// A conversation it carries on was had in the folder it works in, as checked (hireresume.go).
+	if r.Resume != nil {
+		if why := r.Resume.placeRefusal(place); why != "" {
+			return fail(http.StatusConflict, why)
+		}
+	}
 	profile := guardHire
 	if r.Role.ID == "gm" {
 		profile = guardGM
@@ -285,6 +302,11 @@ func runManagedHire(r engineRequest, o engineOptions) (Hire, error) {
 		Scope: r.Scope, ScopeRoles: r.ScopeRoles}
 	if place.Worktree == "" {
 		hire.FolderResolved, hire.FolderID = place.Resolved, place.ResolvedID // checked at its every start (deskPlacedWords)
+	}
+	// The conversation it carries on, saved in its row before its start (DSGMRESUME §1.5 step 8): never its own session,
+	// and never offered again as the owner's (hiresessions.go).
+	if r.Resume != nil {
+		hire.ResumedFrom = r.Resume.ID
 	}
 	// Its start is under way from its row until its server is up and its row read again: the edit never marks it
 	// gone meanwhile (gonedesk.go).
@@ -354,6 +376,12 @@ func runManagedHire(r engineRequest, o engineOptions) (Hire, error) {
 			start.Message += "\n\n" + words
 		}
 	}
+	// Carrying on a conversation: it is told so first, then what a fresh start is told; its session is its own, forked
+	// from the one copied (DSGMRESUME §1.3).
+	if r.Resume != nil {
+		start.Message = resumedWords(r.Role, place.Folder) + resumedWorktreeWords(place) + "\n\n" + start.Message
+		start.Resume, start.Fork = r.Resume.ID, true
+	}
 	if r.StartTyped != nil {
 		r.StartTyped(start.Message)
 	}
@@ -362,7 +390,7 @@ func runManagedHire(r engineRequest, o engineOptions) (Hire, error) {
 	}
 	// Claude Code's own folder for this desk (SA-X8), made below; the undo above takes it away with the hire's folder.
 	if claude {
-		start.DeskClaude = deskClaudeFolder(supportDir, id)
+		start.DeskClaude, start.DeskTemp = deskClaudeFolder(supportDir, id), deskTempFolder(supportDir, id)
 	}
 	plan, err := start.plan()
 	if err != nil {
@@ -384,6 +412,20 @@ func runManagedHire(r engineRequest, o engineOptions) (Hire, error) {
 				return fail(refused.Status, refused.Message)
 			}
 			return fail(http.StatusInternalServerError, err.Error()+".")
+		}
+		// Its own temp folder (FXCLAUDETMP), in its own folder, which the undo takes away whole.
+		if _, err := makeDeskTemp(supportDir, id); err != nil {
+			return fail(http.StatusInternalServerError, err.Error()+".")
+		}
+		// The conversation it carries on, copied into its folder just made, where its resume finds it: under the
+		// project name of the folder it starts in (its worktree's, when it has one).
+		if r.Resume != nil {
+			if err := r.Resume.copyInto(start.DeskClaude, resumeStartFolder(place)); err != nil {
+				if refused, ok := err.(*hireRefusal); ok {
+					return fail(refused.Status, refused.Message)
+				}
+				return fail(http.StatusInternalServerError, err.Error())
+			}
 		}
 		// Its sign-in, as its own folder sees it (SA-X9): one Claude Code says is missing refuses the start.
 		if why := deskSignInRefusal(start.DeskClaude, r.ConfigDir, r.APIKey); why != "" {
@@ -443,6 +485,17 @@ func runManagedHire(r engineRequest, o engineOptions) (Hire, error) {
 	if err := o.sandboxDesk(tmux, desk); err != nil {
 		return fail(http.StatusConflict, err.Error())
 	}
+	// A resumed start is checked at its first SessionStart (hiresessions.go): its watch lets the check go, and so does
+	// any return here but the hire made.
+	made := false
+	if r.Resume != nil {
+		resumeStarts.arm(id, resumeStartFolder(place), r.Resume.ID)
+		defer func() {
+			if !made {
+				resumeStarts.forget(id)
+			}
+		}()
+	}
 	// Its start goes to its pane alone, by a ticket (deskstart.go): no script, no shell.
 	command, err := deskStarts.issue(o.CLI, id, tmux, plan, key)
 	if err != nil {
@@ -454,7 +507,7 @@ func runManagedHire(r engineRequest, o engineOptions) (Hire, error) {
 		undoIssued()
 	}
 	agentMayHaveRun = true // its pane is asked for now: from here its agent may have worked in its tree
-	_, socket, started, err := tmux.start(place.Folder, command)
+	paneID, socket, started, err := tmux.start(place.Folder, command)
 	if err != nil {
 		return fail(tmuxStartRefusal(err))
 	}
@@ -485,7 +538,7 @@ func runManagedHire(r engineRequest, o engineOptions) (Hire, error) {
 	}
 	// Its pane's process, as its start said it, and when that process started: what a respawned pane, or a pid used
 	// again, is told from (SA-M7, RT126SG2R2 N1, N2).
-	hire.TmuxPane, hire.TmuxPaneStarted = started, paneStartedAt(started)
+	hire.TmuxPane, hire.TmuxPaneStarted, hire.TmuxPaneID = started, paneStartedAt(started), paneID
 	if socket != hire.TmuxSocket || tmux.server != 0 || hire.TmuxPane != 0 {
 		// As tmux spells it (it may say /private/var for /var): the same file, which isHireSocket allows. A sandboxed
 		// desk's server pid, as the core checked it (§A5.2 step 9), goes with it: its guarded tmux talks to that one.
@@ -494,7 +547,7 @@ func runManagedHire(r engineRequest, o engineOptions) (Hire, error) {
 		if err := updateRegistry(func(f *registryFile) {
 			if i := slices.IndexFunc(f.hires, func(h Hire) bool { return h.ID == id }); i >= 0 {
 				f.hires[i].TmuxSocket, f.hires[i].TmuxServer, f.hires[i].Sandboxed = socket, tmux.server, hire.Sandboxed
-				f.hires[i].TmuxPane, f.hires[i].TmuxPaneStarted = hire.TmuxPane, hire.TmuxPaneStarted
+				f.hires[i].TmuxPane, f.hires[i].TmuxPaneStarted, f.hires[i].TmuxPaneID = hire.TmuxPane, hire.TmuxPaneStarted, hire.TmuxPaneID
 			}
 		}); err != nil {
 			tmux.end()
@@ -518,27 +571,43 @@ func runManagedHire(r engineRequest, o engineOptions) (Hire, error) {
 			return Hire{}, &hireRefusal{Status: http.StatusInternalServerError, Message: "The terminal didn't open."}
 		}
 	}
+	made = true
 	return hire, nil
 }
 
 // watchManagedHire waits for hire to report, marks it working, or cleans it up.
 func watchManagedHire(hire Hire, testPort int, o engineOptions) {
 	o = o.withDefaults()
+	// A resumed start counts as started only once its first SessionStart passed its check (hiresessions.go); one
+	// refused ends the wait, and the desk is stopped below as any start that failed, the check's words its reason.
+	defer resumeStarts.forget(hire.ID)
 	started, reason := waitForStart(
 		func() (bool, bool) {
+			if _, refused := resumeStarts.verdict(hire.ID); refused != "" {
+				return false, true
+			}
 			if t := hireOwnTmux(hire, testPort, o.Tmux); t != nil {
 				return t.alive()
 			}
 			return false, false
 		},
-		func() bool { return o.HeardFrom(hire) }, o.Within, o.Every, o.Now, o.Pause)
+		func() bool { passed, _ := resumeStarts.verdict(hire.ID); return passed && o.HeardFrom(hire) }, o.Within, o.Every, o.Now, o.Pause)
 	if started {
 		setHire(hire.ID, "working", hire.Notes)
 		return
 	}
-	// Its ticket goes; a start the core refused (its ticket, its program, Smolcorp's own files) says why.
+	// Only a wait that ran out puts the check's words in its place below: a tmux session that ended says so
+	// (RT126GMRES-R1BR1 O4′).
+	timedOut := reason == fmt.Sprintf("no word from it in %d seconds", int(o.Within.Seconds()))
+	// Its ticket goes; a start the core refused (its ticket, its program, Smolcorp's own files) says why, and so does
+	// a resumed start its check refused.
 	if refused := deskStarts.forget(hire.ID); refused != "" {
 		reason = strings.TrimSuffix(refused, ".")
+	}
+	if _, refused := resumeStarts.verdict(hire.ID); refused != "" {
+		reason = refused
+	} else if words, waiting := resumeStarts.unanswered(hire.ID); waiting && timedOut && o.HeardFrom(hire) {
+		reason = words // heard from, but never a start that passed its check
 	}
 	cleanUpHire(hire, reason, hireOwnTmux(hire, testPort, o.Tmux), removeHireWorktree(o.Git, testPort, o.Worktrees),
 		func(id, why string) { setHire(id, "failed", firstRunes(why, longestNotes)) })
@@ -549,8 +618,11 @@ func watchManagedHire(hire Hire, testPort int, o engineOptions) {
 	if deskStopped(hire, o) != "" {
 		return
 	}
-	// Its own Claude folder goes, as at a fire (SA-X8), and its plans from a folder others share.
+	// Its own Claude folder goes, as at a fire (SA-X8), its own temp folder (FXCLAUDETMP), its inbox (IMG2a), and its
+	// plans from a folder others share.
 	_ = removeDeskClaude(supportDir, hire.ID)
+	removeDeskTemp(supportDir, hire.ID)
+	removeDeskInbox(supportDir, hire.ID)
 	if hire.Worktree.none() {
 		removeHirePlans(hire)
 	}
@@ -617,6 +689,12 @@ func (d *Deck) managedHireWith(roleID, folder, picked string, terminal hireOpene
 		request.GMToken = func() string { token = d.newGMToken(); return token }
 		request.StartTyped = d.owner.notOwners
 	}
+	// The GM started by hand's conversation, kept by Make this my hired General Manager: if its start fails, the
+	// adopt is undone (gmadopt.go).
+	adopted := ""
+	if request.Resume != nil && request.Resume.adopted {
+		adopted = request.Resume.ID
+	}
 	d.mu.Unlock()
 	request.Profiles = claudeDenyProfiles(savedAccounts)
 	var hire Hire
@@ -650,6 +728,9 @@ func (d *Deck) managedHireWith(roleID, folder, picked string, terminal hireOpene
 		watchManagedHire(hire, testPort, options)
 		if token != "" && !hireIsOpen(hire.ID) {
 			d.clearGMTokenIf(token)
+		}
+		if adopted != "" {
+			d.adoptedStartEnded(hire.ID, adopted)
 		}
 	}()
 	return http.StatusNoContent, "", true

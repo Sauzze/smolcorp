@@ -84,11 +84,13 @@ func (a actor) routeCaller() caller {
 	return callerNobody
 }
 
-// action is what an actor asks to do: exactly one of a route, a shell line, or a fenced hire.
+// action is what an actor asks to do: exactly one of a route, a shell line, a fenced hire, or a hire carrying on one of
+// the owner's conversations.
 type action struct {
-	route *routeAsk
-	shell *shellAsk
-	hire  *fenceAsk
+	route  *routeAsk
+	shell  *shellAsk
+	hire   *fenceAsk
+	resume *resumeGrant
 }
 
 // routeAsk is a request to a setup route; body is read only when a GM's scope must check it.
@@ -133,6 +135,14 @@ type verdict struct {
 	// A route held to a GM's scope: the scope as the GM's row keeps it (gmScopeOf), and the query as checked and
 	// encoded (a pin's folder as the scope resolved it), which the route is given. "" for any other.
 	heldScope, heldRoles, query string
+	// An ask of a kind of its own (askKind, "" for a spend's): what the asker is told of it in place of what (brief),
+	// what a yes covers besides what the owner reads (bound, never shown), and what it is about (about), all kept in
+	// the grant record (grants.go). ask is the ask's id, once settle has kept it or found it waiting. checked: what
+	// with a part shown in quotes of its own left out (a conversation's title, checked by itself where the ask was
+	// made), which settle checks in what's place for anything the owner couldn't read as it is; "" checks what whole.
+	// place is where what it is about lives (a conversation's folder, as a tag): an owner's no cools every ask of
+	// that kind by that asker about the same thing or in the same place (RT126GMRES-R6B N1).
+	askKind, brief, bound, about, place, ask, checked string
 }
 
 func allow() verdict { return verdict{kind: verdictAllow} }
@@ -189,6 +199,8 @@ func (d *Deck) decideNow(a actor, what action) verdict {
 		return decideShell(a, *what.shell)
 	case what.hire != nil:
 		return decideHire(a, *what.hire)
+	case what.resume != nil:
+		return decideResume(a, *what.resume)
 	}
 	return refuse(http.StatusForbidden, "Smolcorp couldn't tell what was asked.")
 }
@@ -308,4 +320,44 @@ func decideHire(a actor, h fenceAsk) verdict {
 		return refuse(http.StatusConflict, why)
 	}
 	return allow()
+}
+
+// grantKindResume is an ask to carry one of the owner's conversations into a hire (DSGMRESUME §2.3).
+const grantKindResume = "resume"
+
+// resumeGrant is a conversation of the owner's that a hire the GM asked for would carry on (gmhireresume.go): what the
+// owner is shown, built by the core alone from the conversation and the hire as checked; brief, what the GM is told of
+// it, never the conversation's title or first prompt (DSGMRESUME decision 18); bound, what a yes covers besides what
+// (the role's id, who asked, and the transcript as checked and its tool outputs, resumeSource.bound), never shown;
+// about, the conversation's id; checked, what with the title left out, for settle's check (the title is checked by
+// itself, as the ask shows it: RT126GMRES-R6A N1). untitled: its title can't be shown to the owner as it is, so it
+// can't be asked.
+type resumeGrant struct {
+	what, brief, bound, about, place, checked string
+	untitled                                  bool
+}
+
+// resumeCantBeShown starts what the asker of an ask with a brief is told when its text can't be shown to the owner as
+// it is: its brief follows, never the reason, which could name a letter of the owner's text (RT126GMRES-R6A N1).
+const resumeCantBeShown = "This can't be put to the owner as it is, so it is a no; they can still pick it in Setup's hire sheet: "
+
+// resumeUntitled refuses an ask whose conversation's title can't be shown to the owner.
+const resumeUntitled = "This conversation's title can't be shown to the owner, so Smolcorp can't ask them about it. Ask them to pick it in Setup's hire sheet."
+
+// decideResume is who may carry one of the owner's conversations into a hire (DSGMRESUME §1.5 steps 1 and 7): the
+// owner's own page goes on; the GM and an MCP key ask the owner, whose yes lets that very ask through once; a tool, a
+// hire, a night job and anyone else are refused. While resume asks are off (dormant.go), nobody but the page.
+func decideResume(a actor, g resumeGrant) verdict {
+	switch {
+	case a.kind() == "page":
+		return allow()
+	case !resumeAsksOn || a.kind() != "gm" && a.kind() != "mcp":
+		return refuse(http.StatusForbidden, resumeOwnersOnly)
+	case g.untitled:
+		return refuse(http.StatusForbidden, resumeUntitled)
+	}
+	v := askOwner(g.what)
+	v.why = askOwnerAnswer + g.brief // the asker is never told the owner's text
+	v.askKind, v.brief, v.bound, v.about, v.place, v.checked = grantKindResume, g.brief, g.bound, g.about, g.place, g.checked
+	return v
 }

@@ -14,15 +14,17 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/Sauzze/smolcorp/internal/sandbox"
 )
 
 // Send a photo (1.26 PH1): a photo from the phone (POST /photo) or an image pasted in the office window (POST
-// /talk/photo) goes to one desk's agent, and nowhere else. The phone's comes over Tailscale only, never the Wi-Fi's
-// plain http (answer 6); the window's from this computer only.
+// /talk/photo) goes to one desk's agent, and nowhere else: staged first, then sent with your words (photostage.go).
+// The phone's comes over Tailscale only, never the Wi-Fi's plain http (answer 6); the window's from this computer only.
 //
 // Only a JPEG or a PNG is taken, decoded and encoded again with the standard library, so its EXIF, GPS and every
 // other kind of metadata are gone: what's kept is the pixels. A picture bigger than photoSideMost a side or
@@ -30,15 +32,12 @@ import (
 // gigabytes. One is decoded at a time.
 //
 // It is kept, 0600, in <support>/photos/<folder>/, outside every repo (the folder says to git that nothing in it is
-// to be added), deleted once its desk has read it (notePhotoRead), when the desk ends, after photoWait, or when the
-// app starts again, whichever comes first: its path opens nothing for long. Answer 6's 24 hours is only the most a
-// photo may be kept, so no copy is kept for them.
-// <folder> is a random name the app gives the desk and keeps to itself, never its session id, and the photos folder
-// can't be listed (photo_unlisted_*.go): another desk's agent can neither find a photo nor guess its path, while the one
-// told the exact path opens it. The agent is told its path
-// with typeText, every rule of the typed words included: never into a desk that asks. The path, and so the photo,
-// never goes into the events log, the viewer, webhooks, push, summaries or the conversation: hidePhotos takes it
-// out of everything those are made from.
+// to be added), deleted as photostage.go says, whichever comes first: its path opens nothing for long. Answer 6's 24
+// hours is only the most a photo may be kept, so no copy is kept for them.
+// <folder> is a random name the app gives each image and keeps to itself, never its session id, and the photos folder
+// can't be listed (photo_unlisted_*.go): another desk's agent can neither find a photo nor guess its path. The path,
+// and so the photo, never goes into the events log, the viewer, webhooks, push, summaries or the conversation:
+// hidePhotos takes it out of everything those are made from, an inbox's path included.
 
 const (
 	// photoBodyMost is the most a photo's request may hold, and photoArrival how long it may take to arrive.
@@ -50,7 +49,7 @@ const (
 	// photoMemoryMost is the most a picture may take once unpacked, as photoMemory reckons it from its header: a
 	// 25 MP picture of 16 bits a channel fits; a progressive CMYK JPEG that size doesn't.
 	photoMemoryMost = 200 << 20
-	// How long a photo waits for its desk to read it, at most (well inside answer 6's 24 hours: photoNote says it).
+	// How long a photo given to a desk is kept, at most (well inside answer 6's 24 hours: photoNote says it).
 	photoWait = 30 * time.Minute
 	// photoJPEGQuality is the quality a JPEG is encoded again at.
 	photoJPEGQuality = 90
@@ -71,79 +70,45 @@ const (
 	photoUnread    = "That photo couldn't be read."
 	photoBusy      = "Busy with another photo: try again in a moment."
 	photoNotKept   = "The photo couldn't be kept on this computer."
-	noPictures     = "This agent can't take pictures."
-	photoLookAt    = "Look at this image: "
 	photoInTheText = "a photo"
+	// photoTailnetOnly: a phone stages a photo, and sends one with its words, over Tailscale only.
+	photoTailnetOnly = "Photos are sent only over Tailscale."
 )
-
-// photoNote is what a photo sent to a desk of agent's means, said by the window beside its picture button (GET
-// /talk's card, `photo.note`). Other agents can't list the photos, and its file goes once its desk has read it or after
-// photoWait. Claude Code keeps the photo in the desk's transcript and its path in the prompt history: a hire's fence
-// keeps its file tools out of both (photoFenceRules), but not its shell, and an agent without the fence
-// (Codex, Gemini CLI, OpenCode, a desk you started yourself) can open any file you can.
-func photoNote(agent Agent) string {
-	if agent == Claude {
-		return "Sent to Claude Code and its provider. The photo's file is deleted once this desk has opened it, or " +
-			"after 30 minutes. Claude Code keeps the photo in this desk's history and its path in your prompt history: " +
-			"Smolcorp's fence keeps a hire's file tools out of both, but not its shell, nor your agents " +
-			"without the fence (Codex, Gemini CLI, OpenCode, and Claude Code desks you started yourself)."
-	}
-	name := agent.Name()
-	return "Sent to " + name + " and its provider. " + name + " runs without Smolcorp's fence: it can open any file " +
-		"you can, and whatever it keeps of the photo, your other agents can open too."
-}
 
 // photoDecoding lets one photo be decoded at a time: a decoded picture can take a few hundred MB (photoMemoryMost,
 // and the decoder's own work besides).
 var photoDecoding = make(chan struct{}, 1)
 
 // POST /photo?session=: a paired phone's photo, over Tailscale only. POST /talk/photo?session=: the office window's,
-// from this computer only. Both 8 MB and 30 seconds at most, a photo's body being the picture itself, with its type.
+// from this computer only. Both 8 MB and 30 seconds at most, a photo's body being the picture itself, with its type;
+// each stages it, or takes a staged one back with &drop= (stagePhoto).
 func init() {
 	registerPhoneRoute(phoneRoute{method: http.MethodPost, path: "/photo", access: accessPhoneSecure,
-		refusal: says("Photos are sent only over Tailscale."), maxBody: photoBodyMost, timeout: photoArrival,
+		refusal: says(photoTailnetOnly), maxBody: photoBodyMost, timeout: photoArrival,
 		serve: func(d *Deck, w http.ResponseWriter, r *request, session string) {
-			writeStatus(w)(d.sendPhoto(textFromPhone, r, session))
+			d.stagePhoto(textFromPhone, w, r, session)
 		}})
 	registerPhoneRoute(phoneRoute{method: http.MethodPost, path: "/talk/photo", access: accessWindow,
 		refusal: func(d *Deck) string { return d.shownOnlyInTheWindow("Pasting a picture") }, maxBody: photoBodyMost,
 		timeout: photoArrival, serve: func(d *Deck, w http.ResponseWriter, r *request, session string) {
-			writeStatus(w)(d.sendPhoto(textFromWindow, r, session))
+			d.stagePhoto(textFromWindow, w, r, session)
 		}})
 }
 
-// takesPictures says whether an agent looks at an image whose path it's given: Claude Code, Codex, Gemini CLI and
-// OpenCode do. Any other is told the photo can't go, before it's sent.
-func takesPictures(agent Agent) bool {
-	return agent == Claude || agent == Codex || agent == Gemini || agent == OpenCode
-}
-
-// deskPhoto is whether the window can send a picture to a desk now, for the card GET /talk gives (`photo`): from
-// the card's typing, and the agent's taking pictures at all.
+// deskPhoto is whether the window can send a picture to a desk now, for the card GET /talk gives (`photo`): its
+// typing's words first, then who takes images (phototakers.go).
 type deskPhoto struct {
 	OK  bool   `json:"ok"`
 	Why string `json:"why"`
-	// Note is what sending it a photo means (photoNote), for an agent that takes pictures.
+	// Note is what sending it an image means, by its class, for a desk that takes them.
 	Note string `json:"note,omitempty"`
 }
 
-// photoTaking is what the card says of a desk whose typing is typing and whose agent is agent.
-func photoTaking(typing deskTyping, agent Agent) deskPhoto {
-	switch {
-	case !typing.OK && !takesPictures(agent):
-		return deskPhoto{Why: typing.Why}
-	case !takesPictures(agent):
-		return deskPhoto{Why: noPictures}
-	case !typing.OK:
-		return deskPhoto{Why: typing.Why, Note: photoNote(agent)}
-	}
-	return deskPhoto{OK: true, Note: photoNote(agent)}
-}
-
-// sendPhoto is POST /photo and POST /talk/photo: the picture in r's body kept for session id's desk, and its path
-// typed into its agent. The desk is checked before the body is read, and the path is typed by typeText, which
-// checks everything again; a photo whose words weren't typed is deleted at once.
-func (d *Deck) sendPhoto(from textFrom, r *request, id string) (int, string) {
+// stage is POST /photo and POST /talk/photo's picture (stagePhoto, photostage.go): the picture in r's body staged
+// for session id's desk, typing nothing, its id and size put in answer. The desk is checked before the body is read;
+// once the image is kept, only that its session is still here and the count are checked again. Its place is checked
+// again at Send (putStaged).
+func (d *Deck) stage(from textFrom, r *request, id string, answer map[string]any) (int, string) {
 	d.mu.Lock()
 	on := d.config.PhoneMicEnabled
 	d.mu.Unlock()
@@ -154,8 +119,11 @@ func (d *Deck) sendPhoto(from textFrom, r *request, id string) (int, string) {
 	if why != "" {
 		return status, why
 	}
-	if !takesPictures(aim.agent) {
-		return http.StatusConflict, noPictures
+	if _, status, why := d.photoPlaceOf(id, aim.agent); why != "" {
+		return status, why
+	}
+	if d.stagedFor(id) >= stagedPerDesk {
+		return http.StatusConflict, photoStagedMost
 	}
 	data, err := io.ReadAll(r.Body)
 	var tooBig *http.MaxBytesError
@@ -165,58 +133,60 @@ func (d *Deck) sendPhoto(from textFrom, r *request, id string) (int, string) {
 	case err != nil:
 		return http.StatusRequestTimeout, photoTooSlow
 	}
-	select {
-	case photoDecoding <- struct{}{}:
-	default:
+	clean, extension, status, why, busy := cleanPhotoAlone(r.Header.Get("Content-Type"), data)
+	if busy {
 		return http.StatusTooManyRequests, photoBusy
 	}
-	clean, extension, status, why := cleanPhoto(r.Header.Get("Content-Type"), data)
-	<-photoDecoding
 	if why != "" {
 		return status, why
 	}
-	// The desk's folder: the one it has, or a new random name, kept by the deck before anything is made there so its
-	// end deletes it.
-	d.mu.Lock()
-	if d.sessions.Get(id) == nil {
-		d.mu.Unlock()
-		return http.StatusNotFound, "Session not found"
+	size, _, err := image.DecodeConfig(bytes.NewReader(clean))
+	if err != nil {
+		return http.StatusBadRequest, photoUnread
 	}
-	folder := d.photoDesks[id]
-	if folder == "" {
-		folder = randomHex(16)
-		if d.photoDesks == nil {
-			d.photoDesks = map[string]string{}
-		}
-		d.photoDesks[id] = folder
-	}
-	d.mu.Unlock()
+	// Its own folder, a new random name.
+	folder := randomHex(16)
 	path, err := keepPhoto(supportDir, folder, extension, clean)
 	if err != nil {
 		return http.StatusInternalServerError, photoNotKept
 	}
 	d.mu.Lock()
-	// Ended while its photo was made: its folder goes at once (its end may have come before the folder was made).
-	if d.sessions.Get(id) == nil {
+	// Ended, or filled by another image, while this one was made: it goes at once.
+	if gone := d.sessions.Get(id) == nil; gone || d.stagedForLocked(id) >= stagedPerDesk {
 		d.mu.Unlock()
 		removePhotoFolder(supportDir, folder)
-		return http.StatusNotFound, "Session not found"
-	}
-	d.mu.Unlock()
-	d.rounds.after(photoWait, d.sweepPhotos)
-	send := true
-	// In quotes: the support folder can hold a space ("Application Support", a Windows user's name).
-	// Refused before a word went: the photo goes too. Typed and not sent, or maybe typed, it stays for the desk. Held
-	// while tests run on this Mac (pastehold.go), the same once it was tried.
-	refused := func(status int, message string) {
-		if status >= http.StatusBadRequest && status < http.StatusInternalServerError && message != from.typedNotSent() {
-			_ = os.Remove(path)
+		if gone {
+			return http.StatusNotFound, "Session not found"
 		}
+		return http.StatusConflict, photoStagedMost
 	}
-	status, message := d.typeTextOr(true, refused, from, photoLookAt+`"`+path+`"`, id, &send)
-	refused(status, message)
-	return status, message
+	staged := randomHex(16)
+	if d.staged == nil {
+		d.staged = map[string]*stagedPhoto{}
+	}
+	d.staged[staged] = &stagedPhoto{session: id, caller: r.phoneID, folder: folder, name: filepath.Base(path), at: time.Now()}
+	d.mu.Unlock()
+	d.rounds.after(stagedPhotoWait+time.Second, d.sweepPhotos)
+	answer["photo"], answer["width"], answer["height"] = staged, size.Width, size.Height
+	return http.StatusOK, ""
 }
+
+// cleanPhotoAlone is cleanPhoto in photoDecoding's one place, or busy when another photo has it. The place is given
+// back however cleanPhoto ends, a panic too: net/http recovers a handler's panic, and a place kept would answer every
+// later photo busy until the app restarts (RT126IMG2B O1).
+func cleanPhotoAlone(contentType string, data []byte) (clean []byte, extension string, status int, why string, busy bool) {
+	select {
+	case photoDecoding <- struct{}{}:
+	default:
+		return nil, "", 0, "", true
+	}
+	defer func() { <-photoDecoding }()
+	clean, extension, status, why = photoCleaner(contentType, data)
+	return clean, extension, status, why, false
+}
+
+// photoCleaner is cleanPhoto; a row puts one that panics in its place.
+var photoCleaner = cleanPhoto
 
 // cleanPhoto is the picture in data as a new file of the same type, with nothing but its pixels, and its extension;
 // or the status and sentence that refuse it. contentType must say the type the bytes are.
@@ -233,6 +203,11 @@ func cleanPhoto(contentType string, data []byte) ([]byte, string, int, string) {
 	default:
 		return nil, "", http.StatusUnsupportedMediaType, photoNotImage
 	}
+	// A JPEG's EXIF orientation, read before its EXIF goes: the picture is turned upright once decoded (photo_orient.go).
+	orientation := 1
+	if extension == ".jpg" {
+		orientation = photoOrientation(data)
+	}
 	// The size its header gives, before anything is unpacked.
 	size, err := config(bytes.NewReader(data))
 	switch {
@@ -242,7 +217,7 @@ func cleanPhoto(contentType string, data []byte) ([]byte, string, int, string) {
 		return nil, "", http.StatusBadRequest, photoUnread
 	case size.Width > photoSideMost || size.Height > photoSideMost || size.Width*size.Height > photoPixelsMost:
 		return nil, "", http.StatusRequestEntityTooLarge, photoTooLarge
-	case photoMemory(size, extension == ".jpg" && progressiveJPEG(data)) > photoMemoryMost:
+	case photoMemory(size, extension == ".jpg" && progressiveJPEG(data))+turnedMemory(size, orientation) > photoMemoryMost:
 		return nil, "", http.StatusRequestEntityTooLarge, photoTooHeavy
 	}
 	picture, err := decode(bytes.NewReader(data))
@@ -250,6 +225,9 @@ func cleanPhoto(contentType string, data []byte) ([]byte, string, int, string) {
 		return nil, "", http.StatusBadRequest, photoUnread
 	}
 	if bounds := picture.Bounds(); bounds.Dx() != size.Width || bounds.Dy() != size.Height {
+		return nil, "", http.StatusBadRequest, photoUnread
+	}
+	if picture = upright(picture, orientation); picture == nil {
 		return nil, "", http.StatusBadRequest, photoUnread
 	}
 	var out bytes.Buffer
@@ -379,25 +357,47 @@ func keepPhoto(support, folder, extension string, data []byte) (string, error) {
 	return filepath.Join(photos, folder, name), nil
 }
 
-// forgetEndedPhotos deletes the photos of the desks that have ended since the deck last changed. With the lock held;
-// the files go on the deck's rounds.
+// forgetEndedPhotos deletes the images staged for, or given to, the desks that have ended since the deck last
+// changed, but those a send has. With the lock held; the files go on the deck's rounds.
 func (d *Deck) forgetEndedPhotos() {
-	var ended []string
-	for id, folder := range d.photoDesks {
-		if d.sessions.Get(id) == nil {
-			ended = append(ended, folder)
-			delete(d.photoDesks, id)
+	// An elsewhere mark lasts until its session ends (phototakers.go).
+	for session := range d.photoElsewhere {
+		if d.sessions.Get(session) == nil {
+			delete(d.photoElsewhere, session)
 		}
 	}
-	if len(ended) == 0 {
+	staged, sent := d.photosTakenAway(func(session string, at time.Time) bool { return d.sessions.Get(session) == nil })
+	if len(staged)+len(sent) == 0 {
 		return
 	}
 	support := supportDir
 	d.rounds.run(func() {
-		for _, folder := range ended {
+		for _, folder := range staged {
 			removePhotoFolder(support, folder)
 		}
+		removeSent(support, sent)
 	})
+}
+
+// photosTakenAway takes off the deck's records the staged images (but those a send has) and the images given to
+// desks for which gone says so, and gives what to delete: the staged ones' folders, and the ones given. With the lock held.
+func (d *Deck) photosTakenAway(gone func(session string, at time.Time) bool) ([]string, []sentPhoto) {
+	var staged []string
+	for id, photo := range d.staged {
+		if !photo.owned() && gone(photo.session, photo.at.Add(stagedPhotoWait)) {
+			staged = append(staged, photo.folder)
+			delete(d.staged, id)
+		}
+	}
+	var sent []sentPhoto
+	d.photoSent = slices.DeleteFunc(d.photoSent, func(photo sentPhoto) bool {
+		if gone(photo.session, photo.at.Add(photoWait)) {
+			sent = append(sent, photo)
+			return true
+		}
+		return false
+	})
+	return staged, sent
 }
 
 // removePhotoFolder deletes folder, a desk's photo folder or anything else in the photos folder, never anything
@@ -421,58 +421,34 @@ func removePhotoFolder(support, folder string) {
 	_ = os.Remove(filepath.Join(photos, folder))
 }
 
-// sweepPhotos deletes every photo older than photoWait, and the folders of desks no longer here. Without the lock.
-// The deck knows its desks' folders: the photos folder is never listed here.
-func (d *Deck) sweepPhotos() {
+// sweepPhotos deletes the staged images older than stagedPhotoWait and the images given to desks older than
+// photoWait, and those of desks no longer here, but the ones a send has; the photos folder is unlisted
+// again. Without the lock. The deck knows every image's folder: the photos folder is never listed here.
+func (d *Deck) sweepPhotos() { d.sweepPhotosAt(time.Now()) }
+
+// sweepPhotosAt is sweepPhotos as at now.
+func (d *Deck) sweepPhotosAt(now time.Time) {
 	d.mu.Lock()
-	var here, gone []string
-	for id, folder := range d.photoDesks {
-		if d.sessions.Get(id) == nil {
-			gone = append(gone, folder)
-			delete(d.photoDesks, id)
-		} else {
-			here = append(here, folder)
-		}
-	}
+	staged, sent := d.photosTakenAway(func(session string, until time.Time) bool {
+		return d.sessions.Get(session) == nil || !now.Before(until)
+	})
 	d.mu.Unlock()
-	sweepPhotosIn(supportDir, here, gone, time.Now())
+	photos := filepath.Join(supportDir, photosFolder)
+	if info, err := os.Lstat(photos); err == nil && info.IsDir() {
+		_ = unlistPhotos(photos, true)
+	}
+	for _, folder := range staged {
+		removePhotoFolder(supportDir, folder)
+	}
+	removeSent(supportDir, sent)
 }
 
-// sweepPhotosIn is sweepPhotos for the photos folder in support: the photos in the folders here older than photoWait
-// at now, and the folders gone, deleted; the photos folder unlisted again.
-func sweepPhotosIn(support string, here, gone []string, now time.Time) {
-	photos := filepath.Join(support, photosFolder)
-	if info, err := os.Lstat(photos); err != nil || !info.IsDir() {
-		return
-	}
-	_ = unlistPhotos(photos, true)
-	for _, folder := range gone {
-		removePhotoFolder(support, folder)
-	}
-	for _, folder := range here {
-		root := openDeskFolder(photos, folder)
-		if root == nil {
-			continue
-		}
-		if dir, err := root.Open("."); err == nil {
-			files, _ := dir.ReadDir(-1)
-			dir.Close()
-			for _, file := range files {
-				info, err := file.Info()
-				if err != nil || !info.Mode().IsRegular() || now.Sub(info.ModTime()) >= photoWait {
-					_ = root.RemoveAll(file.Name())
-				}
-			}
-		}
-		root.Close()
-	}
-}
-
-// clearPhotos deletes every photo in support's photos folder, as the app starts: the folders' names went with the
-// last run, and a desk restored is sent its photos again. The photos folder is listed only here, and only for that
-// one read; it is unlisted again before anything is deleted, and at once if the app stops half way (photosFolderReady,
-// sweepPhotosIn and the next start).
+// clearPhotos deletes every photo in support's photos folder, and every desk's inbox (clearInboxes), as the app
+// starts: the folders' names went with the last run. The photos folder is listed only here, and only for that one
+// read; it is unlisted again before anything is deleted, and at once if the app stops half way (photosFolderReady,
+// sweepPhotosAt and the next start).
 func clearPhotos(support string) {
+	clearInboxes(support)
 	photos := filepath.Join(support, photosFolder)
 	info, err := os.Lstat(photos)
 	if err != nil {
@@ -523,9 +499,11 @@ func photoFenceRules(support string, profiles []claudeProfile, deny []string) []
 // session, and the config whose project entries keep a history, with its backups), and the other stores of its own
 // beside them that can hold a prompt or a tool's input. Claude Code reads and writes them itself, never through a
 // tool, so denying them to a hire's tools takes nothing from it. Left readable: plans (the desk's own plan, which it
-// writes with Write), image-cache and uploads (pictures pasted or attached in its own pane, which it opens with Read;
-// a photo sent here is typed as a path and never becomes one), and stores that hold no prompt (shell-snapshots,
-// session-env, ide, statsig, cache, plugins, skills…).
+// writes with Write), image-cache and uploads (pictures pasted or attached in its own pane, which it opens with Read),
+// and stores that hold no prompt (shell-snapshots, session-env, ide, statsig, cache, plugins, skills…). An image sent
+// through the office does become a pasted image (photoattach.go): Claude Code 2.1.332 keeps its copy in its temp
+// folder, the desk's own in the support folder, and none in image-cache; an older one that writes image-cache in a
+// Claude folder desks read is never sent images (imageFloor), and the look after each attach checks (lookAfterAttach).
 var claudePromptStores = []string{
 	"*history.jsonl*", "paste-cache/**", "projects/**", "todos/**", "tasks/**", "file-history/**", "sessions/**",
 	"jobs/**", "teams/**", "debug/**", "logs/**", "traces/**", "telemetry/**", "dump-prompts/**", "api-dumps/**",
@@ -602,72 +580,23 @@ func claudeStoreFolder(dir string) (folder string, ok bool) {
 	return "//" + drive + "**/" + strings.Join(names[len(names)-2:], "/"), true
 }
 
-// photoReadTools are the tools that open a file, as each agent names them: Claude Code's Read, Gemini CLI's
-// read_file and read_many_files, OpenCode's read and Codex's view_image.
-var photoReadTools = map[string]bool{"read": true, "read_file": true, "read_many_files": true, "view_image": true}
-
 // photoFile is a photo's file name, whole.
 var photoFile = regexp.MustCompile(`^` + photoPrefix + `[0-9a-f]{32}\.(?:jpg|png)$`)
-
-// notePhotoRead deletes a desk's photo once the desk has read it: event is one of its tools having opened a file
-// (PostToolUse), and a path in its input is a photo in the desk's own folder. Another desk's reading it changes
-// nothing. With the lock held; the file goes on the deck's rounds.
-func (d *Deck) notePhotoRead(event map[string]any) {
-	if event["hook_event_name"] != "PostToolUse" {
-		return
-	}
-	tool, _ := event["tool_name"].(string)
-	id, _ := event["session_id"].(string)
-	folder := d.photoDesks[id]
-	if !photoReadTools[strings.ToLower(tool)] || folder == "" || !filepath.IsAbs(supportDir) {
-		return
-	}
-	desk := filepath.Join(supportDir, photosFolder, folder)
-	var read []string
-	var look func(value any)
-	look = func(value any) {
-		switch value := value.(type) {
-		case string:
-			path := filepath.Clean(value)
-			same := filepath.Dir(path) == desk || runtime.GOOS == "windows" && strings.EqualFold(filepath.Dir(path), desk)
-			if same && photoFile.MatchString(filepath.Base(path)) {
-				read = append(read, filepath.Base(path))
-			}
-		case []any:
-			for _, item := range value {
-				look(item)
-			}
-		case map[string]any:
-			for _, item := range value {
-				look(item)
-			}
-		}
-	}
-	look(event["tool_input"])
-	if len(read) == 0 {
-		return
-	}
-	photos := filepath.Join(supportDir, photosFolder)
-	d.rounds.run(func() {
-		if root := openDeskFolder(photos, folder); root != nil {
-			for _, name := range read {
-				_ = root.Remove(name)
-			}
-			root.Close()
-		}
-	})
-}
 
 // photoName is a photo's file name, wherever its path is written.
 var photoName = regexp.MustCompile(`[^\s"'` + "`" + `]*` + photoPrefix + `[0-9a-f]{32}\.(?:jpg|png)`)
 
-// hidePhotos is text with every photo's path, and every path into the photos folder, said as "a photo": for what
-// leaves the agent's own conversation, the events log, a desk's activity, a prompt's label and the summaries.
+// hidePhotos is text with every photo's path, and every path into the photos folder or a desk's inbox, said as "a
+// photo": for what leaves the agent's own conversation, the events log, a desk's activity, a prompt's label and the
+// summaries. An inbox's path is matched from the support folder, which can hold a space ("Application Support").
 func hidePhotos(text string) string {
 	photos := filepath.Join(supportDir, photosFolder)
 	written := []string{photos, filepath.ToSlash(photos), strings.ReplaceAll(photos, `\`, `\\`)}
 	if !filepath.IsAbs(supportDir) {
 		written = nil
+	}
+	if strings.Contains(text, sandbox.InboxName) && filepath.IsAbs(supportDir) {
+		text = inboxPathsOf(supportDir).ReplaceAllString(text, photoInTheText)
 	}
 	for _, written := range written {
 		for start := strings.Index(text, written); start >= 0; start = strings.Index(text, written) {
@@ -682,4 +611,31 @@ func hidePhotos(text string) string {
 		text = photoName.ReplaceAllString(text, photoInTheText)
 	}
 	return text
+}
+
+// inboxPathsMade is inboxPaths last made, and for which support folder: hidePhotos runs on every event.
+var inboxPathsMade struct {
+	sync.Mutex
+	support string
+	paths   *regexp.Regexp
+}
+
+// inboxPathsOf is inboxPaths(support), made once for each support folder in a row.
+func inboxPathsOf(support string) *regexp.Regexp {
+	inboxPathsMade.Lock()
+	defer inboxPathsMade.Unlock()
+	if inboxPathsMade.paths == nil || inboxPathsMade.support != support {
+		inboxPathsMade.support, inboxPathsMade.paths = support, inboxPaths(support)
+	}
+	return inboxPathsMade.paths
+}
+
+// inboxPaths matches a path into any desk's inbox in support, as written with either slash or a doubled backslash,
+// up to the end of its name.
+func inboxPaths(support string) *regexp.Regexp {
+	hires := filepath.Join(support, "hires")
+	forms := []string{regexp.QuoteMeta(hires), regexp.QuoteMeta(filepath.ToSlash(hires)), regexp.QuoteMeta(strings.ReplaceAll(hires, `\`, `\\`))}
+	slash, end := `(?:/|\\\\|\\)`, `[^\s"'`+"`"+`]`
+	return regexp.MustCompile(`(?:` + strings.Join(forms, "|") + `)` + slash + `[^/\\\s"'` + "`" + `]+` + slash +
+		regexp.QuoteMeta(sandbox.InboxName) + `(?:` + slash + end + `*)?`)
 }

@@ -1079,7 +1079,10 @@ func TestAnotherOfficesPortIsReplacedNotKeptBesideIt(t *testing.T) {
 func TestTheHookReportsToThePortInItsCommand(t *testing.T) {
 	isolate(t)
 	t.Setenv(summaryRunVariable, "")
-	writeFile(t, hookKeyFile, "test-key\n")
+	// The office named is on a port of its own: its key is in its own folder (clisupport.go).
+	copyFolder := t.TempDir()
+	writeFile(t, filepath.Join(copyFolder, "hook-key"), "test-key\n")
+	t.Setenv(testSupportVariable, copyFolder)
 	got := make(chan string, 4)
 	named := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got <- r.URL.Path + " " + r.Header.Get("X-AgentDeck-Agent") + " " + r.Header.Get(hookKeyHeader)
@@ -1264,7 +1267,10 @@ func TestTheHookFallsBackFromABadPort(t *testing.T) {
 		t.Run(bad, func(t *testing.T) {
 			isolate(t)
 			t.Setenv(summaryRunVariable, "")
-			writeFile(t, hookKeyFile, "test-key\n")
+			// The inherited office is on a port of its own: its key is in its own folder (clisupport.go).
+			copyFolder := t.TempDir()
+			writeFile(t, filepath.Join(copyFolder, "hook-key"), "test-key\n")
+			t.Setenv(testSupportVariable, copyFolder)
 			reached := make(chan string, 4)
 			inherited := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				reached <- r.Header.Get("X-AgentDeck-Agent")

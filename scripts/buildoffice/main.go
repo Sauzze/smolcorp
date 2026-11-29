@@ -45,6 +45,7 @@ var modules = []module{
 	{"talk/bubble.js", "TALK_BUBBLE"},
 	{"talk/terminal.js", "PIXEL_TERMINAL"},
 	{"talk/tv.js", "TALK_TV"},
+	{"talk/photo.js", "TALK_PHOTO"},
 	{"data/room-styles.js", "ROOM_STYLES"},
 	{"data/paints.js", "PAINTS"},
 	{"data/outfits.js", "OUTFITS"},

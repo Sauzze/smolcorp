@@ -50,6 +50,13 @@ type launcherCommand struct {
 	// agent asked for it), then answers the look numbered Look with whether it did: "pasted" or "not-taken".
 	// An older launcher, without it, only looks: its answer says neither, and nothing is typed after it.
 	PhoneText string `json:"phoneText,omitempty"`
+	// Images is a send with images (IMG3c, the image drop's design §5.4 step 6): once the launcher sees its box ready on
+	// its own screen, ImagePaths, Images images' quoted paths a line each, go as one bracketed paste, and it waits there
+	// for their placeholders, then answers the look numbered Look with one word (pasteImages, launcherlook.go), never the
+	// screen's text. StopImages, that look's number, ends its wait: your Interrupt or Reject.
+	Images     int    `json:"images,omitempty"`
+	ImagePaths string `json:"imagePaths,omitempty"`
+	StopImages string `json:"stopImages,omitempty"`
 	// Stop ends the agent: the office's firing.
 	Stop bool `json:"stop,omitempty"`
 	// Look asks for the state of the window, answered at /launcher/screen
@@ -291,6 +298,12 @@ const plainHireSandboxOnAgain = "This hire was made while the sandbox was off, a
 	"on this Mac a hire in its sandbox works in a worktree of its own, and this one has none. Close this window and hire again."
 
 func launch(run *launcherRun) int {
+	// The office's key goes only to the office, and a test copy's only to that copy (clisupport.go): a port whose
+	// folder this run didn't decide starts nothing, and is sent nothing.
+	if err := officeKeyRefusal(Port); err != nil {
+		fmt.Fprintln(os.Stderr, "smolcorp run:", err)
+		return 2
+	}
 	args := run.command
 	folder, _ := os.Getwd()
 	// Whether its agent starts in a sandbox of its own, read once, before its first message is made (FXSWITCHPLAIN).
@@ -300,8 +313,8 @@ func launch(run *launcherRun) int {
 	// its first message, when the app wrote it a brief.
 	var startEnv *hireStartEnv
 	if run.hireID != "" {
-		key, _ := os.ReadFile(hookKeyFile)
-		got, err := fetchHireStartEnv(hireStartClient(), fmt.Sprintf("http://127.0.0.1:%d", Port), string(key), run.hire, run.hireID)
+		key, _ := officeKey(hookKeyFile, Port)
+		got, err := fetchHireStartEnv(officeClient(Port, hireStartClient()), fmt.Sprintf("http://127.0.0.1:%d", Port), key, run.hire, run.hireID)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "smolcorp: couldn't get this hire's start settings, so nothing was started: %v\n", err)
 			return 1
@@ -313,8 +326,8 @@ func launch(run *launcherRun) int {
 	// window's environment: a terminal may start its window with an environment of its own.
 	gmToken := ""
 	if run.hireID == "" && run.hire != "" && run.role == gmRole {
-		key, _ := os.ReadFile(hookKeyFile)
-		got, err := fetchHireStartEnv(hireStartClient(), fmt.Sprintf("http://127.0.0.1:%d", Port), string(key), run.hire, "")
+		key, _ := officeKey(hookKeyFile, Port)
+		got, err := fetchHireStartEnv(officeClient(Port, hireStartClient()), fmt.Sprintf("http://127.0.0.1:%d", Port), key, run.hire, "")
 		if gmToken = got.Set[gmTokenEnvironment]; err == nil && gmToken == "" {
 			err = errors.New("Smolcorp gave no token")
 		}
@@ -452,6 +465,13 @@ func launch(run *launcherRun) int {
 		// its window inherited (an engine hire's start says the same: hirelauncher.go).
 		cmd.Env = plainGMEnv(cmd.Env, gmToken, runtime.GOOS == "windows")
 	}
+	// A session of yours with no hire: on a Mac, its Claude Code's own temp folder, asked for before it starts; and
+	// what each of its connections says of it (runtemp.go).
+	var words url.Values
+	if agentNamed(args[0]) == Claude {
+		key, _ := officeKey(hookKeyFile, Port)
+		cmd.Env, words = run.runSession(cmd.Env, id, program, args[1:], fmt.Sprintf("http://127.0.0.1:%d", Port), key)
+	}
 	cmd.Dir = folder
 	var agent agentStart = ptyAgent{cmd}
 	if walled != nil {
@@ -479,14 +499,14 @@ func launch(run *launcherRun) int {
 	prepareConsole()
 
 	input := &lockedWriter{w: terminal}
-	cursor := &cursorMode{bracketed: screen.Bracketed}
+	cursor := &cursorMode{bracketed: screen.Bracketed, screen: screen}
 	go func() { _, _ = io.Copy(input, os.Stdin) }()
 	go func() { _, _ = io.Copy(os.Stdout, io.TeeReader(terminal, io.MultiWriter(cursor, screen))) }()
 	go followSize(terminal, screen)
 	// A Mac's plain hire started outside its sandbox (the owner's switch off) says so each time it connects, so its desk
 	// keeps its No sandbox tag after the core restarts, its token spent (FXSWITCHPLAIN).
 	unsandboxed := launcherSandboxes && run.hire != "" && run.hireID == "" && walled == nil
-	go serveDeck(id, agentNamed(args[0]), folder, run.role, run.hire, unsandboxed, walled.ownHookKey(), walled.noteConnected, input, cursor, screen, func() { stopProcess(agent.process()) })
+	go serveDeck(id, agentNamed(args[0]), folder, run.role, run.hire, unsandboxed, words, walled.ownHookKey(), walled.noteConnected, input, cursor, screen, func() { stopProcess(agent.process()) })
 
 	if err := agent.Wait(); err != nil {
 		var exit *exec.ExitError
@@ -800,6 +820,8 @@ type cursorMode struct {
 	// bracketed says whether the agent has bracketed paste on, now (the screen's
 	// mode 2004). Nil reads as off.
 	bracketed func() bool
+	// screen is what the agent draws, where a send with images reads its box (pasteImages); nil reads as no box.
+	screen *launcherScreen
 
 	mu          sync.Mutex
 	application bool
@@ -859,38 +881,53 @@ func (c *cursorMode) pasteBytes(text string) (string, bool) {
 // serveDeck connects to the app and carries out its commands until the
 // agent exits, reconnecting whenever the connection drops. relayKey is the
 // launcher's own hook key, its sandboxed agent's relay's ("" for none), given
-// to the app at each connection; connected is told once the app took it.
-func serveDeck(id string, agent Agent, folder, role, hire string, unsandboxed bool, relayKey string, connected func(), input io.Writer, cursor *cursorMode, screen *launcherScreen, stop func()) {
+// to the app at each connection; connected is told once the app took it. words
+// are what it says of its session at each connection (runtemp.go).
+func serveDeck(id string, agent Agent, folder, role, hire string, unsandboxed bool, words url.Values, relayKey string, connected func(), input io.Writer, cursor *cursorMode, screen *launcherScreen, stop func()) {
 	query := url.Values{"id": {id}, "agent": {string(agent)}, "folder": {folder}, "role": {role}, "hire": {hire}}
 	if unsandboxed {
 		query.Set("sandbox", "off")
 	}
+	for name, values := range words {
+		query[name] = values
+	}
 	base := fmt.Sprintf("http://127.0.0.1:%d", Port)
 	address := base + "/launcher?" + query.Encode()
+	// To an office on a port of its own, every connection, the long one and each answer's, proves itself first
+	// (officeClient): the key goes over none that didn't.
+	client := officeClient(Port, http.DefaultClient)
 	for {
-		if key, err := os.ReadFile(hookKeyFile); err == nil {
+		if secret, err := officeKey(hookKeyFile, Port); err == nil {
 			request, _ := http.NewRequest(http.MethodGet, address, nil)
-			secret := strings.TrimSpace(string(key))
 			request.Header.Set(hookKeyHeader, secret)
 			if relayKey != "" {
 				request.Header.Set(launcherRelayKeyHeader, relayKey)
 			}
-			if response, err := http.DefaultClient.Do(request); err == nil {
+			if response, err := client.Do(request); err == nil {
 				if response.StatusCode == http.StatusOK && relayKey != "" {
 					connected()
 				}
 				look := func(proof, number string) {
-					postScreenAnswer(http.DefaultClient, base, secret, proof, id, number, screen)
+					postScreenAnswer(client, base, secret, proof, id, number, screen)
 				}
 				pasted := func(proof, number, outcome string) {
-					postPasteAnswer(http.DefaultClient, base, secret, proof, id, number, outcome, screen)
+					postPasteAnswer(client, base, secret, proof, id, number, outcome, screen)
 				}
 				followWith(response.Body, input, cursor, look, pasted, stop)
 				response.Body.Close()
 			}
 		}
-		time.Sleep(reconnectDelay)
+		if !launcherReconnects() {
+			return
+		}
 	}
+}
+
+// launcherReconnects waits before serveDeck connects again, and says whether it does: always, but in a row that
+// follows the stream across its reconnects and then ends it.
+var launcherReconnects = func() bool {
+	time.Sleep(reconnectDelay)
+	return true
 }
 
 // stopProcess asks the agent to end, and makes it after a moment. Windows
@@ -914,6 +951,7 @@ func followWith(commands io.Reader, input io.Writer, cursor *cursorMode, look fu
 	pasted func(proof, number, outcome string), stop func()) {
 	lines := bufio.NewScanner(commands)
 	proof := "" // the secret from the stream's first line
+	var waits imageWaits
 	for lines.Scan() {
 		var command launcherCommand
 		if json.Unmarshal(lines.Bytes(), &command) != nil {
@@ -922,6 +960,22 @@ func followWith(commands io.Reader, input io.Writer, cursor *cursorMode, look fu
 		switch {
 		case command.Secret != "":
 			proof = command.Secret // not a command
+		case command.Images > 0 && command.Look != "":
+			// The box read and the paste here, in order with every other command; the wait on its own, so its stop
+			// can come down the stream.
+			stop := waits.start(command.Look)
+			outcome := cursor.pasteImages(input, command.ImagePaths)
+			go func(proof, look string, images int) {
+				if outcome == "" {
+					outcome = cursor.waitForImages(images, stop)
+				}
+				waits.end(look)
+				if pasted != nil {
+					pasted(proof, look, outcome)
+				}
+			}(proof, command.Look, command.Images)
+		case command.StopImages != "":
+			waits.stop(command.StopImages)
 		case command.PhoneText != "":
 			// Written before the answer, in this one goroutine: the answer is what was done.
 			outcome := "not-taken"
@@ -983,6 +1037,9 @@ type launcherTab struct {
 	// The plain hire with a worktree of its own this launcher is the window of (plainhireend.go): from its token, or
 	// from its folder once it connects again without it; "" for any other.
 	plainDesk string
+	// ownDesk is the desk a plain hire's sandbox was told (--desk), and ownConfig the Claude folder it was hired on ("" for
+	// ~/.claude), from its hire's token alone (photostage.go, phototakers.go); "" for any other.
+	ownDesk, ownConfig string
 	// hookHash is the hash of the launcher's own hook key, which its sandboxed agent's relay sends with (hookrelay.go),
 	// as its connection gave it; "" for none. Under the deck's lock.
 	hookHash string
@@ -993,6 +1050,8 @@ type launcherTab struct {
 	gone         chan struct{}
 	// What its screen said made it unknown, each logged once (launcherScreenAnswered). Under the deck's lock.
 	screenBroke map[string]bool
+	// What its launcher said of its session at this connect (runtemp.go): set at each connect. Under the deck's lock.
+	said launcherWords
 	// The ends of its connection to this app as the app saw them, and the launcher's own process, found from them
 	// once it's asked for (process, in preview.go). Under conn.
 	conn             sync.Mutex

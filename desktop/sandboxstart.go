@@ -65,6 +65,10 @@ var linkCheckSkipped = map[string]string{
 	"plants the owner's programs run later: what a terminal reads at a window's start": "the owner's preferences and terminals' folders: every app's, growing with use, too big to walk at each start; no desk writes there",
 	"plants the owner's programs run later: a hired agent's own settings":              "the owner's agents' own folders, their sessions and logs among them: too big to walk at each start; no desk writes there",
 	"plants the owner's programs run later: the keychains":                             "the owner's keychains: no desk writes there, and a keychain's second name is the owner's",
+	// FXCLAUDETMP: denied whole, read and write, so a desk started since neither reads a file there nor links one in or
+	// out. What the walk no longer finds is a second name made before, by a desk with an older profile or one with no
+	// sandbox, in a place desks read (RT126CLAUDETMP O1): of a file there that desk could read anyway.
+	"Claude Code's shared temp folder, whole": "every Claude Code session's own files (the owner's, the GM by hand's, older desks'), growing with use: a scratchpad can hold whole trees, too big to walk at each start; no desk started since writes there, but older desks could link out of it",
 }
 
 // accountFoldersSkipped are the folders in an account folder the link check passes over: its transcripts, its
@@ -308,7 +312,8 @@ func linkLooks(pol *sandbox.Policy, pl sandbox.Places) (looks []linkLook, skip f
 	return kept, func(folder string) bool {
 		return slices.Contains(passed, folder) || inModules(folder) ||
 			objects != "" && filepath.Dir(folder) == objects && looseObjects(filepath.Base(folder)) ||
-			gmWorkspaceSkipped(supports, folder) || gmProjectStagingSkipped(supports, folder)
+			gmWorkspaceSkipped(supports, folder) || gmProjectStagingSkipped(supports, folder) || deskTempSkipped(supports, folder) ||
+			runTempSkipped(supports, folder)
 	}
 }
 

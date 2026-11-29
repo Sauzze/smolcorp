@@ -359,7 +359,8 @@ func TestTwoSessionsInAWorktreeAreNeitherTakenForTheHiresTab(t *testing.T) {
 }
 
 // RHIRE B2: Setup says what a fire's 200 says (no window closed, and why a worktree stayed) under the team, where it
-// outlives the fired hire's row; run in node on setup.html's own firedSaid. Without node the test is skipped.
+// outlives the fired hire's row, and under the GM's row for the GM (FXGMFIRE); run in node on setup.html's own
+// firedSaid. Without node the test is skipped.
 func TestSetupSaysWhenAFireClosedNoWindow(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -370,7 +371,7 @@ func TestSetupSaysWhenAFireClosedNoWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := string(data)
-	for _, want := range []string{"tell('team-problem', await firedSaid(res)); load(); return;", "tell('gm-problem', await firedSaid(res)); load();"} {
+	for _, want := range []string{"tell('team-problem', await firedSaid(res)); load(); return;", "const firedWords = await firedSaid(res);", "tell('gm-fire-said', firedWords || 'Your General Manager was fired.');"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("setup.html doesn't say a fire's answer: no %q", want)
 		}
@@ -447,5 +448,31 @@ const post = async () => ({ status, ok: status >= 200 && status < 300, text: asy
 	want := `{"fired":[true,true,false],"flashed":["Rex is marked fired, but Smolcorp couldn't find its window, so it wasn't closed. If it's still open, close it there.","Rex runs in a window of its own…"]}`
 	if got := strings.TrimSpace(string(out)); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+// RT126IMG3A N4: a hire's window a message with images is being sent to is there, not gone: the office's fire is
+// refused with the send's words, with force or not, its window not closed nor the hire marked fired; once the desk is
+// given back, the fire closes it as ever.
+func TestAFireWaitsForASendWithImagesToItsWindow(t *testing.T) {
+	d, _, fake := ownWindowHire(t, "tty:/dev/ttys009", "fired")
+	mark, ok := d.markSending("tty:/dev/ttys009", photoSending{session: "rex-1"})
+	if !ok {
+		t.Fatal("not taken")
+	}
+	for _, force := range []url.Values{{}, {"force": {"1"}}} {
+		if status, message := d.Perform("fire", "rex-1", force); status != http.StatusConflict || message != photoStillSending {
+			t.Errorf("force %v: %d %q", force, status, message)
+		}
+		if len(closedTabs(fake)) != 0 || registered(t)[0].State != "working" {
+			t.Errorf("force %v: closed %+v, row %+v", force, fake.asked, registered(t)[0])
+		}
+	}
+	d.clearSending("tty:/dev/ttys009", mark)
+	if status, message := d.Perform("fire", "rex-1", url.Values{}); status >= http.StatusBadRequest {
+		t.Fatalf("given back: %d %q", status, message)
+	}
+	if len(closedTabs(fake)) != 1 || registered(t)[0].State != "fired" {
+		t.Errorf("given back: closed %+v, row %+v", fake.asked, registered(t)[0])
 	}
 }

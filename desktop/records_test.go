@@ -521,6 +521,10 @@ func TestOnAMacEveryFileInTheSupportFolderHasAClass(t *testing.T) {
 		"sandbox-canary-*": notSecret,
 		// SA-X8: in each desk's own folder, hires/<id>/, by the name the sandbox's Policy gives it ("its own Claude folder").
 		"hires/<id>/claude": deskOwn,
+		// FXCLAUDETMP: its own temp folder, its Claude Code's CLAUDE_CODE_TMPDIR (desktemp.go): what its sessions keep.
+		"hires/<id>/" + sandbox.OwnTempName: deskOwn,
+		// IMG1: its inbox, what the owner sent it: its sandbox reads it, only the core writes it.
+		"hires/<id>/" + sandbox.InboxName: deskOwn,
 		// SA-X11: an earlier version's copy of report.sh, which the core rewrites at each start into a pointer to the
 		// app's (reportscript.go): it names the app's script, the port and this folder, and no key.
 		reportScriptName: notSecret,
@@ -535,8 +539,20 @@ func TestOnAMacEveryFileInTheSupportFolderHasAClass(t *testing.T) {
 		// FXGITROWS2: each repo's default branch as the core first read it (deskgitrows.go). It names branches, and lets
 		// no one in; only the core and the owner write it, and the owner's edit is how a pin is refreshed.
 		defaultBranchesName: notSecret,
+		// FXRUNTEMP: the temp folders of your own sessions started with smolcorp run (runtemp.go): what they keep.
+		runTempFolder: notSecret,
+		// RT126CLISUPPORTR2 N1′: the office's record, as the core writes it at its start on 7710 (officeproof.go): its
+		// port alone. A secret is only ever an office's on a port of its own, which a Mac never runs.
+		officeProofName: notSecret,
 	}
 	d, mac, phoneKey, _ := macDeck(t)
+	keepOfficeProof(t)
+	onDefaultPort(t)
+	noSupportDecision(t) // the core's: its folder given, nothing decided
+	recordOfficeProof(true)
+	if record, err := readOfficeProof(supportDir); err != nil || record.Secret != "" {
+		t.Fatalf("the core's office record: %+v %v", record, err)
+	}
 	sendKey := withAHire(t)
 	d.mu.Lock()
 	peerKey := d.macPeers.pair("Studio Mac")
@@ -576,6 +592,20 @@ func TestOnAMacEveryFileInTheSupportFolderHasAClass(t *testing.T) {
 	if err := makeDeskClaude(deskClaudeFolder(supportDir, "hire01"), deskClaude{Trusted: homeDir, MCP: []string{"ticked"}}); err != nil {
 		t.Fatal(err)
 	}
+	// FXCLAUDETMP: its own temp folder, with what a session keeps there (a stand-in image).
+	if temp, err := makeDeskTemp(supportDir, "hire01"); err != nil {
+		t.Fatal(err)
+	} else {
+		writeFile(t, filepath.Join(temp, "claude-501", "-p", "s", "images", "1.png"), "standin")
+	}
+	// FXRUNTEMP: a smolcorp run session's own temp folder, with what it keeps there (a stand-in image).
+	if temp, err := makeRunTemp(supportDir, strings.Repeat("A1", 16)); err != nil {
+		t.Fatal(err)
+	} else {
+		writeFile(t, filepath.Join(temp, "claude-501", "-p", "s", "images", "1.png"), "standin")
+	}
+	// IMG1: its inbox, with what the owner sent (a stand-in image), as the core's send leaves it.
+	writeFile(t, filepath.Join(hireFolder(supportDir, "hire01"), sandbox.InboxName, "smolcorp-photo-0123456789abcdef0123456789abcdef.png"), "standin")
 	sawDeskClaude := false
 	// A canary only where `enter` has one to check (a Mac, Linux): off unix, NewCanary makes nothing.
 	if _, err := sandbox.NewCanary(supportDir); sandbox.HasCanary && err != nil {

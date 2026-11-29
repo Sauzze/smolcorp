@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -240,6 +241,10 @@ func TestASessionOnAnUnconfirmedClaudeFolderSaysWhyItHasNoConversation(t *testin
 // the real launcher, in a process of its own, with a support folder of its own (no hook key: it never reaches an app).
 const launcherStandInVariable = "SMOLCORP_LAUNCHER_STANDIN"
 
+// launcherStandInAsMainVariable makes the launcher stand-in decide its folder as main does (clisupport.go), with the
+// test copy's folder it holds named ("-" for none).
+const launcherStandInAsMainVariable = "SMOLCORP_LAUNCHER_STANDIN_AS_MAIN"
+
 // launcherStandInOfficeVariable, when set, holds as JSON the config file and hook key file the stand-in reads in place
 // of its own, {"config": …, "hookKey": …}: an office's, so it reaches that office's app, as a hire's launcher reaches
 // Smolcorp (gmtokenwin_test.go).
@@ -257,6 +262,23 @@ func launcherStandIn(encoded string) int {
 			return 3
 		}
 		configFile, hookKeyFile = files.Config, files.HookKey
+	}
+	// Its folder for its port (clisupport.go): as main decides it, from the environment, when the row asks for main's way;
+	// else this folder of its own, taken as the test copy's for a port of its own, with nothing moved.
+	if named := os.Getenv(launcherStandInAsMainVariable); named != "" {
+		// TestMain's temp folders unset SMOLCORP_TEST_SUPPORT_DIR: the row names it here instead ("-" for none).
+		getenv := func(name string) string {
+			if name == testSupportVariable {
+				return strings.TrimPrefix(named, "-")
+			}
+			return os.Getenv(name)
+		}
+		if err := useSupportFolderWith(append([]string{"run"}, args...), getenv); err != nil {
+			fmt.Fprintln(os.Stderr, "smolcorp:", err)
+			return 2
+		}
+	} else if testCopyPort() != 0 {
+		supportDecided.Store(&supportDecision{port: Port, test: true, found: filepath.Join(supportDir, "office")})
 	}
 	if code := launcherStandInPlaces(); code != 0 {
 		return code

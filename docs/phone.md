@@ -165,6 +165,16 @@ Left in `!` mode or with a menu open at the Mac (/resume, /model, Ctrl-R),
 Claude Code looks idle, so Smolcorp still reads it as waiting: several lines
 go to that mode or menu, and Return runs them or picks the highlighted item.
 
+## Photos from the phone (Mac, over Tailscale)
+
+In the box that opens for **Type to …** or after you dictate, 📷 beside
+**Send ⏎** picks images on your phone, up to 4, and they go with your words
+when you tap **Send ⏎**, or on their own. Each shows as a chip with ✕ to take
+it out, and **Type only** is greyed while there are any. They go over
+Tailscale only, never over the Wi-Fi, to the desks that take images in the
+office: [Images](office.md#images-mac) says which, and what's kept. Where they
+can't go, 📷 is greyed: tap it to see why.
+
 ## The phone's own mic (Mac, over Tailscale)
 
 With **Phone microphone** on, the phone can do the listening itself. Browsers

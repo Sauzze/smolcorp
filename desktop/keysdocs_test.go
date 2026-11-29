@@ -205,6 +205,9 @@ func TestTheKeysDocsLinksLand(t *testing.T) {
 		{"keys-and-guard.md", "what-this-doesnt-stop"},
 		{"keys-and-guard.md", "if-you-build-smolcorp-yourself-your-signing-key"},
 		{"team.md", "the-fence-and-who-gets-it"},
+		// IMG6's links between the office's and the phone's images.
+		{"office.md", "images-mac"},
+		{"phone.md", "photos-from-the-phone-mac-over-tailscale"},
 	} {
 		if !anchors(link.doc)[link.anchor] {
 			t.Errorf("docs/%s has no heading for #%s", link.doc, link.anchor)

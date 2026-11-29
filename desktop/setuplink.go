@@ -30,6 +30,9 @@ type setupSession struct {
 	token string
 	// window: opened by Smolcorp's own window, never by a link a browser was handed.
 	window bool
+	// testWindow: opened by a test copy's own setup link under SMOLCORP_TEST_SETUP (testsetup.go): the copy's Settings
+	// window for every check that asks, but a link's session still, whose changes the "used first" report keeps.
+	testWindow bool
 	// tapped: opened by the owner's tap on the phone (setupask.go), off a Mac: no link's token, and not the window.
 	tapped bool
 	// changes is what it changed, as "POST /setup/hooks", oldest first, at most setupChangesKept.
@@ -97,10 +100,11 @@ func (a *Access) NewTappedSetupSession() string {
 	return id
 }
 
-// IsWindowSession is whether id is an open session Smolcorp's own window opened.
+// IsWindowSession is whether id is an open session Smolcorp's own window opened, or, in a test copy under
+// SMOLCORP_TEST_SETUP, the one its own setup link opened (testsetup.go).
 func (a *Access) IsWindowSession(id string) bool {
 	s := a.setupSessionOf(id)
-	return s != nil && s.window
+	return s != nil && (s.window || s.testWindow)
 }
 
 // noteTokenUsed remembers that token opened session.
@@ -237,6 +241,7 @@ var setupChangeWords = map[string]string{
 	"POST /setup/gm/fire":           "fired someone",
 	"POST /setup/hire":              "hired someone",
 	"POST /setup/hire/gm":           "hired a General Manager",
+	"POST /setup/gm/adopt":          "made your General Manager started by hand a hired one",
 	"POST /setup/guard":             "changed the hires' guard",
 	"POST /setup/webhook":           "changed where events are sent (Tell other tools)",
 	"POST /setup/wifityping":        "changed typing over Wi-Fi",

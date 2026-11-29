@@ -206,7 +206,7 @@ func TestAMadeButtonsTextIntoTheGMIsNeverKept(t *testing.T) {
 // primitives passing it on, or calls coreTypes itself, or is mail's, which mailSend notes as it is sent and which
 // is never typed into the GM's window (mail_gate.go).
 func TestEveryWayTheCoreTypesIntoADeskNotesIt(t *testing.T) {
-	primitives := []string{"Type", "Paste", "phoneText", "pasteIntoLauncher", "hostPhoneText"}
+	primitives := []string{"Type", "Paste", "phoneText", "pasteIntoLauncher", "pasteImagesIntoLauncher", "hostPhoneText"}
 	mails := []string{"mailType", "paste"}
 	files, _ := filepath.Glob("*.go")
 	checked := 0
@@ -283,7 +283,7 @@ func TestAPromptOfTheGMsSessionIsKeptAsItsTerminalsOnlyAndAnotherDesksNever(t *t
 	}
 }
 
-// A photo's prompt is the core's words (photo.go types it through typeText): never kept, typed or as its prompt.
+// Words the core typed through typeText for itself, as PH1's photo did: never kept, typed or as its prompt.
 func TestAPhotosPromptIsNeverTheOwners(t *testing.T) {
 	saved, settle := host, phoneTextSettle
 	host, phoneTextSettle = nil, time.Millisecond
@@ -292,7 +292,7 @@ func TestAPhotosPromptIsNeverTheOwners(t *testing.T) {
 	d.config.PhoneMicEnabled = true
 	newFakeLauncherAs(t, d, "LG", "/work/office", gmRole, "", "idle-empty", true)
 	d.Ingest(map[string]any{"hook_event_name": "Stop", "session_id": "gm1", "cwd": "/work/office"}, "claude", "launcher:LG", "", 20)
-	text := photoLookAt + `"/support/photos/abc/1.jpg"`
+	text := `Look at this image: "/support/photos/abc/1.jpg"`
 	send := true
 	if status, message := d.typeText(textFromPhone, text, "gm1", &send); status != http.StatusNoContent {
 		t.Fatalf("%d %s", status, message)

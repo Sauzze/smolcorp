@@ -66,24 +66,46 @@ func registerPhoneRoute(row phoneRoute) {
 	if (row.access == accessPeer) != strings.HasPrefix(row.path, "/peer/") {
 		panic("a peer route outside /peer/, or another class's inside it: " + key)
 	}
+	// A size over the server's only for a class a request can be seen in before its body is read (requestLimits).
+	if row.maxBody > maxRequestSize && row.access != accessWindow && row.access != accessPhoneSecure {
+		panic("a phone route bigger than the server's, of a class not known before its body: " + key)
+	}
 	phoneRouteTable[key] = &row
 }
 
 // phoneRouteFor is the row for a method and path, or nil.
 func phoneRouteFor(method, path string) *phoneRoute { return phoneRouteTable[method+" "+path] }
 
-// requestLimits are how big a request's body may be and how long it may take to arrive: its row's, else the server's.
-func requestLimits(method, path string) (int64, time.Duration) {
+// requestLimits are how big a request's body may be and how long it may take to arrive: its row's, else the
+// server's. A signed body is read before its signature is checked (readSigned), so before anyone knows whose it
+// is: a row's size over the server's is given only where the request is in the row's class already, from what is
+// known before its body (sizedBeforeBody), and never to a feature that's off (FXSIGNEDBODY).
+func requestLimits(r *request) (int64, time.Duration) {
 	size, wait := int64(maxRequestSize), requestTimeout
-	if row := phoneRouteFor(method, path); row != nil {
-		if row.maxBody > 0 {
-			size = row.maxBody
-		}
-		if row.timeout > 0 {
-			wait = row.timeout
-		}
+	row := phoneRouteFor(r.Method, r.URL.Path)
+	if row == nil || dormantRoute(r.URL.Path) || row.maxBody > maxRequestSize && !row.access.sizedBeforeBody(r) {
+		return size, wait
+	}
+	if row.maxBody > 0 {
+		size = row.maxBody
+	}
+	if row.timeout > 0 {
+		wait = row.timeout
 	}
 	return size, wait
+}
+
+// sizedBeforeBody says whether a request is in the class from what is known before its body: the office's window
+// is on this computer and never signs (a signed request to its routes is refused unread: handle), and a phone over
+// Tailscale is over Tailscale (fromTailnet reads no body). No other class may have a bigger row (registerPhoneRoute).
+func (a access) sizedBeforeBody(r *request) bool {
+	switch a {
+	case accessWindow:
+		return r.isLocal && !isSigned(r.Request)
+	case accessPhoneSecure:
+		return r.secure()
+	}
+	return false
 }
 
 // secure says whether the request came over Tailscale: to this computer's tailnet address from another device's,
@@ -139,18 +161,23 @@ func (d *Deck) servePhoneRoute(w http.ResponseWriter, r *request, phoneID string
 	if row == nil {
 		return false
 	}
-	// A feature this version leaves off (dormant.go), before its class's refusal, which would name it.
-	if dormantRoute(r.URL.Path) {
-		answerDormant(w)
-		return true
-	}
-	if !row.access.lets(r, phoneID) {
-		writeStatus(w)(http.StatusForbidden, row.refusal(d))
+	if dormantRoute(r.URL.Path) || !row.access.lets(r, phoneID) {
+		d.refuseByRow(w, row)
 		return true
 	}
 	r.phoneID = phoneID
 	row.serve(d, w, r, r.URL.Query().Get("session"))
 	return true
+}
+
+// refuseByRow answers a request its row keeps out: a feature this version leaves off (dormant.go) as off, before
+// its class's refusal, which would name it.
+func (d *Deck) refuseByRow(w http.ResponseWriter, row *phoneRoute) {
+	if dormantRoute(row.path) {
+		answerDormant(w)
+		return
+	}
+	writeStatus(w)(http.StatusForbidden, row.refusal(d))
 }
 
 // says is a refusal that is always the same words.

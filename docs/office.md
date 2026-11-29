@@ -259,7 +259,7 @@ setup page (it's off until you do):
   and the packing up, or **Plain**, where people just walk in and out.
 
 **Hire by role.** A role is a name, an agent, a model, an effort, a badge and
-instructions, set under *Roles* on the setup page. Nineteen come with
+instructions, set under *Roles* on the setup page. Twenty-three come with
 Smolcorp, each reporting what it finds and asking before it changes anything:
 
 - **Reviewer** (glasses and a red pen): reviews the changes you point it to,
@@ -271,20 +271,26 @@ Smolcorp, each reporting what it finds and asking before it changes anything:
   docs you pick against the code.
 - **Refactorer** (a wrench, in a hard hat): proposes one refactor at a time,
   within the limits you give.
-- And fourteen more, each dressed for the job: an **Art Director**, a
+- **Writer** (a speech bubble, in a waistcoat): writes captions, newsletters,
+  a course's texts and the like in your language and your tone, keeps notes on
+  your style, asks before changing a published text, and never publishes or
+  sends anything itself.
+- And seventeen more, each dressed for the job: an **Art Director**, a
   **Lawyer** (who says it isn't legal advice), a **Therapist** for when you're
   stuck, a **Plumber** for pipelines, a **General Manager** to run a team of
   agents (see [Run a team](team.md#run-a-team)), a **Janitor** for clean-ups, a
   **Firefighter** for outages, a **Pilot** for releases, a **Postman** for
   notifications and webhooks, an **Accountant**, a **Marketer**, a **Security
-  guard**, a **Chef** for scaffolds and prototypes, and a **Thinker**, who
-  thinks a question through and writes it up.
+  guard**, a **Chef** for scaffolds and prototypes, a **Thinker**, who thinks a
+  question through and writes it up, a **Builder**, who builds what you
+  describe on a branch of its own, a **Designer**, who proves one direction
+  with real mockups, and a **Mini Manager**, who plans and runs one project
+  and asks for the hires it needs.
 
 Setup's brief library also has briefs to start a role of your own from: a
-**Builder**, a **Designer**, a **Pixel artist**, a **Planner**, a **Fixer**, a
-**Study**, and **Security** and **Performance auditors**. On the Mac, each role
-starts from its brief, written into its folder; on Windows and Linux, from its
-instructions.
+**Pixel artist**, a **Planner**, a **Fixer**, a **Study**, and **Security**
+and **Performance auditors**. On the Mac, each role starts from its brief,
+written into its folder; on Windows and Linux, from its instructions.
 
 New roles that come with an update are added once, at the end of yours; one
 you've deleted isn't brought back. Change any of them, put them in your order,
@@ -437,3 +443,63 @@ What it does, and doesn't:
   headless run shows its conversation and its question, with no keys and
   nothing to type into.
 - **One at a time:** one bubble open, one desk in the Pixel Terminal.
+
+## Images (Mac)
+
+Drop an image on a desk's open bubble or on the Pixel Terminal, or paste one
+into its line to type on, and it goes with your words when you press Enter, or on
+its own. Each image shows as a small chip with ✕ to take it out, up to 4 for
+one message. Before it's sent, each is drawn again in the office's window:
+the right way up, at most 2,000 pixels a side and 8 MB. A GIF goes as its
+first frame, and an SVG drawing is refused. It's in the office's own window on
+your Mac, the one **Show Office** opens, and from a paired phone over
+Tailscale (see [Photos from the phone](phone.md#photos-from-the-phone-mac-over-tailscale)).
+
+**Which desks take images.** Claude Code desks that Smolcorp starts in their
+sandbox, and Claude Code sessions you start with `smolcorp run claude` while
+Smolcorp is running. For a General Manager you start yourself, that's
+`smolcorp gm login -- smolcorp run claude`. A desk that can't take them says
+why as soon as you drop one, in one sentence, and the phone's 📷 is greyed
+with the same words. Not yet:
+
+- Codex, Gemini CLI, OpenCode and other agents;
+- desks with the sandbox off;
+- sessions you start without `smolcorp run`: in your own tmux, or in
+  Terminal, iTerm2 or Ghostty;
+- a plain hire or a `smolcorp run` session on a Claude account other than
+  your main one (`~/.claude`), or on a Claude Code older than 2.1.332;
+- a session started with `--settings`, and any desk whose Claude Code settings
+  set `CLAUDE_CODE_TMPDIR`, as Smolcorp then can't tell where its copy goes;
+- Smolcorp on Linux and Windows.
+
+**A desk started before this update** takes images once it starts again, and
+its card says how: a hire, with **Restart** in Setup's Sandbox section (a
+restart ends its conversation); a hired General Manager, by firing it and
+hiring it again; a plain hire, by closing its window and hiring it again; a
+`smolcorp run` session, by starting it again.
+
+**How it's sent.** Smolcorp pastes the images into the desk's input box
+first, waits until Claude Code shows each one there, and only then types your
+words and presses Return. If the box already holds something, nothing is sent
+and you're told. Press **esc** while the images are opening to stop it:
+nothing is sent. Once Return has gone, esc waits a moment while Smolcorp checks that the
+message left the box.
+
+**When it doesn't go.** If Claude Code takes too long to open an image, or
+doesn't take it, nothing is sent, and you're told what's left in its input
+box and how to clear it. Until that box is cleared, the desk takes no other
+words from Smolcorp, and its mail waits. After you clear it in its terminal,
+your next message goes once Smolcorp has read the box empty twice, a second
+apart. Images that were pasted in are used up, even when the message didn't
+go: take their chips out and drop the images in again.
+
+**Where an image is kept.** Smolcorp deletes its own copy once the desk has
+the image. The desk keeps it in its conversation, as it does everything you
+send it:
+
+- **A hire Smolcorp manages,** and a hired General Manager, in its own Claude
+  folder, until you fire or restart it.
+- **A plain hire and a `smolcorp run` session,** in your Claude folder, with
+  your own conversations, and a copy in a folder of Smolcorp's that goes when
+  the session ends. Desks in their sandbox can't open either. Desks with the
+  sandbox off can, as they can read your conversations.

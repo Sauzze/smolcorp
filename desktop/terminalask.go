@@ -448,6 +448,13 @@ func (d *Deck) keyForAsk(kind string) (string, string) {
 		return key, ""
 	}
 	// A General Manager you start yourself gets a new token at each start: one an earlier start held stops working.
+	// Never while a GM is being hired: Make this my hired General Manager switches "by hand" off once its hire has
+	// started, and a token given in between would go on working with the setting off (RT126GMRES-R4 N2). Held until
+	// the token is given, so neither goes ahead in the middle of the other.
+	if !d.gmHiring.TryLock() {
+		return "", gmBeingHired
+	}
+	defer d.gmHiring.Unlock()
 	d.mu.Lock()
 	allowed := d.byHandAllowed()
 	d.mu.Unlock()
@@ -456,14 +463,23 @@ func (d *Deck) keyForAsk(kind string) (string, string) {
 	}
 	// While the records' key can't be read no new token is kept (gmTokenKeeper.writeNow), so none is given: refused
 	// with Setup's reason, as a rotation in Setup is (RT126SK1R4 follow-up 3), and the token from before goes on
-	// working, now and after the restart.
+	// working, now and after the restart. Nor is the manager turned on then: refused before anything changes.
 	if recordsHeldOnly() {
 		return "", recordsHeldAnswer
 	}
+	// The owner's Allow, in Smolcorp's own window, is their yes to a General Manager running the team, as Hire your
+	// General Manager is (hireGMFromSetup): a GM given its token with the manager off would be told 409 at its first
+	// call. So once its token is made, the manager goes on in the same step, saved and sealed as POST /setup/gm/manager
+	// does it; with no token made, nothing changes. Hire and fire from the office is left as it is.
 	if !d.rotateGMToken() {
 		return "", "The General Manager's new token couldn't be saved. Try again."
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if !d.config.ManagerEnabled {
+		d.config.ManagerEnabled = true
+		d.config.save()
+		d.changed()
+	}
 	return d.gmToken, ""
 }

@@ -82,8 +82,16 @@ func MakeSupportFolder() {
 
 // useSupportDir points everything kept in the support folder at dir, before
 // anything is read from it: the Mac app's engine (`smolcorp core`) is given
-// the folder the app chose, a test copy's own among them.
+// the folder the app chose, a test copy's own among them. Under the Mac app,
+// the hook key's header file too (report.sh's).
 func useSupportDir(dir string) {
+	pointSupportAt(dir)
+	hookHeaderFile = filepath.Join(dir, "hook-header")
+}
+
+// pointSupportAt points everything kept in the support folder at dir, the Mac app's report.sh header aside: a
+// command's own folder as useSupportFolderFor decides it (clisupport.go), or the Mac app's engine's (useSupportDir).
+func pointSupportAt(dir string) {
 	supportDir = dir
 	phonesFile = filepath.Join(dir, "phones.json")
 	configFile = filepath.Join(dir, "config.json")
@@ -92,7 +100,6 @@ func useSupportDir(dir string) {
 	setupKeyFile = filepath.Join(dir, "setup-key")
 	windowKeyFile = filepath.Join(dir, "window-key")
 	selftestKeyFile = filepath.Join(dir, "selftest-key")
-	hookHeaderFile = filepath.Join(dir, "hook-header")
 }
 
 // supportDirName is the folder's old name on a system: the one the Mac app writes

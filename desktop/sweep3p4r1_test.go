@@ -19,7 +19,9 @@ const sweepNoAskerWords = "Smolcorp couldn't see which program asked, so it didn
 	"Run the command again in your own terminal."
 
 // secondCopy runs a second Smolcorp against the running deck d, as `smolcorp` run again does: what it printed, and
-// its exit code.
+// its exit code. d serves on a port of its own, so it is the office on that port as a real one is (officeproof.go):
+// its folder decided for that port, its record written at its start with a fresh secret it proves itself with. So
+// the second copy's raise goes only once d proved it (FXRAISEPROOF).
 func secondCopy(t *testing.T, d *Deck) (string, int) {
 	t.Helper()
 	server := httptest.NewServer(&router{deck: d})
@@ -27,6 +29,7 @@ func secondCopy(t *testing.T, d *Deck) (string, int) {
 	savedPort := Port
 	t.Cleanup(func() { Port = savedPort })
 	Port, _ = strconv.Atoi(server.URL[strings.LastIndex(server.URL, ":")+1:])
+	asOfficeOnItsOwnPort(t)
 	writeFile(t, hookKeyFile, d.access.HookKey+"\n")
 	savedStderr := os.Stderr
 	read, write, err := os.Pipe()
@@ -39,6 +42,20 @@ func secondCopy(t *testing.T, d *Deck) (string, int) {
 	write.Close()
 	out, _ := io.ReadAll(read)
 	return string(out), code
+}
+
+// asOfficeOnItsOwnPort makes this process the office on Port (not the office's own) in the test's folder, as `smolcorp
+// serve` started with SMOLCORP_PORT is: its folder decided for Port, and its record and secret written as it starts
+// (recordOfficeProof); the decision and the secret are put back after.
+func asOfficeOnItsOwnPort(t *testing.T) {
+	t.Helper()
+	keepOfficeProof(t)
+	saved := supportDecided.Load()
+	t.Cleanup(func() { supportDecided.Store(saved) })
+	supportDecided.Store(&supportDecision{port: Port, found: supportDir, dir: supportDir})
+	if err := recordOfficeProof(true); err != nil || officeProofSecret.Load() == nil {
+		t.Fatalf("the office on port %d didn't write its record: %v", Port, err)
+	}
 }
 
 // O2: under the Mac app, when the app can't show its office window, /raise says the window didn't open, and so does

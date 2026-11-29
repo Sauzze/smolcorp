@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,11 +35,16 @@ import (
 // of the employee who hired it.
 //
 // It never blocks or fails the session. If the app isn't running, the event
-// is simply dropped.
+// is simply dropped. An event it drops before sending it has a reason, which
+// it says (hookdrop.go).
 
 const (
 	hookKeyHeader = "X-AgentDeck-Token"
 	hookTimeout   = 2 * time.Second
+	// The wait for the one note a desk's hook posts when its send got no answer: it goes to the app that just didn't
+	// answer, so it is kept short. The hook's worst case is then hookTimeout and this (Gemini CLI waits for each of
+	// its hooks, 5 s at most, and on Windows the hook starts through PowerShell).
+	hookNoAnswerNoteTimeout = time.Second
 	// Far more than any event; a runaway stdin is cut off here.
 	maxEventSize = 64 << 20
 	// Under the deck's limit on a request, 1 MiB. A bigger event, such as a
@@ -52,24 +58,60 @@ const (
 // read it.
 const testSupportVariable = "SMOLCORP_TEST_SUPPORT_DIR"
 
-// hookKeyFileFor is the hook key a hook sends: a test copy's own, in its
-// folder, when testSupport names one (a full path), so a test copy's hire never
-// reads the real app's key, nor reports with it; else the app's.
-func hookKeyFileFor(testSupport string) string {
-	if testSupport != "" && filepath.IsAbs(testSupport) {
-		return filepath.Join(filepath.Clean(testSupport), "hook-key")
-	}
-	return hookKeyFile
-}
-
-// hookKeyFor is the key a hook sends: its desk's own when its start gave one, and then never the file's, which stays
-// the owner's own sessions'; else the file's (hookKeyFileFor).
-func hookKeyFor(getenv func(string) string, read func(string) ([]byte, error)) (string, error) {
+// hookKeyFor is the key a hook sends to the Smolcorp on port: its desk's own when its start gave one, and then never
+// the file's, which stays the owner's own sessions'; else the file's, in the folder supportFor decides for that port
+// (clisupport.go): a test copy's own, in the folder SMOLCORP_TEST_SUPPORT_DIR names, so a test copy's hire never
+// reads the real app's key, nor reports with it; the office's, for the office's port, unless the folder's record says
+// its office is on another; the office's for a port of its own, once the Smolcorp there proved it is that office
+// (officeProofRefusal), the folder this home finds or another office's named (RT126CLISUPPORTR1 N1). Never through a
+// link, nor as a key of another folder's by another name (keyFileRefusal). Any other mix reads nothing.
+func hookKeyFor(port int, getenv func(string) string, read func(string) ([]byte, error)) (string, error) {
 	if key := strings.TrimSpace(getenv(hookKeyEnvironment)); key != "" {
 		return key, nil
 	}
-	key, err := read(hookKeyFileFor(getenv(testSupportVariable)))
+	dir, test, err := supportFor(port, getenv)
+	if err != nil {
+		return "", err
+	}
+	file, office := hookKeyFile, officeFolder()
+	if test || !isSupportFolder(dir, office) {
+		// A test copy's folder, or another office's named from this home (supportFor): its own key, never this home's.
+		file = filepath.Join(dir, "hook-key")
+	}
+	switch {
+	case test:
+		// A test copy's own key, its folder decided for this very port.
+	case port == portFromEnvironment(""):
+		if other, ok := officeOnAnotherPort(dir); ok {
+			return "", fmt.Errorf("this folder is the office's on port %d, so its key never goes to port %d", other, port)
+		}
+	default:
+		if err := officeProofRefusal(port, dir); err != nil {
+			return "", err
+		}
+	}
+	if test || port != portFromEnvironment("") {
+		if err := keyFileRefusal(file, keyFoldersBeside(test, dir, office)...); err != nil {
+			return "", err
+		}
+	}
+	key, err := read(file)
 	return strings.TrimSpace(string(key)), err
+}
+
+// hookClient is the client a hook sends the key hookKeyFor gave to the Smolcorp on port with: base, unless that key is
+// an office's for a port of its own (its folder's, as supportFor decides it), and then one each of whose connections
+// proves first, over itself, that the Smolcorp there is that office (provingClient, RT126CLISUPPORTR2 O1′). A desk's
+// own key, a test copy's and the office's on its own port go as before.
+func hookClient(port int, getenv func(string) string, base *http.Client) *http.Client {
+	if strings.TrimSpace(getenv(hookKeyEnvironment)) != "" || port == portFromEnvironment("") {
+		return base
+	}
+	dir, test, err := supportFor(port, getenv)
+	if err != nil || test {
+		return base
+	}
+	return provingClient(port, dir, base)
 }
 
 // RunHook always returns 0: a hook that fails would hold up the agent.
@@ -87,25 +129,46 @@ func RunHook(args []string) int {
 		agent = args[0]
 	}
 	event, _ := io.ReadAll(io.LimitReader(os.Stdin, maxEventSize))
-	// A coding agent Smolcorp runs for a ✨ summary is no session of a desk's.
+	// A coding agent Smolcorp runs for a ✨ summary is no session of a desk's: not sent, by design, and no drop.
 	if os.Getenv(summaryRunVariable) == "1" {
 		return 0
 	}
-	event = trimmedEvent(event)
+	runHook(agent, port, trimmedEvent(event), hookTab, os.Stderr)
+	return 0
+}
+
+// runHook sends event to the app on port for agent, its tab named by tabOf, and returns "" once sent; else the
+// reason it was dropped (hookdrop.go), which a desk's hook posts to the app with its own key, and any other writes
+// to stderr, one line. It waits at most twice: for the send (hookTimeout), then for one note (hookTimeout for a drop
+// before the send, which then isn't made; hookNoAnswerNoteTimeout after a send that got no answer).
+func runHook(agent string, port int, event []byte, tabOf func(Agent, []byte) (string, string, bool), stderr io.Writer) string {
 	// A sandboxed plain hire's hook has no key: its launcher's relay sends the event on (hookrelay.go).
 	client, address := &http.Client{Timeout: hookTimeout}, fmt.Sprintf("http://127.0.0.1:%d/hook", port)
-	key := ""
-	if relay := hookRelayFor(os.Getenv); relay != "" {
+	notes, relay := &http.Client{Timeout: hookTimeout}, hookRelayFor(os.Getenv)
+	key, deskKey := "", strings.TrimSpace(os.Getenv(hookKeyEnvironment)) != ""
+	drop := func(reason, tab string) string {
+		note, err := hookDropNote(port, key, reason, agent, tab)
+		if !deskKey || err != nil || !sendableHeader(key) {
+			fmt.Fprintln(stderr, hookDropLine(reason))
+			return reason
+		}
+		if response, err := notes.Do(note); err == nil {
+			response.Body.Close()
+		}
+		return reason
+	}
+	if relay != "" {
 		client, address = hookRelayClient(relay), "http://relay"+hookRelayPath
 	} else {
 		var err error
-		if key, err = hookKeyFor(os.Getenv, os.ReadFile); err != nil {
-			return 0
+		if key, err = hookKeyFor(port, os.Getenv, os.ReadFile); err != nil || key == "" {
+			return drop(dropNoKey, "")
 		}
+		client = hookClient(port, os.Getenv, client)
 	}
 	request, err := http.NewRequest(http.MethodPost, address, bytes.NewReader(event))
 	if err != nil {
-		return 0
+		return drop(dropBadRequest, "")
 	}
 	request.Header.Set("Content-Type", "application/json")
 	if key != "" {
@@ -113,9 +176,12 @@ func RunHook(args []string) int {
 	}
 	request.Header.Set("X-AgentDeck-Agent", agent)
 	request.Header.Set("X-AgentDeck-At", strconv.FormatInt(time.Now().UnixMilli(), 10))
-	tab, tty, send := hookTab(Agent(agent), event)
+	tab, tty, send := tabOf(Agent(agent), event)
 	if !send {
-		return 0
+		if headlessRequested(Agent(agent)) {
+			return drop(dropHeadlessID, tab)
+		}
+		return drop(dropNoTab, tab)
 	}
 	if strings.HasPrefix(tab, "headless:") {
 		request.Header.Set("X-AgentDeck-PID", strconv.Itoa(headlessAgentPID()))
@@ -126,7 +192,7 @@ func RunHook(args []string) int {
 		// Asked to report as headless with an ID that can't be believed: as
 		// report.sh, nothing is sent rather than a session the app would place
 		// by its folder.
-		return 0
+		return drop(dropHeadlessID, tab)
 	}
 	request.Header.Set("X-AgentDeck-Tab", tab)
 	if tty != "" {
@@ -136,10 +202,32 @@ func RunHook(args []string) int {
 	if billing := hookBilling(os.Getenv); billing != "" {
 		request.Header.Set("X-AgentDeck-Billing", billing)
 	}
-	if response, err := client.Do(request); err == nil {
-		response.Body.Close()
+	// A header Go's client would refuse to send, from a variable or the command line (a line break in it, say):
+	// said, rather than lost as the send fails.
+	for _, values := range request.Header {
+		if slices.ContainsFunc(values, func(v string) bool { return !sendableHeader(v) }) {
+			return drop(dropBadHeader, tab)
+		}
 	}
-	return 0
+	// No answer (the app didn't answer in time, or couldn't be reached): said, as a drop is, with one short note. An
+	// answer, whatever it is, the app has counted itself (hookdrop.go). The owner's own sessions' hook (no desk key, no
+	// relay) says nothing: the app being quit is their usual state, and nothing would count the line.
+	response, err := client.Do(request)
+	if err != nil {
+		if !deskKey && relay == "" {
+			return dropSendFailed
+		}
+		notes.Timeout = hookNoAnswerNoteTimeout
+		return drop(dropSendFailed, tab)
+	}
+	response.Body.Close()
+	return ""
+}
+
+// sendableHeader is whether Go's client sends value as a header's: no control character but a tab (as
+// httpguts.ValidHeaderFieldValue).
+func sendableHeader(value string) bool {
+	return strings.IndexFunc(value, func(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }) < 0
 }
 
 // startFolderFromEnvironment is the folder the agent was started in, from the
@@ -197,12 +285,10 @@ func sessionIDOf(event []byte) string {
 // headlessAgentPID is the pid of the agent the hook reports for: the nearest
 // claude up the process tree, where that can be read cheaply; with none, the
 // nearest node, running it, as a node further up may be whatever started the
-// run, and outlive it; else the process that ran the hook.
+// run, and outlive it; else the process that ran the hook. The tree is read in
+// the hook's own process, with no ps on a Mac either (agentParent).
 func headlessAgentPID() int {
-	if runtime.GOOS == "darwin" {
-		return nearestAgent(os.Getppid(), macParent(psProcess))
-	}
-	return nearestAgent(os.Getppid(), processParent)
+	return nearestAgent(os.Getppid(), agentParent)
 }
 
 // nearestAgent walks up from pid by parent, as headlessAgentPID says.

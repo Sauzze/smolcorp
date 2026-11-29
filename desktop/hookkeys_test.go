@@ -366,7 +366,7 @@ func TestADesksStartHoldsItsOwnHookKey(t *testing.T) {
 func TestTheHookSendsItsDesksKeyAndThenNeverReadsTheFile(t *testing.T) {
 	isolate(t)
 	env := map[string]string{hookKeyEnvironment: " hook-fake-desk\n"}
-	key, err := hookKeyFor(func(name string) string { return env[name] }, func(path string) ([]byte, error) {
+	key, err := hookKeyFor(Port, func(name string) string { return env[name] }, func(path string) ([]byte, error) {
 		t.Errorf("read %s", path)
 		return nil, errors.New("no")
 	})
@@ -375,7 +375,7 @@ func TestTheHookSendsItsDesksKeyAndThenNeverReadsTheFile(t *testing.T) {
 	}
 	delete(env, hookKeyEnvironment)
 	read := ""
-	key, err = hookKeyFor(func(name string) string { return env[name] }, func(path string) ([]byte, error) {
+	key, err = hookKeyFor(Port, func(name string) string { return env[name] }, func(path string) ([]byte, error) {
 		read = path
 		return []byte("hook-fake-owner\n"), nil
 	})

@@ -72,6 +72,9 @@ func deskShapedSocket(socket string) bool { return false }
 // tmuxFor: no desk runs in tmux here, so a tmux tab is never one's.
 func tmuxFor(socket string) (program, guard string) { return tmuxProgramFor(socket), tmuxUnchecked }
 
+// deskPaneRuns: no desk runs in tmux here.
+func deskPaneRuns(string, string) (runs, known bool) { return false, false }
+
 // markRespawnedDesks: no desk runs in tmux here.
 func (d *Deck) markRespawnedDesks() {}
 

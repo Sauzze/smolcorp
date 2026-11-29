@@ -181,6 +181,13 @@ func (d *Deck) saveSessions() {
 // background, the panes' terminals asked whether their agent still runs.
 func (d *Deck) restoreSessions() {
 	saved, ok := loadSavedDeck(d.sessionsFile)
+	// The ids desks reported, as sessions.json kept them, in their rows' records, and once, the conversations in the
+	// folder for hires from before the records (hiresessions.go).
+	mergeReportedSessions(saved.Sessions)
+	d.mu.Lock()
+	hireFolder, accounts := d.config.HireFolder, slices.Clone(d.config.ClaudeProfiles)
+	d.mu.Unlock()
+	seedHeardSessions(hireFolder, accounts)
 	// With nothing saved too: a bot still "upstairs" is settled all the same.
 	d.mu.Lock()
 	d.putBackBots(saved)

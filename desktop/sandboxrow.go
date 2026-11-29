@@ -210,18 +210,31 @@ func deskCheckedOf(id string) sandboxChecked {
 }
 
 // toApply is restartToApply's tags, once a desk's start was checked: with none, nothing is dialed. dial false
-// dials nothing at all (restartToApplyKnown): Start here's, which isn't the page's alone.
-func toApply(optIn, dial bool) map[string]string {
+// dials nothing at all (restartToApplyKnown): Start here's, which isn't the page's alone. Then each of hires whose own
+// profile is from before the images (imageRestartTags), from the records, so desks started before the core's own start
+// are tagged too, which checked.desks never holds (RT126IMGDR4's N1); a desk with both says both.
+func toApply(optIn, dial bool, hires []Hire, roles []Role) map[string]string {
+	if !desksSandboxedHere {
+		return map[string]string{}
+	}
 	checked.Lock()
 	none := len(checked.desks) == 0
 	checked.Unlock()
+	tags := map[string]string{}
 	switch {
-	case none || !desksSandboxedHere:
-		return map[string]string{}
+	case none:
 	case !dial:
-		return restartToApplyKnown(optIn)
+		tags = restartToApplyKnown(optIn)
+	default:
+		tags = restartToApply(optIn)
 	}
-	return restartToApply(optIn)
+	for id, words := range imageRestartTags(hires, roles) {
+		if tags[id] != "" {
+			words = tags[id] + " " + imageRestartAlso
+		}
+		tags[id] = words
+	}
+	return tags
 }
 
 // sandboxRow is what GET /setup/sandbox says besides SA-X13's switch and tags: for each desk, whether "Restart in
@@ -233,7 +246,7 @@ func (d *Deck) sandboxRow(state map[string]any, hires []Hire) {
 	off, optIn, byHand := d.config.SandboxOff, d.config.LocalDatabaseAsksPassword, d.startedByHand()
 	roles, saved := slices.Clone(d.config.Roles), slices.Clone(d.config.ClaudeProfiles)
 	d.mu.Unlock()
-	apply := toApply(optIn, true)
+	apply := toApply(optIn, true, hires, roles)
 	desks, _ := state["desks"].([]map[string]any)
 	unsandboxed := 0
 	if byHand && desksSandboxedHere {
@@ -326,7 +339,7 @@ func (d *Deck) sandboxCheck(hires []Hire) check {
 	off, optIn, byHand := d.config.SandboxOff, d.config.LocalDatabaseAsksPassword, d.startedByHand()
 	d.mu.Unlock()
 	c := check{ID: "sandbox", Status: checkTodo, Title: "Desks run in their sandbox"}
-	unsandboxed, apply := 0, len(toApply(optIn, false))
+	unsandboxed, apply := 0, len(toApply(optIn, false, nil, nil)) // a change on this Mac: not the images' tag
 	if byHand {
 		unsandboxed++
 	}

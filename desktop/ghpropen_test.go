@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -162,5 +163,75 @@ func TestTheBadgeClickOpensThePullRequestFromTheWindowOnly(t *testing.T) {
 		if code, _ := click("s1"); code != http.StatusNotFound || len(openedNow()) != before {
 			t.Errorf("%s: %d, opened %v", name, code, openedNow()[before:])
 		}
+	}
+}
+
+// RT126TESTCOPY-SETUP N1: a test copy never opens the owner's browser from a badge, from the app's own window or
+// from the office in a browser its own Setup handed out (SMOLCORP_TEST_SETUP); a copy only on another port says so
+// in its own words. The office's own still opens it.
+func TestATestCopyNeverOpensAPullRequestInTheBrowser(t *testing.T) {
+	repo := aGitRepo(t)
+	gitRepoCmd(t, repo, "remote", "add", "origin", "https://github.com/acme/widgets.git")
+	gitRepoCmd(t, repo, "checkout", "-q", "-b", "feat/badge")
+	f := &fakeGH{runs: map[string]int{}}
+	p, _ := withPRs(t, f.run)
+	var mu sync.Mutex
+	var opened []string
+	saved := openURL
+	t.Cleanup(func() { openURL = saved })
+	openURL = func(link string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		opened = append(opened, link)
+		return nil
+	}
+	openedNow := func() int { mu.Lock(); defer mu.Unlock(); return len(opened) }
+
+	onDefaultPort(t)
+	m := newMailDeck(t)
+	d := m.d
+	hostedByTheMacApp(d)
+	hook := serve(t, d, call{method: "POST", target: "/hook", host: "127.0.0.1:7710", from: thisComputer,
+		body:    jsonLine(map[string]any{"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": repo}),
+		headers: map[string]string{hookKeyHeader: d.access.HookKey, "X-AgentDeck-Agent": "claude", "X-AgentDeck-Tab": "tty:/dev/ttys003"}})
+	if hook.Code != http.StatusNoContent {
+		t.Fatalf("the hook: %d %s", hook.Code, hook.Body)
+	}
+	d.mu.Lock()
+	windowKey, browserKey := d.access.WindowKey, d.access.BrowserKey
+	d.mu.Unlock()
+	click := func(key string) (int, string) {
+		got := serve(t, d, call{method: "POST", target: "/desk/pr/open?session=s1&t=" + key, host: fmt.Sprintf("localhost:%d", Port), from: thisComputer})
+		return got.Code, strings.TrimSpace(got.Body.String())
+	}
+	click(windowKey) // the first look starts gh
+	p.wg.Wait()
+
+	// The office's own: the badge opens, from its window and from the office in a browser alike.
+	for _, key := range []string{windowKey, browserKey} {
+		if code, text := click(key); code != http.StatusNoContent || text != "" {
+			t.Fatalf("the office's own: %d %q", code, text)
+		}
+	}
+	if openedNow() != 2 {
+		t.Fatalf("the office's own opened %d pages, want 2", openedNow())
+	}
+
+	// A test copy, with the flag its own Setup's office comes from: nothing opens, for either key, with the sentence.
+	onMarkedPort(t, 7799)
+	testSetupFlag(t, true)
+	for name, key := range map[string]string{"its window": windowKey, "the office in a browser": browserKey} {
+		if code, text := click(key); code != http.StatusConflict || text != testCopyKeepsBrowser {
+			t.Errorf("a test copy, %s: %d %q", name, code, text)
+		}
+	}
+	// A copy only on another port: the same refusal, in its own words.
+	t.Setenv(testSupportVariable, "")
+	onPort(t, 7798)
+	if code, text := click(browserKey); code != http.StatusConflict || text != "Smolcorp on port 7798 never opens a page in your browser: only the one on port 7710 does that." {
+		t.Errorf("a copy on another port: %d %q", code, text)
+	}
+	if openedNow() != 2 {
+		t.Errorf("a copy opened %d page(s)", openedNow()-2)
 	}
 }

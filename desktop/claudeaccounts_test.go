@@ -409,15 +409,31 @@ func only1(home string) []claudeProfile {
 }
 
 // A test copy's hire sends the copy's own hook key, from the folder its start
-// script names, never the real app's (FXM1's N11, for the hook).
+// script names, never the real app's (FXM1's N11, for the hook). Its port with no folder, or one that isn't a whole
+// path, reads nothing (FXCLISUPPORT): it used to fall back to the app's key. With no folder, it is the office on a
+// port of its own, and nothing there proved it (FXCLISUPPORTR1): nothing read either.
 func TestAHookInATestCopyReadsTheCopysKey(t *testing.T) {
 	copyFolder := t.TempDir()
-	if got := hookKeyFileFor(copyFolder); got != filepath.Join(copyFolder, "hook-key") {
-		t.Errorf("the copy's: %q", got)
+	writeFile(t, filepath.Join(copyFolder, "hook-key"), "copy-key-fake\n")
+	read := func(port int, named string) (string, error) {
+		path := ""
+		_, err := hookKeyFor(port, func(name string) string {
+			if name == testSupportVariable {
+				return named
+			}
+			return ""
+		}, func(p string) ([]byte, error) { path = p; return nil, nil })
+		return path, err
+	}
+	if got, err := read(7799, copyFolder); err != nil || got != filepath.Join(copyFolder, "hook-key") {
+		t.Errorf("the copy's: %q %v", got, err)
+	}
+	if got, err := read(portFromEnvironment(""), ""); err != nil || got != hookKeyFile {
+		t.Errorf("the office's: %q %v, want the app's", got, err)
 	}
 	for _, none := range []string{"", "relative/folder"} {
-		if got := hookKeyFileFor(none); got != hookKeyFile {
-			t.Errorf("%q: %q, want the app's", none, got)
+		if got, err := read(7799, none); err == nil || got != "" {
+			t.Errorf("%q: read %q (%v), want nothing", none, got, err)
 		}
 	}
 }

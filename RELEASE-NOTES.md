@@ -1,3 +1,59 @@
+# Smolcorp 1.26.2 (beta)
+
+## Images in the office (Mac)
+- **Drop or paste an image into a desk's message,** in its bubble or the Pixel Terminal, or add a photo from your phone with 📷 in its Type box, and it goes with your words, or on its own: up to 4 at once. Smolcorp deletes its own copy once the desk has the image. The desk keeps it in its conversation, as it does anything you send it. [The office](docs/office.md#images-mac) has the details.
+- **Images go to Claude Code desks Smolcorp starts in their sandbox, and to Claude Code sessions you start with `smolcorp run claude`.** For a General Manager you start yourself, that's `smolcorp gm login -- smolcorp run claude`; a hired General Manager takes them as any hire does.
+- **Only in the office's own window on your Mac,** the one **Show Office** opens, and **from a paired phone over Tailscale,** with **Phone microphone** on, never over the Wi-Fi. On the phone, 📷 is greyed where the desk doesn't take images: tap it to see why.
+- **Nothing goes half-sent.** Smolcorp pastes the images first, waits until Claude Code shows each one in its input box, and only then types your words and presses Return. If they don't attach in time, nothing is sent, and you're told what's left in the box and how to clear it. Press **esc** while the images are opening to stop it: nothing is sent.
+- **A desk started before this update** takes images once it starts again, and the office says how: a hire with **Restart** in Setup (which ends its conversation), a hired General Manager by firing it and hiring it again, a plain hire by closing its window and hiring it again, a `smolcorp run` session by starting it again.
+- **A plain hire and a `smolcorp run` session keep images in your Claude folder,** with your own conversations, where desks in their sandbox can't open them; desks with the sandbox off can, as they can read your conversations. A hire Smolcorp manages keeps them in its own folder until you fire or restart it.
+- **Not yet:** Codex, Gemini CLI and OpenCode; desks with the sandbox off; sessions you start without `smolcorp run`, in your own tmux, Terminal, iTerm2 or Ghostty; a plain hire or `smolcorp run` session on a Claude account other than your main one, or on a Claude Code older than 2.1.332; a session started with `--settings`, or whose Claude Code settings set `CLAUDE_CODE_TMPDIR`; the office in a browser; and Smolcorp on Linux and Windows.
+
+## Fixed
+- **Someone on your Wi-Fi can't make Smolcorp hold megabytes of memory any more.** A paired phone on the Wi-Fi signs each request, and Smolcorp read a request's whole body before it could check the signature: up to several megabytes each, from anyone on the same network, even for a feature that's off. Now a request's size is set by who can use it before anything is read, a request whose time is off is refused unread, a signed request to a route only the office's own window uses is refused unread, and at most two large requests from other devices are read at once. Your phones and the office work as before.
+
+# Smolcorp 1.26.1 (beta)
+
+A fix release for 1.26.0: hires start again on macOS 27, the office hires again with two or more Claude accounts, a General Manager you start yourself works as soon as you allow it, and hires on Windows work with Claude Code 2.1.330. It also brings a Writer role, and `smolcorp tmux` for your own tmux sessions.
+
+## Hires on macOS 27
+- **No more "no word from it in 45 seconds".** On macOS 27, a hire's hook couldn't run `ps` in its sandbox to find the terminal it was in, so it sent Smolcorp nothing, and every hire stopped with "Didn't start: no word from it in 45 seconds". A hire's hook now names its tmux tab from what its own start gave it, without `ps`, so the hire is heard from at once. Your own sessions and a General Manager you start yourself find their tab as before.
+- **A headless run finds its agent without `ps` too** (`SMOLCORP_HEADLESS=1`), so it names the right process in a sandbox on macOS 27.
+- **The hook says why it dropped an event.** When a hire's hook can't send an event (no key, no tab it can name, a headless run's session it can't trust, a value it can't send), it no longer drops it without a word: it tells Smolcorp why, with a reason from a fixed list, never the event itself. Setup's self-test then has a line, **Some desks' hooks dropped events**, with each desk's count and reasons, and `gm team --json` shows the same on the desk's row. A hook outside a desk writes one line instead, which Claude Code keeps in its debug log (`claude --debug`).
+
+## Hire on: the office's Claude account
+- **The office hires again with two or more Claude accounts.** With more than one Claude account set up, a hire from the office (hold a free desk, then Anyone or a role) only said "Say which Claude account to hire on" and hired nobody, on every system. Settings now has **Hire on**, under **Hires and roles**, beside the folder for hires: the account the office's hires go on. It shows only with two or more Claude accounts.
+- **Ask each time** is the default. The office can't ask, so with it set the office's hire is refused as before, and now says where to choose an account.
+- **A paired phone's hire goes on that account too.** Settings' own **Hire** still asks every time, and a General Manager still names the account for each of its hires.
+- **Only Settings changes it:** not a General Manager, a hire, a tool or a phone.
+- **An account you remove** in **General › Claude accounts** is taken out of Hire on too. If the account it names isn't there any more, the office's hire is refused and says so, rather than going on another account.
+
+## A General Manager you start yourself works once you allow it (Mac, and Windows in Smolcorp's own window)
+- **Allow turns the manager on.** After `smolcorp gm login` and **Allow**, every `gm` command used to answer "The manager is off" until you found the switch. Now the Allow also turns on **Let a General Manager run your team** if it was off, and the window says so before you click. It leaves **Hire and fire from the office** as it is. While the records' key can't be read, the Allow is refused and nothing changes, as before.
+- **"The manager is off" says where the switch is:** "Turn on Let a General Manager run your team in Smolcorp's Settings, under Hires and roles."
+- **Settings says it too.** With **Allow a General Manager started by hand** on and the manager off, that box shows the same line, with a **Turn it on** button. With hiring off, the General Manager's box says that `gm hire`, `gm fire` and `gm project` need **Hire and fire from the office**.
+
+## The Writer, a new role
+- **For captions, newsletters, a course's texts and the like,** in your language and your tone, in plain words. It asks what to write, for whom and where it goes, learns your voice from the texts you point it to, and keeps style notes in its folder. It shows you a first draft and waits for your OK before it writes the rest, and marks any fact it couldn't check.
+- **It publishes, posts and sends nothing,** and asks before changing a text that's already out. It has the same guard and fence as every role. Code documentation stays the **Docs writer**'s.
+- **It's added once,** at the end of your roles: in the office, Settings and the General Manager's list. Delete it and it stays deleted.
+
+## smolcorp tmux: Smolcorp's tmux for your own sessions (Mac and Linux)
+- **Run Smolcorp's tmux through `smolcorp tmux`,** with tmux's usual words: `smolcorp tmux -L work new-session -A -s gm`, `smolcorp tmux ls`. The tmux inside Smolcorp is guarded, so hires can't use it on your sessions, and run directly it stops with "smolcorp guard: no server pid given". `smolcorp tmux` starts your own server with the guard handled, and never reaches a hire's.
+- **Only in tmux's own folder,** where hires can't go: name a server with `-L`. A `-S` path elsewhere, Smolcorp's own servers and a run from inside a hire are refused. Your tmux start files are read as usual.
+- **`smolcorp gm login --tmux NAME` (Mac)** starts the login in a new detached tmux session, so your General Manager keeps running after you close the window. Attach to see its code (`smolcorp tmux attach -t NAME`), check it against Smolcorp's window, and click Allow there: nothing is allowed for you. [The manager's docs](docs/manager/README.md#keep-a-general-manager-started-by-hand-running-in-tmux) have the details.
+
+## Fixed
+- **Windows: hires on Claude Code 2.1.330.** In the launcher's window, Claude Code 2.1.330 writes a few terminal codes after every reply that Smolcorp didn't know, so it couldn't tell what the hire's window held: messages to the hire stayed waiting ("its input box couldn't be told apart"), even after `/clear`, and `gm fire` refused ("Couldn't tell what … window holds"). Smolcorp reads them now. They change only what keys send, never what's on screen. On the Mac and Linux, hires run in tmux and weren't affected.
+- Setup's hire route now refuses a request that repeats a field under another spelling.
+- **Each hire keeps its scratch files to itself.** Claude Code keeps a session's background-command output, scratch files and pasted images in one temp folder shared by every session on your computer. So one hire could read another's, and those of your own Claude Code sessions too. Each Claude Code hire Smolcorp manages, and the General Manager, now has a temp folder of its own, removed when you fire it, and so does every Claude Code hire on a Mac with the sandbox on. There, its sandbox also keeps it out of the shared folder. A plain hire (one with no role, or a role with the manager off) still uses the shared folder on Linux and Windows, and on a Mac with the sandbox off. A hire started before this update keeps its old sandbox: until you fire it or start it again, it still uses the shared folder and can still read what your own sessions keep there. On Linux and Windows, where hires have no sandbox yet, a hire that goes looking can still open the others' folders.
+
+## Not in this release yet
+- **Codex, Gemini CLI, OpenCode and Grok hires on a Mac with the sandbox on,** and **the Windows sandbox**, which 1.26.0's notes promised for 1.26.1, come in a later release. Until then, as in 1.26.0: on a Mac with the sandbox on, hire a Claude Code role in their place; on Windows, hires are held by the guard only.
+
+## Updating
+As for 1.26.0: quit Smolcorp, then put the new one in its place. Your team, office, Claude accounts and settings are kept. Coming from 1.24, read [Updating to 1.26](docs/upgrade-1.26.md) first.
+
 # Smolcorp 1.26.0 (beta)
 
 ## The Pixel Terminal: talk to your agents in the office

@@ -65,8 +65,14 @@ func TestTheOldRemoteFilesRowsOnlyAddFinalDenies(t *testing.T) {
 			t.Fatal(err)
 		}
 		without := profileWithout(t, p, svc, mine)
-		// SA-M2's layout: the opening lines, then 7 sections, the 4 of the file rules (profileSections) among them.
-		whole, wholeBefore := strings.Split(profile, "\n;; "), strings.Split(without, "\n;; ")
+		// The generation's line first (IMG1), the same in both: the old remote files' rows aren't among what it counts.
+		gen, rest, _ := strings.Cut(profile, "\n")
+		genBefore, restBefore, _ := strings.Cut(without, "\n")
+		if !strings.HasPrefix(gen, "; smolcorp-profile ") || gen != genBefore {
+			t.Errorf("%s: the generation's lines are %q and %q", s.name, gen, genBefore)
+		}
+		// Then SA-M2's layout: the opening lines, then 7 sections, the 4 of the file rules (profileSections) among them.
+		whole, wholeBefore := strings.Split(rest, "\n;; "), strings.Split(restBefore, "\n;; ")
 		if len(whole) != 8 || len(wholeBefore) != 8 {
 			t.Fatalf("%s: %d and %d parts, want the opening lines and 7 sections", s.name, len(whole), len(wholeBefore))
 		}

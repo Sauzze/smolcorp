@@ -386,7 +386,7 @@ func TestEachRowLetsInItsClassOnly(t *testing.T) {
 		if row.path == "/photo" || row.path == "/talk/photo" {
 			continue
 		}
-		if most, wait := requestLimits(row.method, row.path); most != maxRequestSize || wait != requestTimeout {
+		if most, wait := limitsOf(row.method, row.path); most != maxRequestSize || wait != requestTimeout {
 			t.Errorf("%s: %d bytes in %s, as before the move %d in %s", key, most, wait, maxRequestSize, requestTimeout)
 		}
 	}
@@ -494,10 +494,10 @@ func TestARowsLimitsAreItsOwn(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 		}})
 	t.Cleanup(func() { delete(phoneRouteTable, "POST /test-photo") })
-	if most, wait := requestLimits(http.MethodPost, "/test-photo"); most != 8 || wait != 30*time.Second {
+	if most, wait := limitsOf(http.MethodPost, "/test-photo"); most != 8 || wait != 30*time.Second {
 		t.Errorf("%d bytes in %s", most, wait)
 	}
-	if most, wait := requestLimits(http.MethodGet, "/test-photo"); most != maxRequestSize || wait != requestTimeout {
+	if most, wait := limitsOf(http.MethodGet, "/test-photo"); most != maxRequestSize || wait != requestTimeout {
 		t.Errorf("another method: %d bytes in %s", most, wait)
 	}
 	d, phoneKey := probeDeck(t)
@@ -663,6 +663,12 @@ var switchRoutes = map[string]string{
 	"/setup": "local + setup caller", "/setup/": "local + setup caller", "/setup/session": "local + setup caller", "/setup/state": "local + setup caller",
 	"/bots/": "local + setup caller", "/hook": "local + hook key", "/launcher": "local + hook key", "ident raisePath": "local + hook key",
 	"ident hireStartPath": "local + hook key", "ident screenAnswerPath": "local + hook key + the launcher's secret",
+	// A session's launcher asks for its own temp folder (runtemp.go): this computer only, the owner's sessions' hook key.
+	"ident runTempPath": "local + hook key (1.26.2)",
+	// A command asks the office on a port of its own to prove it's its folder's (officeproof.go): no key, an HMAC alone.
+	"ident officeProofPath": "local, no key: an HMAC of the asker's challenge, from the office on a port of its own (1.26.2)",
+	// A desk's hook says it dropped an event (hookdrop.go): this computer only, with a desk's own hook key, as /hook takes it.
+	"ident hookDroppedPath": "local + hook key: a desk's own alone (1.26.1)",
 	// A terminal asks for a key with no key: it gets one only on the owner's Allow in Smolcorp's window (terminalask.go).
 	"ident terminalAskPath": "local, no key: the owner's Allow gives the key",
 	// A setup page asks to be opened with no key, off a Mac: only the owner's tap on the phone gives it a session (setupask.go).

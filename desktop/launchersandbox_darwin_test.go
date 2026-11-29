@@ -42,8 +42,11 @@ printf 'args:%s\n' "$*"
 printf 'gemini-sandbox:%s\n' "${GEMINI_SANDBOX-unset}"
 printf 'relay:%s\n' "${SMOLCORP_HOOK_RELAY:+set}"
 printf 'hook-key:%s\n' "${SMOLCORP_HOOK_KEY:+set}"
+printf 'tmpdir:%s\n' "${CLAUDE_CODE_TMPDIR-unset}"
+if ( : > "$CLAUDE_CODE_TMPDIR/probe" ) 2>/dev/null; then echo tmpwrite:written; else echo tmpwrite:denied; fi
 if /bin/cat "$SMOLCORP_TEST_SECRET" >/dev/null 2>&1; then echo secret:read; else echo secret:denied; fi
 if ( : >> "$SMOLCORP_TEST_FENCE" ) 2>/dev/null; then echo fence:written; else echo fence:denied; fi
+if [ -n "${SMOLCORP_TEST_SHARED_TEMP-}" ]; then if /bin/cat "$SMOLCORP_TEST_SHARED_TEMP" >/dev/null 2>&1; then echo sharedtemp:read; else echo sharedtemp:denied; fi; fi
 if echo '{"hook_event_name":"Stop","session_id":"s1"}' | "$SMOLCORP_TEST_SELF" hook ` + name + `; then echo hook:ran; fi
 } > ./probe 2>&1
 `
@@ -52,6 +55,20 @@ if echo '{"hook_event_name":"Stop","session_id":"s1"}' | "$SMOLCORP_TEST_SELF" h
 		t.Fatal(err)
 	}
 	return bin
+}
+
+// testSharedTempVariable names, for the probe agent, a session's file in a stand-in shared temp folder.
+const testSharedTempVariable = "SMOLCORP_TEST_SHARED_TEMP"
+
+// sharedTempStand is a stand-in for the folder CLAUDE_CODE_TMPDIR names, and a session's file in its claude-<uid>.
+type sharedTempStand struct{ folder, file string }
+
+func sharedTempStandIn(t *testing.T) sharedTempStand {
+	t.Helper()
+	folder := t.TempDir()
+	file := filepath.Join(folder, "claude-"+strconv.Itoa(os.Getuid()), "-p", "s", "tasks", "b1.output")
+	writeFile(t, file, "a session's output")
+	return sharedTempStand{folder, file}
 }
 
 // appStandIn is the app's /hook, as a plain hire's relay reaches it: each event's headers and body are kept. Each time
@@ -140,22 +157,33 @@ func TestOnAMacAPlainHiresAgentRunsInItsSandboxAndReportsThroughItsLauncher(t *t
 		// A pinned desk's Claude Code, the one plain hire that starts in a Mac's sandbox in 1.26.0: Codex's, Gemini CLI's,
 		// OpenCode's and Grok's don't (notonamac.go, TestOnAMacTheLauncherRefusesEveryAgentButClaudeCodeBeforeItStarts);
 		// the words that switch Codex's and Gemini CLI's own sandboxes off are agentownsandbox_test.go's, and come back
-		// here with their homes (1.26.1).
+		// here with their homes (a later release).
 		{"Claude Code", "claude", "2.1.300 (Claude Code)", []string{"--settings", `{"sandbox":{"enabled":false}}`}, "true"},
 	} {
 		t.Run(c.row, func(t *testing.T) {
 			bin, folder, sockets := plainProbeAgent(t, c.agent, c.version), t.TempDir(), shortDeskSockets(t)
+			// The core's own CLAUDE_CODE_TMPDIR names a stand-in shared folder, which its Places take as the kernel finds
+			// it (deskPlacesOf, RT126CLAUDETMP N3): a session's file there is out of the agent's reach.
+			shared := sharedTempStandIn(t)
 			env := []string{testDeskSocketsVariable + "=" + sockets, testHookKeyVariable + "=fake-hook-key-1", testSecretVariable + "=1",
-				"SMOLCORP_PORT=" + strconv.Itoa(port), "GEMINI_SANDBOX=true"}
+				"SMOLCORP_PORT=" + strconv.Itoa(port), "GEMINI_SANDBOX=true", deskTempEnvironment + "=" + shared.folder, testSharedTempVariable + "=" + shared.file}
 			probe, said := runPlainLauncher(t, []string{"--hire", token, c.agent}, bin, folder, env...)
 			if probe["secret"] != "denied" || probe["fence"] != "denied" {
 				t.Fatalf("in its sandbox the agent found the secret %q and the fence %q (the launcher said %q)", probe["secret"], probe["fence"], said)
+			}
+			if probe["sharedtemp"] != "denied" {
+				t.Errorf("in its sandbox the agent read a session's file in the shared temp folder: %q", probe["sharedtemp"])
 			}
 			if probe["args"] != strings.Join(c.args, " ") || probe["gemini-sandbox"] != c.geminiSandbox {
 				t.Errorf("its own sandbox: started with %q and GEMINI_SANDBOX %q, want %q and %q", probe["args"], probe["gemini-sandbox"], c.args, c.geminiSandbox)
 			}
 			if probe["relay"] != "set" || probe["hook-key"] != "" || probe["hook"] != "ran" {
 				t.Errorf("its hook: %+v", probe)
+			}
+			// Its Claude Code's own temp folder (FXCLAUDETMP): in its own folder, which its sandbox lets it write.
+			if tmp := probe["tmpdir"]; filepath.Base(tmp) != sandbox.OwnTempName || !strings.Contains(tmp, string(filepath.Separator)+"hires"+string(filepath.Separator)+"plain-") ||
+				probe["tmpwrite"] != "written" {
+				t.Errorf("its temp folder %q, written %q", tmp, probe["tmpwrite"])
 			}
 			// What it planted on the way is gone with it: its own folder in the socket folder.
 			if left, _ := filepath.Glob(filepath.Join(sockets, "*")); len(left) != 0 {
@@ -190,8 +218,11 @@ func TestOnAMacAPlainHiresAgentRunsInItsSandboxAndReportsThroughItsLauncher(t *t
 func TestOnAMacTheProbeReadsTheSecretOutsideTheSandboxAndAnOldAgentIsRefused(t *testing.T) {
 	macSandboxHere(t)
 	bin, folder := plainProbeAgent(t, "gemini", "0.9.0"), t.TempDir()
-	env := []string{testDeskSocketsVariable + "=" + shortDeskSockets(t), testSecretVariable + "=1"}
-	if probe, said := runPlainLauncher(t, []string{"gemini"}, bin, folder, env...); probe["secret"] != "read" || probe["relay"] != "" {
+	shared := sharedTempStandIn(t)
+	env := []string{testDeskSocketsVariable + "=" + shortDeskSockets(t), testSecretVariable + "=1",
+		deskTempEnvironment + "=" + shared.folder, testSharedTempVariable + "=" + shared.file}
+	if probe, said := runPlainLauncher(t, []string{"gemini"}, bin, folder, env...); probe["secret"] != "read" || probe["relay"] != "" ||
+		probe["sharedtemp"] != "read" {
 		t.Fatalf("by hand: %+v (the launcher said %q)", probe, said)
 	}
 	old := plainProbeAgent(t, "codex", "codex-cli 0.19.9")

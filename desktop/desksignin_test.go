@@ -699,15 +699,19 @@ func TestT3HandBackNeverWritesThroughALinkInTheDesksFolder(t *testing.T) {
 // Hand back's resume goes on in the desk's own folder, its plans outside it, on the default account's sign-in; one that
 // isn't signed in isn't resumed.
 func TestT3TheResumeOfADeskGoesOnInItsOwnFolder(t *testing.T) {
+	resumeClaude(t, "2.1.332 (Claude Code)") // Hand back goes on only on a Claude Code that keeps a held call from running (FXREALROWS)
 	d, r, hire := hiredForFire(t, "")
 	r.tmux.up = false
 	_ = os.Remove(hire.TmuxSocket)
 	own := deskClaudeFolder(supportDir, hire.ID)
+	transcript := handBackSession(t, hire, "")
 	if _, err := d.t3ResumeInTmux(hire, t3TakeOverSession, nil); err != nil {
 		t.Fatal(err)
 	}
 	script := r.script(hire)
-	for _, want := range []string{"export CLAUDE_CONFIG_DIR=" + shellQuoted(own) + "\n", "export " + secureStorageEnvironment + "=''\n", "'--resume' '" + t3TakeOverSession + "'"} {
+	// From a checked copy of its session, in its own folder, forked (FXGMRES-AGENTMODER1 N2).
+	copy, _ := ownCopyIn(t, filepath.Dir(transcript), t3TakeOverSession)
+	for _, want := range []string{"export CLAUDE_CONFIG_DIR=" + shellQuoted(own) + "\n", "export " + secureStorageEnvironment + "=''\n", "'--resume' '" + copy + "' '--fork-session'"} {
 		if !strings.Contains(script, want) {
 			t.Errorf("the resume lacks %q:\n%s", want, script)
 		}

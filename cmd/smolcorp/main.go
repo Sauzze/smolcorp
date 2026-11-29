@@ -9,6 +9,7 @@
 //	smolcorp gm <command>             ask the running app about the team (the GM's hands)
 //	smolcorp status | desks           the team, for you at the computer (see: smolcorp status --help)
 //	smolcorp attach <desk>            show a desk in this terminal, through its sandbox where it has one
+//	smolcorp tmux <args…>             Smolcorp's own tmux, for your own sessions, guarded as the core guards it
 //	smolcorp guard [--profile gm] [--rules FILE]     the hire guard: Claude Code runs it before each Bash command
 //	smolcorp quit                     stop the running copy, by the pid it recorded
 //	smolcorp hold on [MINUTES] | off  on a Mac, hold what the office types into desks while tests run there
@@ -48,6 +49,8 @@ const usage = `Usage: smolcorp [command]
   desks                   the team, one line a desk
   attach <desk>           show a desk's session in this terminal (its window's
                           own line: tmux attach doesn't reach a desk)
+  tmux <args…>            Smolcorp's own tmux, for your own sessions (never a
+                          desk's): it's guarded, and runs by hand only this way
   say, hire, open         come with app keys in Settings (not yet: use the office)
   guard [--profile gm] [--rules FILE]    the hire guard, a PreToolUse hook: reads the call on stdin
   mcp                     serve the gm commands as MCP tools on standard input and output
@@ -60,10 +63,19 @@ const usage = `Usage: smolcorp [command]
 // RMSY126k nit 6): internal/gm can't import desktop, so the check is put there here.
 func init() { gm.CheckProgram = desktop.CheckAgentStart }
 
+// `smolcorp gm login --tmux <session>` runs the login in a session of yours, through `smolcorp tmux` (desktop/ownertmux.go).
+func init() { gm.LoginInTmux = desktop.StartLoginInTmux }
+
 func main() {
 	desktop.Version = version
 	gm.AppVersion = version
 	args := os.Args[1:]
+	// The support folder, decided once, before any command reads there (desktop/clisupport.go): a test copy's keys go
+	// to that copy alone, the office's never to another port. A refusal is said, and the command doesn't run.
+	if err := desktop.UseSupportFolder(args); err != nil {
+		fmt.Fprintln(os.Stderr, "smolcorp:", err)
+		os.Exit(2)
+	}
 	if makesSupportFolder(args) {
 		desktop.MakeSupportFolder()
 	}
@@ -86,6 +98,8 @@ func main() {
 	case "desk-start":
 		// Not in the usage: Smolcorp starts a desk's tmux pane on it, with that desk's ticket (deskstart.go).
 		os.Exit(desktop.RunDeskStart(args[1:]))
+	case "tmux":
+		os.Exit(desktop.RunTmux(args[1:]))
 	case "attach":
 		// Every window, and every pane of the team grid, Smolcorp opens on a desk runs this with exec (desktop/attach.go).
 		os.Exit(desktop.RunAttach(args[1:]))

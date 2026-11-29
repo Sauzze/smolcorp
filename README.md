@@ -37,8 +37,8 @@ terminal. Free and open source (MIT).
 2. **Give it a goal.** It asks what the team may spend and use, and what you
    want to approve yourself, then shows you the plan.
 3. **Approve the plan.** It hires the team (a Reviewer, a Tester, a Bug
-   hunter, or roles of your own), briefs each one, checks their proof, and has
-   each change reviewed by a second agent.
+   hunter, a Writer, or roles of your own), briefs each one, checks their
+   proof, and has each change reviewed by a second agent.
 4. **Approve what ships.** Pushes, merges, releases and deploys wait for you.
 
 To watch all of this on a sample project first, in a folder of its own, run `smolcorp demo`: Smolcorp's Settings window opens at the demo for the one click that hires its General Manager ([The demo](docs/demo.md)). It's made for a Mac: on Windows with the WebView2 Runtime it runs too, but hiring from its page hasn't been tried there yet, and on Linux it says why it can't and stops.
@@ -60,7 +60,7 @@ can do.
   this fence, and nor do some Claude Code hires you make yourself, such as one
   with no role on the Mac while the manager is off:** they run with their own settings.
   On a Mac with the sandbox on, 1.26.0 refuses those four agents' hires: they
-  come back in 1.26.1.
+  come back in a later release.
   Who gets it differs from system to system: see
   [The fence, and who gets it](docs/team.md#the-fence-and-who-gets-it).
   It's a fence, not a wall: everyone runs as you.

@@ -441,6 +441,9 @@
   /* Before the General Manager's hire: what it needs, each line with what to do; then what to say to it first. */
   .start-here .first-gm-go { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
   .start-here .btn[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+  .start-here .first-gm-keep { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+  .start-here .first-gm-keep select { max-width: 100%; }
+  .start-here .first-gm-keep .note { flex-basis: 100%; margin: 0; }
   .start-here code.cmd { display: block; margin-top: 4px; padding: 4px 8px; background: var(--well); border-radius: 6px; font-size: 11.5px;
     user-select: all; -webkit-user-select: all; overflow-wrap: anywhere; }
   .first-gm-next { margin-top: 10px; padding: 12px 14px; border-radius: 10px; background: var(--accent-soft);
@@ -458,6 +461,8 @@
   .terminal-asks .check { margin: 6px 0; }
   .terminal-asks .folder, .terminal-asks .program { display: block; margin: 4px 0; overflow-wrap: anywhere; }
   .terminal-asks .code { display: block; font-size: 22px; font-weight: 600; letter-spacing: 2px; margin: 6px 0; }
+  .gm-asks { margin: 0 0 16px; border-color: color-mix(in srgb, var(--asking) 45%, transparent); }
+  .gm-asks .what { margin: 6px 0 10px; overflow-wrap: anywhere; }
   .used-first-warning { margin: 0 0 16px; border-color: color-mix(in srgb, var(--asking) 45%, transparent); }
   .used-first-warning ul { margin: 6px 0; padding-left: 20px; }
   .window-only-note { margin: 0 0 16px; }
@@ -761,6 +766,9 @@
   <!-- A terminal's ask for a key (smolcorp gm login, demo, status, desks): above every pane, until you answer it or
        it runs out. Its folder and code, never a key: the key goes to that terminal alone. -->
   <div class="box terminal-asks" id="terminal-asks" role="alert" hidden></div>
+  <!-- Your General Manager asks to carry one of your conversations into a hire (gmhireresume.go): above every pane, until
+       you answer it or it runs out. Smolcorp's own words, as text, never markup. -->
+  <div class="box gm-asks" id="gm-asks" role="alert" hidden></div>
   <!-- A Setup link another program used first (setuplink.go): above every pane until the owner clears it in their own
        channel, Smolcorp's menu off a Mac or its Settings window on one. No page a link opened can clear it. -->
   <div class="box pad used-first-warning" id="used-first-warning" role="alert" hidden>
@@ -853,6 +861,19 @@
         <button class="btn" id="first-gm-recheck" hidden>Check again</button>
         <span class="text" id="start-gm-byhand" hidden>Your General Manager was started by hand.</span>
       </div>
+      <div class="first-gm-keep" id="start-gm-keep-box" hidden>
+        <label for="start-gm-keep">Keep a conversation:</label>
+        <select id="start-gm-keep"></select>
+        <p class="note" id="start-gm-keep-warn" hidden></p>
+        <p class="note" id="start-gm-keep-line" hidden>Everything in that conversation, including anything you pasted or it read, goes to your General Manager, who reads all of it.</p>
+        <p class="note" id="start-gm-keep-older" hidden></p>
+      </div>
+      <p class="note" id="start-gm-keep-why" hidden></p>
+      <div class="first-gm-go" id="gm-bring-back" hidden>
+        <button class="btn primary" id="gm-bring-back-go">Bring back your General Manager, keeping its conversation</button>
+        <span class="text">or fire it and hire another</span>
+      </div>
+      <p class="said" id="gm-bring-back-said" role="status" hidden></p>
       <p class="said" id="first-gm-why" hidden></p>
       <div class="first-gm-next" id="first-gm-next" hidden>
         <div class="head">
@@ -1212,6 +1233,18 @@
             <p class="note" id="hire-folder-problem" role="alert" hidden></p>
           </div>
         </div>
+        <!-- Hire on: with more than one Claude account, the one the office's hires go on (GET/POST /setup/hire-account). -->
+        <div class="step" id="step-hire-account" data-search="Hire on" data-keywords="claude account office hire default ask each time" hidden>
+          <div class="text">
+            <div class="title">Hire on</div>
+            <div class="detail">Used when you hire from the office or a paired phone. Settings' own Hire asks every time.</div>
+            <div class="hire-setup">
+              <select id="hire-account" aria-label="The Claude account the office's hires go on"></select>
+              <span class="hire-saved" id="hire-account-saved" role="status"></span>
+            </div>
+            <p class="note" id="hire-account-problem" role="alert" hidden></p>
+          </div>
+        </div>
         <div class="step" id="step-hiring" data-keywords="hire fire desk agent terminal tmux">
           <div class="mark">✓</div>
           <div class="text">
@@ -1265,11 +1298,11 @@
           <div class="mark">✓</div>
           <div class="text">
             <div class="title">Start desks in their sandbox</div>
-            <div class="detail" data-pending="Off: the desks you start now run without their sandbox, each tagged No sandbox, and can read Smolcorp's keys. The General Manager is told when it starts. Desks already running stay as they are." data-done="Each desk starts in a sandbox of its own: it can't read Smolcorp's keys, or change another desk's work or your own checkout. Turning this off changes no desk that's running."></div>
+            <div class="detail" data-pending="Off: the desks you start now run without their sandbox, each tagged No sandbox, and can read Smolcorp's keys. They take no images from the office or your phone. The General Manager is told when it starts. Desks already running stay as they are." data-done="Each desk starts in a sandbox of its own: it can't read Smolcorp's keys, or change another desk's work or your own checkout. Turning this off changes no desk that's running."></div>
             <p class="choice-line" id="sandbox-dotfiles">While hires are working, don't edit your shell or git dotfiles in your home folder, or your project's git settings and hook scripts, with any tool; fire the hires first. Tools that save through a temporary file give a hire a moment to change that file.</p>
             <p class="choice-line" id="sandbox-count" role="status"></p>
             <div id="sandbox-desks"></div>
-            <p class="choice-line" id="sandbox-restart-line" hidden>A restart ends the desk's conversation and starts it fresh, in its sandbox, in the same worktree and on the same branch: its files and commits stay. Only an idle desk with nothing typed is restarted. Smolcorp never restarts a desk by itself.
+            <p class="choice-line" id="sandbox-restart-line" hidden>A restart ends the desk's conversation and starts it fresh, in its sandbox, with a new Claude folder of its own, in the same worktree and on the same branch: its files and commits stay. Only an idle desk with nothing typed is restarted. Smolcorp never restarts a desk by itself.
               <button class="btn" id="sandbox-restart-all">Restart all in the sandbox</button></p>
             <p class="note" id="sandbox-problem" role="alert" hidden></p>
           </div>
@@ -1302,7 +1335,7 @@
           <div class="text">
             <div class="title">No sandbox on this computer yet</div>
             <div class="detail">Desks here run as you, with no wall around them: a desk, or a program it starts, can read and change what you can. What Smolcorp does here instead: the fence and the guard refuse the commands you've barred and keep Claude Code out of your .env files and keys, and a desk can't loosen them while Smolcorp runs. Setup's key stays in Smolcorp's memory, and the setup link works once. Each desk has keys of its own, and Smolcorp keeps only their fingerprints. The General Manager's token is only in its own desk's environment, never in a file. See Keys, records and the guard in Smolcorp's docs.</div>
-            <p class="choice-line" id="no-sandbox-windows" hidden>On Windows, hires don't run in a sandbox yet; they're held by the guard only. The Windows sandbox comes in 1.26.1.</p>
+            <p class="choice-line" id="no-sandbox-windows" hidden>On Windows, hires don't run in a sandbox yet; they're held by the guard only. The Windows sandbox comes in a later release.</p>
             <p class="choice-line" id="no-sandbox-linux" hidden>On Linux, hires don't run in a sandbox yet; they're held by the guard only. The Linux sandbox comes in a later release.</p>
             <div id="no-sandbox-desks"></div>
           </div>
@@ -1318,6 +1351,8 @@
             <div class="title">Let a General Manager run your team</div>
             <div class="detail" data-pending="Off: Smolcorp works as before. Hire your General Manager, on Easy setup, turns this on for you. Your team's events are still noted, so turning it on shows what happened lately." data-done="On: a General Manager can see your team on this computer and hire, brief and tile it. Hire your General Manager, on Easy setup, turns this on for you. Turning it off fires no one."></div>
             <div class="detail" id="manager-team"></div>
+            <!-- A GM hired or started by hand, with Hire and fire from the office off: its hires, fires and new projects are refused. -->
+            <div class="detail" id="gm-hiring-off" hidden></div>
             <div class="detail" id="manager-screens" hidden>
               <span>Which screen holds the team?</span>
               <span class="choices" id="manager-screen-list"></span>
@@ -1341,6 +1376,11 @@
           <span class="text">Allow a General Manager started by hand<br><small class="hint">Lets <code>smolcorp gm login</code> ask you for a token here, at each start. Each one gets a new token, and the one before stops working. With no General Manager hired, Smolcorp keeps none across a restart: after it starts again, run <code>smolcorp gm login</code> again.</small></span>
           <button class="switch" id="gm-byhand" aria-label="Allow a General Manager started by hand"></button>
         </div>
+        <!-- Allowed by hand with the manager off: every call it makes is a 409 until the manager is on. -->
+        <div class="field pad" id="gm-manager-off" hidden>
+          <span class="text" id="gm-manager-off-line"></span>
+          <button class="btn" id="gm-manager-on">Turn it on</button>
+        </div>
         <div class="field pad" id="gm-rotate-row" hidden>
           <span class="text">A new General Manager token<br><small class="hint">The old token stops working. Fire the General Manager and hire it again to give it the new one, or start it again with smolcorp gm login.</small></span>
           <button class="btn" id="gm-rotate">New GM token</button>
@@ -1352,9 +1392,27 @@
         <div class="box">
           <div class="field pad" id="gm-row" data-search="General Manager" data-keywords="gm general manager fire hired">
             <span class="text" id="gm-status"></span>
-            <button class="btn" id="gm-fire" hidden>Fire the General Manager</button>
+            <!-- Written once, as a team row's Fire…: the 1.5 s refresh only shows or hides it, so an open menu, a ticked
+                 box and a button waiting for its answer stay as they are. No worktree box: this fire never removes one.
+                 Force does what the GM's way of running lets it (gmfire.go): the refresh shows the words for a GM in
+                 tmux (its row has a tmuxSocket), else by the computer: a launcher's window on Windows, one of its own
+                 elsewhere, and both ways' words when the page doesn't know the computer. -->
+            <details class="menu" id="gm-fire-menu" hidden style="flex:0 1 auto;min-width:0">
+              <summary class="btn">Fire…</summary>
+              <div style="display:grid;gap:6px;padding:8px 0 0">
+                <label style="display:flex;gap:8px;align-items:flex-start;font-size:12.5px"><input type="checkbox" id="gm-fire-force"><span id="gm-force-tmux">Fire even while it's working, has something typed and not sent, or shows a screen Smolcorp doesn't recognise: its session is then ended without typing anything, and that turn and anything typed are lost. Force also gets past changes nobody committed in its worktree, or a worktree git can't check, and the worktree is kept. Otherwise an idle General Manager is fired just as it would be without this. A question waiting for your answer, or a window that can't be looked at, still stops the fire.</span><span id="gm-force-window" hidden>This General Manager doesn't run in tmux, so force does less here, and nothing is ever typed into its window. In a window Smolcorp runs for it (Windows), force gets past a turn under way or something typed and not sent, and both are lost when it's stopped; a question, or a window Smolcorp can't read or doesn't recognise, still stops the fire. In a window of its own (one hired by 1.24), force only marks it fired: nothing is looked at or closed, so close its window there yourself.</span><span id="gm-force-launcher" hidden>This General Manager is in a window Smolcorp runs for it, and nothing is ever typed into it. Force gets past a turn under way or something typed and not sent, and both are lost when it's stopped. A question, or a window Smolcorp can't read or doesn't recognise, still stops the fire.</span><span id="gm-force-own" hidden>This General Manager is in a window of its own (one hired by 1.24). Force only marks it fired: nothing is looked at or closed, so close its window there yourself.</span></label>
+                <button class="btn" id="gm-fire">Fire the General Manager</button>
+              </div>
+            </details>
+          </div>
+          <p class="note" id="gm-fire-said" hidden style="padding:0 14px 10px;border-top:0"></p>
+          <!-- A General Manager started by hand, made a hired one keeping its conversation (gmadopt.go). -->
+          <div class="field pad" id="gm-adopt" hidden>
+            <span class="text" id="gm-adopt-line"></span>
+            <button class="btn" id="gm-adopt-go">Make this my hired General Manager, keeping its conversation</button>
           </div>
         </div>
+        <p class="hint said-under" id="gm-adopt-said" role="status" hidden></p>
         <h3 class="sub">Team</h3>
         <div class="box" id="team-list"></div>
         <p class="hint said-under" id="team-problem" hidden></p>
@@ -1828,6 +1886,13 @@
       <label id="hs-account-row" hidden><span>Which Claude account it works on</span>
         <select id="hs-account" aria-label="The Claude account it works on"></select>
       </label>
+      <div id="hs-resume-row" hidden>
+        <label><span>Keep a conversation</span>
+          <select id="hs-resume" aria-label="A conversation of yours it carries on"></select>
+        </label>
+        <p class="hint" id="hs-resume-note" style="margin:4px 0 0" hidden></p>
+        <p class="hint" id="hs-resume-older" style="margin:4px 0 0" hidden></p>
+      </div>
       <div id="hs-t3-row" hidden>
         <label><span>Where its agent runs</span>
           <select id="hs-engine" aria-label="Where its agent runs">
@@ -2282,9 +2347,11 @@
     renderBots();
     renderAttention();
     renderTerminalAsks();
+    renderGMAsks();
     renderUsedFirst();
-    $('window-only-note').hidden = !state.windowOnly;
-    $('window-only-text').textContent = state.windowOnly || '';
+    // A test copy's own Setup under SMOLCORP_TEST_SETUP says so in the same place (desktop/testsetup.go).
+    $('window-only-note').hidden = !state.windowOnly && !state.testSetup;
+    $('window-only-text').textContent = state.windowOnly || state.testSetup || '';
     showInvite();
     hideEmptyGroups();
     showJumps();
@@ -2306,6 +2373,7 @@
     const c = state.checklist;
     describeAgents();
     renderAccounts();
+    renderHireAccount();
     mark('step-hooks', c.hooks);
     // Only the Mac app needs Accessibility to press keys.
     $('step-accessibility').hidden = !('accessibility' in c);
@@ -2417,6 +2485,11 @@
   // The team's last answer drawn (its ask's number), and whether it said a General Manager was started by hand
   // (null until it has answered, or once the manager is off or the team couldn't be read).
   let teamDrawn = 0, teamAsked = 0, teamByHand = null;
+  // What a GM is told while the manager is off (manager.go's managerOffAnswer), shown where by hand is allowed; what a
+  // GM's ask adds while it's off, as its Allow turns the manager on (terminalask.go); and why a GM there can't hire.
+  const MANAGER_OFF_LINE = "The manager is off. Turn on Let a General Manager run your team in Smolcorp's Settings, under Hires and roles.";
+  const ASK_TURNS_MANAGER_ON = 'This also turns on Let a General Manager run your team.';
+  const GM_HIRING_OFF_LINE = 'Your General Manager can\'t hire, fire or start a project while Let the office hire and fire is off: turn it on under Hiring, above (Hire and fire from the office on Easy setup).';
   /**
    * The Manager panel: the switch, and, once it is on, whether a General Manager is hired and how big the team is.
    * Drawn again on every refresh: what the team said last stays shown until it answers again, never emptied
@@ -2440,6 +2513,7 @@
     mark('step-manager', m.enabled);
     $('manager').classList.toggle('on', m.enabled);
     renderGmToken(m);
+    renderGmHiringOff(m);
     $('gm-fence').textContent = fenceLine();
     const line = $('manager-team');
     // Off: no team, and nothing it said is kept. On: what it said last stays shown until it answers again.
@@ -2450,6 +2524,7 @@
       $('manager-tools').hidden = true;
     }
     $('gm-memory').hidden = !m.enabled;
+    readGmBringBack();
     if (!m.enabled) return;
     renderScreens();
     renderMemory();
@@ -2466,6 +2541,7 @@
       gmHired = !!state.gmHired;
       gmKnown = true;
       showStartGM(!!(state.manager && state.manager.gmStartedByHand));
+      renderGmHiringOff(state.manager);
     };
     fetch('/setup/gm/team', { cache: 'no-store', headers: setupHeaders() }).then((res) => (res.ok ? res.json() : null)).then((team) => {
       if (!state.manager || !state.manager.enabled || late()) return;
@@ -2483,21 +2559,148 @@
       gmKnown = true;
       teamByHand = byHand;
       showStartGM(byHand);
+      renderGmHiringOff(state.manager);
       renderManagerTools(team.team || []);
     }).catch(teamUnread);
   }
 
+  /**
+   * With a General Manager hired or started by hand, and Hire and fire from the office off, the manager's box says its
+   * hires, fires and new projects are refused (hire.go, gmfire.go, gmproject.go): the Allow of its login leaves that
+   * switch as it is. It names the switch as Settings does and as Easy setup does.
+   */
+  function renderGmHiringOff(m) {
+    if (!m) return;
+    const there = gmHired || (m.enabled && teamByHand !== null ? teamByHand : !!m.gmStartedByHand);
+    const off = there && !(state.hiring && state.hiring.enabled);
+    $('gm-hiring-off').hidden = !off;
+    $('gm-hiring-off').textContent = off ? GM_HIRING_OFF_LINE : '';
+  }
+
   /** Easy setup's hire button gives way to the by-hand line while a General Manager started by hand is there. */
   function showStartGM(byHand) {
-    $('start-gm').hidden = byHand;
+    $('start-gm').hidden = byHand || bringBackShown();
     $('start-gm-byhand').hidden = !byHand;
     if (byHand) $('start-gm-account').hidden = true;
     else renderGmAccount();
+    loadGmKeep();
     renderGmPreflight();
     // Shown, with nothing checked yet: the first check. Otherwise the 10 s look, only while it's shown.
     if (gmPreflightWanted() && !gmPreflightAsked) checkGmPreflight();
     else armGmPreflight();
   }
+
+  /*
+   * "Bring back my General Manager" (gmbringback.go): after a Mac restart or a crash its desk is gone, and its row stays
+   * open. Shown in place of Hire your General Manager while the core offers it (GET /setup/gm/bring-back, the page's
+   * alone), with why it can't when something stands in the way, and what the last try said until the next. Its words
+   * go in as text, never markup.
+   */
+  let gmBringBack = null, gmBringBackAsked = 0;
+  /** Its row stands in place of the hire button while offered, and while a bring back runs (the core then offers none). */
+  function bringBackShown() {
+    return !!(gmBringBack && (gmBringBack.offer || gmBringBack.running));
+  }
+  async function readGmBringBack() {
+    const asked = ++gmBringBackAsked;
+    let answer = null;
+    if (state.manager && state.manager.enabled) {
+      const res = await fetch('/setup/gm/bring-back', { cache: 'no-store', headers: setupHeaders() }).catch(() => null);
+      answer = res && res.ok ? await res.json().catch(() => null) : null;
+    }
+    if (asked !== gmBringBackAsked) return;
+    const was = bringBackShown();
+    gmBringBack = answer;
+    renderGmBringBack();
+    if (was !== bringBackShown()) showStartGM(!$('start-gm-byhand').hidden);
+  }
+  function renderGmBringBack() {
+    const b = gmBringBack || {}, offer = b.offer;
+    $('gm-bring-back').hidden = !offer && !b.running;
+    if (offer) $('gm-bring-back-go').textContent = `Bring back ${offer.name}, keeping its conversation`;
+    $('gm-bring-back-go').setAttribute('aria-busy', String(!!b.running));
+    $('gm-bring-back-go').setAttribute('aria-disabled', String(!!b.running || !!b.refused));
+    const said = b.running ? 'Bringing back your General Manager: its conversation goes on where it stopped.' : b.refused || b.said || '';
+    $('gm-bring-back-said').hidden = !said;
+    $('gm-bring-back-said').textContent = said;
+  }
+  $('gm-bring-back-go').onclick = async () => {
+    const b = gmBringBack;
+    if (!b || !b.offer || b.running || b.refused) return;
+    gmBringBack = { ...b, running: true };
+    renderGmBringBack();
+    const res = await fetch(`/setup/gm/bring-back?id=${encodeURIComponent(b.offer.id)}`, { method: 'POST', headers: setupHeaders(true) }).catch(() => null);
+    if (!res || !res.ok) {
+      gmBringBack = { ...b, running: false, said: res ? await res.text() : "Can't reach Smolcorp on this computer." };
+      return renderGmBringBack();
+    }
+    // Started: its first words are checked, and the row says how that went, for up to a minute.
+    for (let i = 0; i < 30 && gmBringBack && gmBringBack.running; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      await readGmBringBack();
+    }
+    if (gmBringBack && !gmBringBack.offer && !gmBringBack.running && !gmBringBack.said) {
+      $('gm-bring-back-said').hidden = false;
+      $('gm-bring-back-said').textContent = `${b.offer.name} is back at its desk, going on with its conversation.`;
+    }
+    load();
+  };
+
+  /*
+   * "Make this my hired General Manager, keeping its conversation" (gmadopt.go, DSGMRESUME §4): on the manager row while
+   * no General Manager is hired and the core remembers the conversation of one started by hand (GET /setup/gm/adopt,
+   * the page's alone), until Smolcorp restarts: no file keeps it. The page keeps that id: a failed try makes the core
+   * forget it, and Try again needs it. Before the click the row says what happens; every word the core says goes in
+   * as text. A conversation from before this update can't be kept: the row says the core's words (before) in place of
+   * its button. If the hired one's start fails after the click, the core turns "by hand" back on, offers the
+   * conversation again where it can, and says so (said).
+   */
+  const ADOPT_LINE = 'Smolcorp hires it in its sandbox, going on with this conversation, then turns off Allow a General Manager started by hand. '
+    + 'Everything in that conversation, including anything you pasted or it read, goes to your General Manager, who reads all of it.';
+  let gmAdopt = { session: '', account: '', live: false, failed: false, running: false, said: '', before: '' };
+  async function readGmAdopt(wanted) {
+    let a = null;
+    if (wanted) {
+      const res = await fetch('/setup/gm/adopt', { cache: 'no-store', headers: setupHeaders() }).catch(() => null);
+      a = res && res.ok ? await res.json().catch(() => null) : null;
+    }
+    // The account the core heard it on while it ran is kept: an /exit makes the core forget it.
+    if (a && a.session) gmAdopt = { ...gmAdopt, session: a.session, account: a.account || (a.session === gmAdopt.session ? gmAdopt.account : ''), live: !!a.live, before: a.before || '' };
+    else if (a && gmAdopt.failed) gmAdopt = { ...gmAdopt, live: !!a.live };
+    else if ((a || !wanted) && !gmAdopt.running) gmAdopt = { ...gmAdopt, session: '', live: false, failed: false, before: '' };
+    // Once a hired one's start failed, the core says so, and that "by hand" is on again.
+    if (a && a.said && !gmAdopt.running) gmAdopt = { ...gmAdopt, said: a.said };
+    renderGmAdopt();
+  }
+  function renderGmAdopt() {
+    const a = gmAdopt;
+    $('gm-adopt').hidden = !a.session;
+    $('gm-adopt-said').hidden = !a.said;
+    $('gm-adopt-said').textContent = a.said;
+    if (!a.session) return;
+    $('gm-adopt-line').textContent = a.before || (a.live ? 'Quit your General Manager in Terminal (type /exit), then click here.' : ADOPT_LINE);
+    $('gm-adopt-go').hidden = !!a.before;
+    $('gm-adopt-go').textContent = a.failed ? 'Try again' : 'Make this my hired General Manager, keeping its conversation';
+    $('gm-adopt-go').disabled = a.live || a.running || !!a.before;
+    $('gm-adopt-go').setAttribute('aria-busy', String(a.running));
+  }
+  $('gm-adopt-go').onclick = async () => {
+    const a = gmAdopt;
+    if (!a.session || a.live || a.running || a.before) return;
+    gmAdopt = { ...a, running: true, said: '' };
+    renderGmAdopt();
+    const account = a.account || ($('start-gm-account').hidden ? '' : $('start-gm-account').value);
+    const res = await fetch(`/setup/gm/adopt?resume=${encodeURIComponent(a.session)}${account ? `&account=${encodeURIComponent(account)}` : ''}`,
+      { method: 'POST', headers: setupHeaders(true) }).catch(() => null);
+    if (res && res.ok) {
+      const done = await res.json().catch(() => null);
+      gmAdopt = { session: '', account: '', live: false, failed: false, running: false, said: (done && done.said) || '', before: '' };
+      renderGmAdopt();
+      return load();
+    }
+    gmAdopt = { ...a, running: false, failed: true, said: await refusal(res, "Your General Manager couldn't be hired.") };
+    renderGmAdopt();
+  };
 
   /** Says a refusal in place, under the control that met it. Never an alert. */
   function tell(id, text) {
@@ -2525,6 +2728,16 @@
       if (res && res.ok) { tell('gm-problem', ''); load(); } else tell('gm-problem', await refusal(res, "That couldn't be changed."));
     };
     $('gm-rotate-row').hidden = !m.enabled;
+    // Allowed by hand with the manager off: what its GM is told, and a button that turns the manager on through its
+    // switch's own route, sealed as the switch is. While the records' key can't be read, that route takes it only
+    // until the restart, as it takes the switch (heldSwitches).
+    const managerOff = !!m.gmByHand && !m.enabled;
+    $('gm-manager-off').hidden = !managerOff;
+    $('gm-manager-off-line').textContent = managerOff ? MANAGER_OFF_LINE : '';
+    $('gm-manager-on').onclick = async () => {
+      const res = await fetch('/setup/gm/manager?enabled=1', { method: 'POST', headers: setupHeaders() }).catch(() => null);
+      if (res && res.ok) { tell('gm-problem', ''); load(); } else tell('gm-problem', await refusal(res, "The manager couldn't be turned on."));
+    };
     if (!$('gm-rotate').dataset.sure) resetRotate(); // the 1.5 s refresh must not undo an armed button
   }
 
@@ -2536,12 +2749,54 @@
     $('manager-tools').hidden = false;
     $('gm-status').textContent = gm ? 'Your General Manager is hired.'
       : byHand ? 'Your General Manager was started by hand.' : 'No General Manager yet: use Hire your General Manager on Easy setup.';
-    $('gm-fire').hidden = !gm;
+    // Its Fire… is written once in the page: shown or hidden here, and its button given this GM, nothing else. Its
+    // answer is said under its row, where it was clicked, and stays there once the row says no GM is hired.
+    $('gm-fire-menu').hidden = !gm;
+    // Not in tmux, a launcher's window is Windows's alone (hire_windows.go), one of its own never there
+    // (hirefire_window.go): an unknown computer gets both ways' words.
+    const inTmux = !!(gm && gm.tmuxSocket), platform = state.platform;
+    $('gm-force-tmux').hidden = !inTmux;
+    $('gm-force-launcher').hidden = inTmux || platform !== 'windows';
+    $('gm-force-own').hidden = inTmux || !platform || platform === 'windows';
+    $('gm-force-window').hidden = inTmux || !!platform;
+    // A menu left open and ticked never carries over to another GM: once its GM goes or another is hired, it's closed
+    // and unticked, and a new GM's row starts without the last fire's answer. While a fire waits, only the GM shown is
+    // noted: its answer closes the menu (below), and arrived after the change, so it stays to be read.
+    const shownFor = gm ? gm.id : '';
+    if ($('gm-fire-menu').dataset.gm !== shownFor) {
+      $('gm-fire-menu').dataset.gm = shownFor;
+      if (!$('gm-fire').disabled) {
+        $('gm-fire-menu').open = false;
+        $('gm-fire-force').checked = false;
+        if (shownFor) tell('gm-fire-said', '');
+      }
+    }
+    readGmAdopt(!gm);
     $('gm-fire').onclick = async () => {
       $('gm-fire').disabled = true;
-      const res = await fetch('/setup/gm/fire', { method: 'POST', headers: setupHeaders(true), body: JSON.stringify({ id: gm.id }) }).catch(() => null);
+      tell('gm-fire-said', '');
+      const force = $('gm-fire-force').checked;
+      const res = await fetch('/setup/gm/fire', { method: 'POST', headers: setupHeaders(true),
+        body: JSON.stringify({ id: gm.id, ...(force ? { force: true } : {}) }) }).catch(() => null);
+      // Another GM, or none, was shown while it waited: closed and unticked before the button wakes, so the next
+      // click never fires that GM with this one's force.
+      if ($('gm-fire-menu').dataset.gm !== gm.id) {
+        $('gm-fire-menu').open = false;
+        $('gm-fire-force').checked = false;
+      }
       $('gm-fire').disabled = false;
-      if (res && res.ok) { tell('gm-problem', await firedSaid(res)); load(); } else tell('gm-problem', await refusal(res, "The General Manager couldn't be fired."));
+      if (res && res.ok) {
+        $('gm-fire-menu').open = false;
+        $('gm-fire-force').checked = false;
+        const firedWords = await firedSaid(res);
+        // A 200's words ask something of you (close its window there): the warning note. A 204: the ordinary line.
+        $('gm-fire-said').className = firedWords ? 'note' : 'hint';
+        tell('gm-fire-said', firedWords || 'Your General Manager was fired.');
+        load();
+      } else {
+        $('gm-fire-said').className = 'note';
+        tell('gm-fire-said', await refusal(res, "The General Manager couldn't be fired."));
+      }
     };
     const list = $('team-list');
     if (list.contains(document.activeElement)) return;
@@ -3027,6 +3282,34 @@
     return [said.note, kept].filter(Boolean).join(' ');
   }
 
+  /*
+   * Force's words on a team row, as its fire does for the way the hire runs (gmfire.go), the GM row's way: on its own
+   * tmux server (its row has a tmuxSocket), else by the computer: a launcher's window on Windows, a window of its own
+   * elsewhere (1.24's), and both ways' words when the page doesn't know the computer. Unsaved work is changes nobody
+   * committed, which no fire removes, and a turn under way or something typed. Each row is drawn whole with its words,
+   * so a refresh never changes them under an open menu. A hire in T3 Code, or taken over there, shows no Fire….
+   */
+  const TEAM_FORCE = {
+    tmux: "Fire even with unsaved work: changes nobody committed are kept, but a turn under way, or something typed and not sent, is lost. Force also gets past a screen Smolcorp doesn't recognise. A question waiting for your answer, or a window that can't be looked at, still stops the fire.",
+    launcher: "Fire even with unsaved work: changes nobody committed are kept, but a turn under way, or something typed and not sent, is lost. A question waiting for your answer, or a window Smolcorp can't read or doesn't recognise, still stops the fire.",
+    own: 'It runs in a window of its own (one hired by 1.24), so force only marks it fired: nothing is looked at, closed or removed. Close its window there yourself.',
+    unknown: "It doesn't run in tmux, so force does less. In a window Smolcorp runs for it (Windows), changes nobody committed are kept, but a turn under way, or something typed and not sent, is lost; a question, or a window Smolcorp can't read or doesn't recognise, still stops the fire. In a window of its own (one hired by 1.24), force only marks it fired: nothing is looked at, closed or removed, so close its window there yourself.",
+  };
+  const teamWay = (r) => r.tmuxSocket ? 'tmux' : state.platform === 'windows' ? 'launcher' : state.platform ? 'own' : 'unknown';
+  const teamForce = (r) => TEAM_FORCE[teamWay(r)];
+  /*
+   * Its worktree's line, by the same way. A removal asked goes by git's status (removeWorkspace, the desk's check): what
+   * git ignores isn't a change there, so it goes with the tree. A hire in a window of its own is fired from here with
+   * no window closed, so its tree is always kept (hirefire_window.go): no box, as an unticked one sends the same.
+   */
+  const TREE_GOES = 'Remove its worktree too. It is kept if it holds changes git sees; files git ignores, like a local .env, notes or build output, go with it.';
+  const TEAM_TREE = {
+    tmux: TREE_GOES,
+    launcher: TREE_GOES,
+    own: "Its worktree is kept: its window isn't closed from here, so it may still be at work in it.",
+    unknown: 'Remove its worktree too. In a window Smolcorp runs for it (Windows), it is kept if it holds changes git sees; files git ignores, like a local .env, notes or build output, go with it. In a window of its own (one hired by 1.24), it is always kept.',
+  };
+
   /** One hire on the team: who, where, and Fire… with the two options a fire has. */
   function teamRow(r) {
     const row = document.createElement('div');
@@ -3048,17 +3331,17 @@
     force.type = 'checkbox';
     const forceLabel = document.createElement('label');
     forceLabel.style.cssText = 'display:flex;gap:8px;align-items:flex-start;font-size:12.5px';
-    forceLabel.append(force, Object.assign(document.createElement('span'), {
-      textContent: 'Fire even with unsaved work or a question open. Whatever it has not saved is lost, and so is a question nobody answered.' }));
+    forceLabel.append(force, Object.assign(document.createElement('span'), { textContent: teamForce(r) }));
     body.append(forceLabel);
     let remove = null;
-    if (r.worktree) {
+    if (r.worktree && teamWay(r) === 'own') {
+      body.append(Object.assign(document.createElement('p'), { className: 'hint', textContent: TEAM_TREE.own }));
+    } else if (r.worktree) {
       remove = document.createElement('input');
       remove.type = 'checkbox';
       const removeLabel = document.createElement('label');
       removeLabel.style.cssText = 'display:flex;gap:8px;align-items:flex-start;font-size:12.5px';
-      removeLabel.append(remove, Object.assign(document.createElement('span'), {
-        textContent: 'Remove its worktree too. It is kept if it holds changes.' }));
+      removeLabel.append(remove, Object.assign(document.createElement('span'), { textContent: TEAM_TREE[teamWay(r)] }));
       body.append(removeLabel);
     }
     const problem = Object.assign(document.createElement('p'), { className: 'note', hidden: true });
@@ -3829,6 +4112,50 @@
   }
 
   /**
+   * Hire on (GET/POST /setup/hire-account): with more than one Claude account, the one the office's hires go on, or
+   * Ask each time. Settings' own Hire asks every time. Asked once, and again once the accounts are changed here.
+   */
+  let hireAccountKept; // the account kept, '' to ask each time; undefined until asked
+  let hireAccountAsking = false;
+  let hireAccountTimer = 0;
+  async function loadHireAccount() {
+    if (hireAccountAsking) return;
+    hireAccountAsking = true;
+    const res = await fetch('/setup/hire-account', { cache: 'no-store', headers: setupHeaders(false) }).catch(() => null);
+    const answer = res && res.ok ? await res.json().catch(() => null) : null;
+    hireAccountAsking = false;
+    if (!answer) return;
+    hireAccountKept = typeof answer.account === 'string' ? answer.account : '';
+    renderHireAccount();
+  }
+  function renderHireAccount() {
+    const profiles = (state.claudeAccounts && state.claudeAccounts.profiles) || [];
+    $('step-hire-account').hidden = profiles.length < 2 || !state.agents.some((a) => a.id === 'claude') || !(state.hiring && state.hiring.canHire);
+    if ($('step-hire-account').hidden) return;
+    if (hireAccountKept === undefined) return loadHireAccount();
+    const names = profiles.map((p) => p.name);
+    const pick = $('hire-account');
+    if (!changed(pick, [names, hireAccountKept])) return;
+    const options = [new Option('Ask each time', ''), ...names.map((name) => new Option(name, name))];
+    // Kept, but its folder has gone since: shown as that, so the office's refusal isn't a surprise.
+    if (hireAccountKept && !names.includes(hireAccountKept)) options.push(new Option(`${hireAccountKept} (not there any more)`, hireAccountKept));
+    pick.replaceChildren(...options);
+    pick.value = hireAccountKept;
+  }
+  $('hire-account').onchange = async () => {
+    const before = hireAccountKept, chosen = $('hire-account').value;
+    hireAccountKept = chosen;
+    const res = await post(`/setup/hire-account?account=${encodeURIComponent(chosen)}`);
+    // Refused: drawn again with the one kept, as the choice on screen isn't.
+    if (!res.ok) { hireAccountKept = before; delete $('hire-account').dataset.drawnFrom; }
+    tell('hire-account-problem', res.ok ? '' : await refusal(res, `failed (${res.status})`));
+    clearTimeout(hireAccountTimer);
+    said('hire-account-saved', res.ok ? 'Saved ✓' : '', 'good');
+    if (res.ok) hireAccountTimer = setTimeout(() => said('hire-account-saved', ''), 4000);
+    renderHireAccount();
+  };
+
+  /**
    * Dictation, on Macs that have it: hold the phone's mic on OpenCode, Codex,
    * Gemini or Grok, and what you say is typed into its tab, without Return.
    */
@@ -4024,6 +4351,8 @@
       $('account-dir').value = '';
       // One more account than before: added, so the way back to the hire is offered.
       accountAdded = profiles.length > addedAccounts().length;
+      // An account taken off takes Hire on with it (it asks each time again): asked again with the new list.
+      hireAccountKept = undefined;
       const forGm = accountAdded && addingForGm();
       // The lines look once the picker beside Hire has the new list (a test copy picks the added one).
       await load();
@@ -4957,6 +5286,7 @@
     $('hs-apikey-notice').textContent = onMac() ? 'Billed to your API key. The hire can read this key.'
       : "Billed to your API key. The hire can read this key, and so can any program of yours: it's in this computer's secret store.";
     showHireFence();
+    listConversations();
     $('hs-questions').replaceChildren(...(role.questions || []).map((q, i) => {
       const label = document.createElement('label');
       const answer = document.createElement('textarea');
@@ -4978,7 +5308,117 @@
     $('hs-t3-note').textContent = t3 ? T3_LANE_NOTE : $('hs-t3-note').dataset.why || '';
     $('hs-t3-note').hidden = !$('hs-t3-note').textContent;
   }
-  $('hs-engine').onchange = paintEngine;
+  $('hs-engine').onchange = () => { paintEngine(); listConversations(); };
+
+  // Keep a conversation (DSGMRESUME §2.1): one of yours with Claude Code in the folder picked, on the account picked, as
+  // the core lists it (GET /setup/conversations), newest first; Start fresh by default. Shown as text alone, never markup.
+  let conversationsAsked = 0;
+  // Conversations from before Smolcorp's records (FXGMRES-OLDER): the core lists them apart (older=1), under a heading
+  // of their own, each with its warning, and only the owner's own click picks one. Both lists say in one line how many
+  // were left out for their date, and since when (the core's Smolcorp-Older and Smolcorp-Records-Since headers), or,
+  // while that moment is ahead of now, why (Smolcorp-Records-Ahead).
+  const OLDER_HEADING = "Older: Smolcorp can't tell who wrote these";
+  const OLDER_MARK = "May be a desk's from before Smolcorp kept track: read it first";
+  const OLDER_WARNING = 'This one may have been written by a Smolcorp desk from before Smolcorp kept track of its desks: read it in Terminal before you keep it.';
+  /**
+   * The one line both lists show of the conversations from before the records: count is how many the core counts (those
+   * under Older and those left out of it), shown how many of them are under Older; '' for none. The moment the records
+   * began, day and time in British English, with the year when it isn't this one (RT126GMRES-OLDERR1 O4). While it is
+   * ahead of now (ahead: 'clock', a clamped mark), it is named only as the date they were last written before; with
+   * 'unreadable', no moment at all (O1, O5).
+   */
+  function olderConversationsLine(count, shown, since, ahead) {
+    const n = Math.floor(Number(count)), when = new Date(Number(since)), undated = ahead === 'unreadable';
+    if (!(n > 0) || (!undated && (!(Number(since) > 0) || isNaN(when)))) return '';
+    const s = Math.min(n, Math.max(0, Math.floor(Number(shown)) || 0)), left = n - s;
+    const moment = undated ? '' : when.toLocaleString('en-GB', { day: 'numeric', month: 'short', ...(when.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}), hour: '2-digit', minute: '2-digit' });
+    const from = undated ? '' : ahead === 'clock' ? ` last written before ${moment}` : ` from before Smolcorp kept track (${moment})`;
+    const why = undated ? ": Smolcorp can't read when it began keeping track." : ahead === 'clock' ? ": your Mac's clock was ahead when Smolcorp first looked." : '.';
+    const are = (k) => (k === 1 ? '1 is' : `${k} are`);
+    if (s > 0 && left > 0) return `Of ${n} conversations${from}, ${are(s)} under Older and ${are(left)} left out${why}`;
+    return `${n === 1 ? '1 conversation' : `${n} conversations`}${from} ${n === 1 ? 'is' : 'are'} ${s > 0 ? 'under Older' : 'left out'}${why}`;
+  }
+  /** The Older group of a list: its options under their heading, as text alone; null for none. */
+  function olderGroup(older, line) {
+    if (!older.length) return null;
+    const group = document.createElement('optgroup');
+    group.label = OLDER_HEADING;
+    group.append(...older.map((c) => {
+      const option = new Option(line(c), c.id);
+      option.dataset.older = '1';
+      return option;
+    }));
+    return group;
+  }
+  const CONVERSATION_MARKS = {
+    gm: "An earlier General Manager's conversation (started by a Smolcorp desk).",
+    desk: "Started by a Smolcorp desk: its text may come from that desk's work.",
+  };
+  /** Whether this hire could keep one: a Claude Code role, in a terminal, on a Claude account, on a Mac. */
+  const conversationOffered = () => !!hiring && onMac() && (!hiring.agent || hiring.agent === 'claude') && !hireIntoT3()
+    && !(!$('hs-apikey-row').hidden && $('hs-apikey').checked);
+  /** When it was last written, and its size, as its line in the list says them. */
+  function conversationLine(c) {
+    const when = new Date(typeof c.modified === 'number' ? c.modified : String(c.modified || ''));
+    const size = Number(c.size);
+    const sized = !(size >= 0) ? '' : size < 1000 * 1000 ? `${Math.max(1, Math.round(size / 1000))} KB` : `${(size / 1000 / 1000).toFixed(1)} MB`;
+    // The mark first, before the title, so a long title never hides it (RT126GMRES-R2 N1, as Start here's list); an
+    // older one's warning the same way, and its first prompt after its title.
+    return [c.older ? OLDER_MARK : c.mark ? 'Started by a Smolcorp desk' : '', String(c.title || 'A conversation with no title'),
+      c.older && c.prompt ? String(c.prompt) : '',
+      isNaN(when) ? '' : when.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }),
+      sized].filter(Boolean).join(' · ');
+  }
+  async function listConversations() {
+    const asked = ++conversationsAsked;
+    $('hs-resume').replaceChildren(new Option('Start fresh', ''));
+    const folder = hireFolder(), account = $('hs-account-row').hidden ? '' : $('hs-account').value;
+    $('hs-resume-row').hidden = true;
+    $('hs-resume-older').hidden = true;
+    paintConversation();
+    if (!conversationOffered() || !folder || (!$('hs-account-row').hidden && !account)) return;
+    let found = [], left = 0, since = 0, ahead = null;
+    try {
+      const res = await fetch(`/setup/conversations?account=${encodeURIComponent(account)}&folder=${encodeURIComponent(folder)}&older=1`, { cache: 'no-store' });
+      if (res.ok) {
+        found = await res.json();
+        left = res.headers.get('Smolcorp-Older');
+        since = res.headers.get('Smolcorp-Records-Since');
+        ahead = res.headers.get('Smolcorp-Records-Ahead');
+      }
+    } catch {}
+    if (asked !== conversationsAsked || !Array.isArray(found)) return;
+    found = found.filter((c) => c && typeof c.id === 'string' && c.id);
+    $('hs-resume').append(...found.filter((c) => c.older !== true).map((c) => {
+      const option = new Option(conversationLine(c), c.id);
+      option.dataset.mark = CONVERSATION_MARKS[c.mark] ? c.mark : '';
+      return option;
+    }));
+    const older = found.filter((c) => c.older === true), group = olderGroup(older, conversationLine);
+    if (group) $('hs-resume').append(group);
+    // Said even with only Start fresh left, so the row never just hides (RT126GMRES-INTR1 N2).
+    $('hs-resume-older').textContent = olderConversationsLine(left, older.length, since, ahead);
+    $('hs-resume-older').hidden = !$('hs-resume-older').textContent;
+    $('hs-resume-row').hidden = $('hs-resume').options.length < 2 && $('hs-resume-older').hidden;
+    paintConversation();
+  }
+  /** What goes with a conversation, beside the list, in one sentence; and the mark of the one picked. */
+  function paintConversation() {
+    const picked = $('hs-resume').selectedOptions[0];
+    const name = $('hs-nickname').value.trim() || (hiring && hiring.name) || 'the hire';
+    // Only once one is picked: with Start fresh, nothing goes (RT126GMRES-OLDER O5).
+    const said = $('hs-resume-row').hidden || !(picked && picked.value) ? '' : [`Everything in that conversation, including anything you pasted or it read, goes to ${name}, who reads all of it.`,
+      picked.dataset.older ? OLDER_WARNING : CONVERSATION_MARKS[picked.dataset.mark] || ''].filter(Boolean).join(' ');
+    $('hs-resume-note').textContent = said;
+    $('hs-resume-note').hidden = !said;
+  }
+  const keptConversation = () => (!$('hs-resume-row').hidden && conversationOffered() && $('hs-resume').value) || '';
+  $('hs-resume').onchange = paintConversation;
+  $('hs-nickname').addEventListener('input', paintConversation);
+  $('hs-folders').addEventListener('change', listConversations);
+  $('hs-folder').addEventListener('change', listConversations);
+  $('hs-account').addEventListener('change', listConversations);
+  $('hs-apikey').addEventListener('change', listConversations);
   const hireAnswers = () => [...$('hs-questions').querySelectorAll('textarea')].map((a) => a.value.trim());
   const hireFolder = () => $('hs-folder').value.trim() || $('hs-folders').value;
   function closeHireSheet() {
@@ -5029,12 +5469,13 @@
       return;
     }
     $('hs-hire').disabled = true;
-    const gmHire = hiring.id === 'gm';
+    const gmHire = hiring.id === 'gm', kept = keptConversation();
     if (gmHire) gmHiring = true;
     const res = await fetch('/setup/hire', { method: 'POST', headers: setupHeaders(true),
       body: JSON.stringify({ role: hiring.id, folder, answers: hireAnswers(), floor: Number($('hs-floor').value) || 0,
         worktree: $('hs-worktree').checked,
         ...(hireIntoT3() ? { engine: 't3' } : {}),
+        ...(kept ? { resume: kept } : {}),
         ...($('hs-model').value.trim() ? { model: $('hs-model').value.trim() } : {}),
         ...($('hs-nickname').value.trim() ? { nickname: $('hs-nickname').value.trim() } : {}),
         ...(!$('hs-apikey-row').hidden && $('hs-apikey').checked ? { apiKey: true } : {}),
@@ -5056,7 +5497,8 @@
     $('easy-hire-how').replaceChildren(Object.assign(document.createElement('span'), {
       textContent: `${name} is hired${inT3 ? ' into T3 Code, in a worktree of' : ', in'} ${folder}${Number.isInteger(desk) && !inT3 ? `, at desk ${desk + 1}` : ''}`
         + `${Number($('hs-floor').value) > 0 ? `, on ${$('hs-floor').selectedOptions[0].text}` : ''}. `
-        + (typeof note === 'string' && note ? note : onText ? 'It starts on its instructions, with your answers.' : 'It starts by reading its brief.') }),
+        + (typeof note === 'string' && note ? note : onText ? 'It starts on its instructions, with your answers.' : 'It starts by reading its brief.')
+        + (kept ? ' It carries on the conversation you picked.' : '') }),
       choice('OK', null, () => { $('easy-hire-how').hidden = true; }));
     $('easy-hire-how').hidden = false;
     load();
@@ -5221,7 +5663,10 @@
     const asks = state.terminalAsks || [];
     const host = $('terminal-asks');
     host.hidden = !asks.length;
-    if (!changed(host, asks)) return;
+    // A GM's Allow turns the manager on too, while it's off (terminalask.go's keyForAsk): said on its ask, drawn again
+    // when the switch moves.
+    const managerOff = !!state.manager && !state.manager.enabled;
+    if (!changed(host, [asks, managerOff])) return;
     host.replaceChildren(...asks.map((ask) => {
       const el = document.createElement('div');
       el.className = 'pad';
@@ -5229,7 +5674,7 @@
       // can't pass a code-like sentence of its own off as Smolcorp's.
       el.innerHTML = '<p class="text"><b></b></p><p class="hint who" hidden></p><code class="program" hidden></code><p class="hint from" hidden></p>'
         + '<p class="hint where"></p><code class="folder" hidden></code><p class="hint">Its code:</p><span class="code"></span>'
-        + '<p class="hint then"></p><label class="check"><input type="checkbox"> <span></span></label>'
+        + '<p class="hint then"></p><p class="hint also" hidden></p><label class="check"><input type="checkbox"> <span></span></label>'
         + '<button class="btn primary allow" disabled>Allow</button> <button class="btn deny">Don\'t allow</button> <span class="result" role="status"></span>';
       el.querySelector('b').textContent = ask.kind === 'gm'
         ? 'A General Manager you start in Terminal (smolcorp gm login) asks for its token.'
@@ -5258,7 +5703,11 @@
       el.querySelector('.folder').hidden = !ask.folder;
       el.querySelector('.folder').textContent = ask.folder || '';
       el.querySelector('.code').textContent = ask.code;
-      el.querySelector('.then').textContent = ask.kind === 'gm' ? 'It gets a new token: a General Manager already running stops working.' : '';
+      // While a hired General Manager's row is open, its Allow stops that one: named (terminalask.go, gmadopt.go).
+      el.querySelector('.then').textContent = ask.kind !== 'gm' ? ''
+        : ask.stops ? `Allowing this stops your hired General Manager ${ask.stops}.` : 'It gets a new token: a General Manager already running stops working.';
+      el.querySelector('.also').hidden = !(ask.kind === 'gm' && managerOff);
+      el.querySelector('.also').textContent = el.querySelector('.also').hidden ? '' : ASK_TURNS_MANAGER_ON;
       el.querySelector('label span').textContent = `My terminal shows ${ask.code}`;
       const tick = el.querySelector('input'), allow = el.querySelector('.allow');
       tick.onchange = () => { allow.disabled = !tick.checked; };
@@ -5270,6 +5719,47 @@
       };
       allow.onclick = () => tick.checked && answer(true);
       el.querySelector('.deny').onclick = () => answer(false);
+      return el;
+    }));
+  }
+
+  const GM_ASK_SETTLE = 1_000;
+  let gmAsksDrawnAt = -Infinity; // when the cards were last drawn over others (performance.now())
+  const GM_ASK_ELSEWHERE = "Setup in a browser doesn't show your conversations. Read and answer this in Smolcorp's own Settings window, or on your paired phone.";
+
+  /**
+   * Your General Manager asks to carry one of your conversations into a new hire (DSGMRESUME §2.3, gmhireresume.go),
+   * from the state's gmAsks, the oldest first: Smolcorp's own words (what goes, from which conversation, to whom, then
+   * what the General Manager named, in quotes), shown as text, never markup, with Yes and No. The answer is POST
+   * /setup/grants/answer, which Smolcorp takes from your own Setup alone. A browser's Setup beside Smolcorp's own
+   * Settings window is given no words (an ask without what): it says where to read and answer it, with nothing to click.
+   * A click right after the cards were drawn again is let go, as one ask may have moved under it (GM_ASK_SETTLE).
+   */
+  function renderGMAsks() {
+    const asks = (Array.isArray(state.gmAsks) ? state.gmAsks : []).filter((ask) => ask && typeof ask.id === 'string');
+    const host = $('gm-asks');
+    host.hidden = !asks.length;
+    if (!changed(host, asks)) return;
+    if (host.childElementCount) gmAsksDrawnAt = performance.now();
+    host.replaceChildren(...asks.map((ask) => {
+      const el = document.createElement('div');
+      el.className = 'pad';
+      el.innerHTML = '<p class="text"><b>Your General Manager asks</b></p><p class="what"></p><p class="hint where" hidden></p>'
+        + '<button class="btn primary yes">Yes, hire it</button> <button class="btn no">No</button> <span class="result" role="status"></span>';
+      const here = typeof ask.what === 'string';
+      el.querySelector('.what').textContent = here ? ask.what : 'It asks to carry one of your conversations into a new hire.';
+      el.querySelector('.where').hidden = here;
+      el.querySelector('.where').textContent = here ? '' : GM_ASK_ELSEWHERE;
+      el.querySelector('.yes').hidden = el.querySelector('.no').hidden = !here;
+      const answer = async (yes) => {
+        if (!here || performance.now() - gmAsksDrawnAt < GM_ASK_SETTLE) return;
+        const res = await fetch(`/setup/grants/answer?id=${encodeURIComponent(ask.id)}&answer=${yes ? 'yes' : 'no'}`,
+          { method: 'POST', headers: setupHeaders() }).catch(() => null);
+        if (res && res.ok) load();
+        else el.querySelector('.result').textContent = await refusal(res, "That couldn't be answered.");
+      };
+      el.querySelector('.yes').onclick = () => answer(true);
+      el.querySelector('.no').onclick = () => answer(false);
       return el;
     }));
   }
@@ -8539,6 +9029,23 @@
     if (!res || !res.ok) back();
     if (!res) return startSaid("Can't reach Smolcorp on this computer.", true);
     if (!res.ok) return startSaid(`${await res.text()} Open the office from ${onMac() ? "Smolcorp's menu bar icon" : "Smolcorp's menu in the tray"}: Show Office, or open ${location.origin}/office in a browser on this computer and enter the code from Pair a phone.`, true);
+    // A test copy's own Setup (SMOLCORP_TEST_SETUP) opens no window: it's handed the office's link instead
+    // (hostshell.go), good once for 2 minutes. Nothing opened, so the line says so and is the link. A 200 without a
+    // link of that shape opened nothing either: the line says so, never that a window opened (RT126TESTCOPY-SETUPR1 O2).
+    if (res.status === 200) {
+      const link = ((await res.json().catch(() => null)) || {}).link;
+      back();
+      clearTimeout(said.timer);
+      if (typeof link === 'string' && /^http:\/\/localhost:\d+\/office\?o=[\w-]+$/.test(link)) {
+        said.replaceChildren("The office's link is ready: ", Object.assign(document.createElement('a'), { href: link, textContent: link }));
+        said.timer = setTimeout(() => { said.hidden = true; }, 120000);
+      } else {
+        said.textContent = "Couldn't read the office's link.";
+        said.timer = setTimeout(() => { said.hidden = true; }, 8000);
+      }
+      said.hidden = false;
+      return;
+    }
     setTimeout(() => {
       back();
       // The Mac and Windows open a window of its own; Linux opens it in the browser.
@@ -8625,7 +9132,11 @@
     startSaid('Hiring your General Manager: its terminal opens, and it asks you what the goal is.');
     gmHiring = true;
     gmHireSerial++;
-    const res = await fetch(`/setup/hire/gm${$('start-gm-account').hidden ? '' : `?account=${encodeURIComponent($('start-gm-account').value)}`}`, { method: 'POST', headers: setupHeaders(true) }).catch(() => null);
+    const asked = new URLSearchParams();
+    if (!$('start-gm-account').hidden) asked.set('account', $('start-gm-account').value);
+    const keep = $('start-gm-keep-box').hidden ? '' : $('start-gm-keep').value;
+    if (keep) asked.set('resume', keep);
+    const res = await fetch(`/setup/hire/gm${asked.toString() ? `?${asked}` : ''}`, { method: 'POST', headers: setupHeaders(true) }).catch(() => null);
     if (!res) {
       hireEnded();
       startSaid("Can't reach Smolcorp on this computer.", true);
@@ -8636,6 +9147,7 @@
       hireEnded();
       const why = await res.text();
       startSaid(why, true, hireRefusalFix(why));
+      if (keep) loadGmKeep(true); // the list as it is now: that one may have changed, or be open again
       // No folder for your hires: its step, the first of Start here.
       if (why.startsWith('Choose the folder for your hires first')) gmPreflightDo({ kind: 'folder' });
       return true;
@@ -8869,6 +9381,74 @@
 
   $('first-gm-recheck').onclick = () => checkGmPreflight();
   $('start-gm-account').addEventListener('change', () => checkGmPreflight());
+  $('start-gm-account').addEventListener('change', () => loadGmKeep(true));
+
+  /*
+   * Keep a conversation (GET /setup/conversations, DSGMRESUME §1.4): Start here's General Manager may carry on one of
+   * your Claude Code conversations in the folder for your hires, on the account picked beside Hire. Start fresh is the
+   * default. Each shows as Claude Code's /resume shows it, its title or first prompt, with its date and size; one a
+   * Smolcorp desk started is marked so. Always as text, never markup (RT126GMRESUMEDR1 O4). Looked at again when the
+   * account or the folder changes, and at most once a minute otherwise.
+   */
+  let gmKeepFor = null, gmKeepAt = 0;
+  const GM_KEEP_MARKS = {
+    gm: "An earlier General Manager's conversation (started by a Smolcorp desk)",
+    desk: "Started by a Smolcorp desk: its text may come from that desk's work",
+  };
+  function gmKeepSize(bytes) {
+    if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)} MB`;
+    return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
+  }
+  async function loadGmKeep(again) {
+    const box = $('start-gm-keep-box'), why = $('start-gm-keep-why'), pick = $('start-gm-keep');
+    const accountPick = $('start-gm-account');
+    const account = accountPick.hidden ? '' : accountPick.value;
+    if ($('start-gm').hidden || gmHired || (!accountPick.hidden && !account)) {
+      box.hidden = why.hidden = true;
+      gmKeepFor = null;
+      return;
+    }
+    const key = `${account}\n${hireFolderShown || ''}`;
+    if (!again && key === gmKeepFor && Date.now() - gmKeepAt < 60000) return;
+    gmKeepFor = key;
+    gmKeepAt = Date.now();
+    const res = await fetch(`/setup/conversations?older=1${account ? `&account=${encodeURIComponent(account)}` : ''}`, { cache: 'no-store', headers: setupHeaders(false) }).catch(() => null);
+    if (key !== gmKeepFor) return; // another account picked meanwhile: its own look draws the list
+    const list = res && res.ok ? await res.json().catch(() => []) : [];
+    const words = res && res.status === 409 ? (await res.text().catch(() => '')).trim() : '';
+    // Only what says Claude Code needs updating is said here; the rest (no folder yet, not a Mac) has its own place.
+    why.textContent = /Claude Code/.test(words) ? words : '';
+    why.hidden = !why.textContent;
+    const kept = pick.value;
+    const all = (Array.isArray(list) ? list : []).filter((c) => c && typeof c.id === 'string' && c.id);
+    const line = (c) => {
+      const when = new Date(c.modified).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+      // The mark first, before the title: a long title (cut only at 200 characters) would hide it at the end (RT126GMRES-R2 N1).
+      const mark = c.older === true ? `${OLDER_MARK} · ` : GM_KEEP_MARKS[c.mark] ? `${GM_KEEP_MARKS[c.mark]} · ` : '';
+      return `${mark}${c.title}${c.older === true && c.prompt ? ` · ${c.prompt}` : ''} · ${when} · ${gmKeepSize(c.size)}`;
+    };
+    pick.replaceChildren(new Option('Start fresh', ''), ...all.filter((c) => c.older !== true).map((c) => {
+      return new Option(line(c), c.id);
+    }));
+    const older = all.filter((c) => c.older === true), group = olderGroup(older, line);
+    if (group) pick.append(group);
+    pick.value = [...pick.options].some((o) => o.value === kept) ? kept : '';
+    // Said even with only Start fresh left, so the box never just hides (RT126GMRES-INTR1 N2).
+    const left = res && res.ok ? olderConversationsLine(res.headers.get('Smolcorp-Older'), older.length, res.headers.get('Smolcorp-Records-Since'),
+      res.headers.get('Smolcorp-Records-Ahead')) : '';
+    $('start-gm-keep-older').textContent = left;
+    $('start-gm-keep-older').hidden = !left;
+    box.hidden = pick.options.length < 2 && !left;
+    paintGmKeepWarning();
+  }
+  /** An older conversation picked: its warning, under the list; what goes with one, only once one is picked (RT126GMRES-OLDER O5). */
+  function paintGmKeepWarning() {
+    const picked = $('start-gm-keep').selectedOptions[0];
+    $('start-gm-keep-warn').textContent = picked && picked.value && picked.dataset.older ? OLDER_WARNING : '';
+    $('start-gm-keep-warn').hidden = !$('start-gm-keep-warn').textContent;
+    $('start-gm-keep-line').hidden = !(picked && picked.value);
+  }
+  $('start-gm-keep').addEventListener('change', paintGmKeepWarning);
   // Back from Terminal, a browser or System Settings: looked at again. The 10 s look waits while the page is hidden.
   // Start here's own list too, while something on it is left (an Allow given in System Settings).
   const startLeft = () => (startChecks || []).some((c) => c.status !== 'ok' && c.status !== 'info');
@@ -9371,7 +9951,7 @@
         say: 'Two quick choices: T3 Code, and how hires open', press: 'Use these', doneSay: 'Saved. Settings has them too, under Hires and roles.',
         done: () => !state || !state.choices || !!state.choices.asked },
       // Off the other checks above, and off Hire, Check again and why Hire is greyed, below.
-      { id: 'checks', target: '#first-gm-checks', keep: '#start-checks, #start-gm-account, #start-gm, #first-gm-recheck, #first-gm-why', ...inStartHere, patience: () => (checksPending() ? 15000 : 0),
+      { id: 'checks', target: '#first-gm-checks', keep: '#start-checks, #start-gm-account, #start-gm, #start-gm-keep-box, #first-gm-recheck, #first-gm-why', ...inStartHere, patience: () => (checksPending() ? 15000 : 0),
         say: 'Make these checks green: each one says what to do', doneSay: 'These checks are green: your General Manager has what it needs.',
         done: () => firstChecksGreen() || gmSessions().length > 0 },
       // Done while the hire is really under way, not on the click: a refused or failed hire brings the arrow back.
@@ -9379,7 +9959,7 @@
       // Off the checks just made green, the account it hires on, and what's said when a hire is refused
       // (the guide keeps off any text near Hire too, and goes out of the way once Hire is pressed).
       { id: 'hire', target: '#start-gm', doneTarget: () => firstGmDesk() || $('start-office'), ...inStartHere,
-        keep: '#first-gm-checks, #start-checks, #start-gm-account, #first-gm-recheck, #first-gm-why, #start-said',
+        keep: '#first-gm-checks, #start-checks, #start-gm-account, #start-gm-keep-box, #first-gm-recheck, #first-gm-why, #start-said',
         say: 'Now your first hire', press: 'Hire your General Manager', doneSay: 'Your General Manager is hired.',
         done: () => gmSessions().length > 0 || gmHiring || gmSheetOpen() },
       // Only if the hire asks anything first, in its sheet.

@@ -395,9 +395,16 @@ func TestOnAMacAGMLoginWhileTheKeyIsUnreadableIsRefusedWithSetupsReason(t *testi
 	held.mu.Lock()
 	window := held.access.NewSetupSession()
 	held.mu.Unlock()
+	// FXGMLOGINMGR: the Allow turns the manager on when it's off, but not while the key can't be read.
+	if manager, hiring, _, _ := switchesNow(held); manager || hiring {
+		t.Fatalf("before the Allow: manager %v, hiring %v; want both off", manager, hiring)
+	}
 	w := answerAsk(t, held, window, shown[0]["id"].(string), asked["code"].(string), "allow")
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), recordsHeldAnswer) {
 		t.Errorf("the Allow while the key can't be read: %d %q", w.Code, w.Body)
+	}
+	if manager, hiring, savedManager, savedHiring := switchesNow(held); manager || hiring || savedManager || savedHiring {
+		t.Errorf("the refused Allow changed a switch: manager %v (saved %v), hiring %v (saved %v)", manager, savedManager, hiring, savedHiring)
 	}
 	if given := tokenNow(t, held); given != "" && worksAsGM(held, given) && given != token {
 		t.Error("while the key can't be read, a new GM token was made for the login")

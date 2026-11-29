@@ -134,7 +134,7 @@ func TestTheRouteDumpShowsTheWindowOnlyClass(t *testing.T) {
 		}
 	}
 	slices.Sort(reads)
-	if want := []string{"GET /setup/accounts/login", "GET /setup/peers", "GET /setup/qr.png", "GET /setup/viewer/qr.png"}; !slices.Equal(reads, want) {
+	if want := []string{"GET /setup/accounts/login", "GET /setup/conversations", "GET /setup/gm/adopt", "GET /setup/peers", "GET /setup/qr.png", "GET /setup/viewer/qr.png"}; !slices.Equal(reads, want) {
 		t.Errorf("the reads in the class: %v, want %v", reads, want)
 	}
 	// GET /setup/viewer is in the class too, but not a row of the table (the unlisted rule lets the page read it).
@@ -147,4 +147,48 @@ func TestTheRouteDumpShowsTheWindowOnlyClass(t *testing.T) {
 		}
 	}
 	t.Logf("%d rows in the class, %d not", len(marked), len(unmarked))
+}
+
+// A browser's Setup beside Smolcorp's own Settings window never reads the owner's words of a resume ask, which carry a
+// conversation's title or first prompt (RT126GMRES-R6A N2, as GET /setup/conversations is window-only): GET
+// /setup/gm/approvals gives it the ask's brief, as the GM reads it, and GET /setup/state's gmAsks only that asks wait.
+// The window reads the owner's words, and so does a browser's Setup off a Mac, where there's no window: it's the owner's
+// Setup there. Fail-first: R6a's approvals gave every page the owner's words.
+func TestABrowsersSetupBesideTheWindowNeverReadsAResumeAsksText(t *testing.T) {
+	d := newTestDeck(t)
+	hostedByTheMacApp(d)
+	managerOn(d)
+	grant := resumeGrant{what: `Your General Manager asks to carry on your conversation "Secret launch plan" in a new hire.`, checked: "carry on",
+		brief: "Hire Janitor in ~/notes from the owner's conversation c1.", bound: "b1", about: "c1"}
+	if v := d.grants.settle(actorGM, decideResume(actorGM, grant)); v.kind != verdictAskOwner {
+		t.Fatalf("the ask: %+v", v)
+	}
+	browser, window := browserSession(d), windowSession(d)
+	read := func(session, target string) (int, string) {
+		w := withSession(t, d, session, http.MethodGet, target, "")
+		return w.Code, w.Body.String()
+	}
+	for _, c := range []struct {
+		name, session string
+		owner         bool
+	}{{"the browser beside the window", browser, false}, {"the window", window, true}} {
+		code, approvals := read(c.session, "/setup/gm/approvals")
+		stateCode, state := read(c.session, "/setup/state")
+		t.Logf("%s: approvals %d, state %d", c.name, code, stateCode)
+		if code != http.StatusOK || stateCode != http.StatusOK {
+			t.Fatalf("%s: %d %d", c.name, code, stateCode)
+		}
+		if strings.Contains(approvals, "Secret launch plan") != c.owner || strings.Contains(approvals, grant.brief) == c.owner {
+			t.Errorf("%s: GET /setup/gm/approvals %s", c.name, approvals)
+		}
+		if strings.Contains(state, "Secret launch plan") != c.owner || strings.Contains(state, grant.brief) || !strings.Contains(state, `"gmAsks":[{`) {
+			t.Errorf("%s: GET /setup/state's gmAsks, in %d bytes, carry the owner's words %v", c.name, len(state), strings.Contains(state, "Secret launch plan"))
+		}
+	}
+	d.mu.Lock()
+	d.mac.host = nil
+	d.mu.Unlock()
+	if _, approvals := read(browser, "/setup/gm/approvals"); !strings.Contains(approvals, "Secret launch plan") {
+		t.Errorf("off a Mac, the owner's Setup in the browser: %s", approvals)
+	}
 }

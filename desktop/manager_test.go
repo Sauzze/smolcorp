@@ -117,7 +117,7 @@ func managerOffRows(t *testing.T) (rows []fixtureRow) {
 
 func TestWithTheManagerOffEveryGMRouteIsA409ButTheOpenOnes(t *testing.T) {
 	d := newTestDeck(t)
-	const want = "The manager is off. Turn it on in Smolcorp's setup."
+	const want = "The manager is off. Turn on Let a General Manager run your team in Smolcorp's Settings, under Hires and roles."
 	for _, row := range managerOffRows(t) {
 		method, path := concreteRoute(row)
 		for _, asTool := range []bool{false, true} {

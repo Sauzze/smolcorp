@@ -141,13 +141,15 @@ func mcpTools() []mcpTool {
 		{Name: "hire", Description: "Hire an employee (gm hire).",
 			Props: map[string]any{"role": str("the role"), "folder": str("the folder"), "account": str("the Claude account"), "model": str("the model"),
 				"nickname": str("a nickname"), "floor": num("the floor, 0 to 5"), "worktree": flag01("a worktree of its own"),
-				"api-key": flag01("on the API-key account"), "task": str("what to do first")},
+				"api-key": flag01("on the API-key account"), "task": str("what to do first"),
+				"resume": str("a conversation of the owner's for the hire to carry on: its id, or last. The owner is asked first: " +
+					"the answer names the ask; call again with the same arguments once they've answered")},
 			Required: []string{"role"},
 			Args: func(a map[string]any) ([]string, error) {
 				if _, err := need(a, "role"); err != nil {
 					return nil, err
 				}
-				return build("hire", nil, a, []string{"role", "folder", "account", "model", "nickname", "task"}, []string{"floor"}, []string{"worktree", "api-key"})
+				return build("hire", nil, a, []string{"role", "folder", "account", "model", "nickname", "task", "resume"}, []string{"floor"}, []string{"worktree", "api-key"})
 			}},
 		{Name: "brief", Description: "Send a brief to a hire already working (gm brief).",
 			Props:    map[string]any{"hire": str("an id, a name or a nickname"), "text": str("the brief")},

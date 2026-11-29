@@ -501,7 +501,7 @@ func (q *hireQueue) snapshot() map[string]any {
 // route's hire do, so every gate of hireWith holds for each step.
 func (d *Deck) newHireQueue() *hireQueue {
 	return newHireQueue(filepath.Join(supportDir, "hire-queue.json"), hireQueueDeps{
-		hireGM:   func(s hireStep) (int, string) { return d.hireGMFromSetup(s.Account, false) },
+		hireGM:   func(s hireStep) (int, string) { return d.hireGMFromSetup(s.Account, false, "", "") },
 		hireRole: d.hireQueueRole,
 		check:    d.hireStepProblem,
 		hired: func(s hireStep, since float64) bool {
@@ -556,14 +556,36 @@ func (d *Deck) hireQueueRole(s hireStep) (int, string) {
 // hireGMFromSetup is Start here's Hire your General Manager (POST /setup/hire/gm), once the route has judged its
 // caller: the GM role, in the folder for your hires. The manager is switched on before the hire (the GM is a
 // managed hire) and back if the hire fails, as the Mac does (DeckRouter.swift). d.mu is not held across the hire.
-// Hire and fire from the office goes on with it too, as the GM hires its team, and back off the same way.
-func (d *Deck) hireGMFromSetup(account string, worktree bool) (int, string) {
+// Hire and fire from the office goes on with it too, as the GM hires its team, and back off the same way. adopted is
+// the GM started by hand's conversation Make this my hired General Manager keeps (gmadopt.go), "" for any other hire.
+func (d *Deck) hireGMFromSetup(account string, worktree bool, resume, adopted string) (int, string) {
 	// One at a time, as the Mac claims it: a second click while one runs would read the switches
 	// the first turned on as its own "before", and could leave them on when both fail.
 	if !d.gmHiring.TryLock() {
 		return http.StatusConflict, gmBeingHired
 	}
 	defer d.gmHiring.Unlock()
+	return d.hireGMFromSetupHeld(account, worktree, resume, adopted)
+}
+
+// hireGMFromSetupHeld is hireGMFromSetup for a caller that holds d.gmHiring: Make this my hired General Manager holds
+// it on until "by hand" is off (gmadopt.go).
+func (d *Deck) hireGMFromSetupHeld(account string, worktree bool, resume, adopted string) (int, string) {
+	// A conversation to keep (resume=<id>, DSGMRESUME §1.5): checked whole and held open before anything is made or
+	// any switch turned, so a refusal changes nothing. It starts in the folder for your hires itself, where the
+	// conversation was had.
+	var source *resumeSource
+	if resume != "" {
+		if worktree {
+			return http.StatusConflict, resumeNoWorktree
+		}
+		var status int
+		var why string
+		if source, status, why = d.openSetupResume(resume, account, adopted); status != 0 {
+			return status, why
+		}
+		defer source.Close()
+	}
 	// In the folder for your hires, never your home folder: Start here's first step sets it.
 	d.mu.Lock()
 	if _, ok := existingFolder(d.config.HireFolder); !ok {
@@ -577,14 +599,16 @@ func (d *Deck) hireGMFromSetup(account string, worktree bool) (int, string) {
 	d.changed()
 	d.mu.Unlock()
 	// The Claude account named (with one account it is left out) and a worktree of its own, passed on as the Mac's.
-	status, text := d.hireWith(hireSpec{roleID: gmRole, fromSetup: true, account: strings.Trim(account, " \t"), worktree: &worktree})
+	status, text := d.hireWith(hireSpec{roleID: gmRole, fromSetup: true, account: strings.Trim(account, " \t"), worktree: &worktree, resume: source})
+	d.mu.Lock()
 	if status >= http.StatusBadRequest {
-		d.mu.Lock()
 		d.config.ManagerEnabled = before
 		d.config.HiringEnabled = hiring
 		d.config.save()
 		d.changed()
-		d.mu.Unlock()
+	} else {
+		d.gmAdopt.said = "" // a GM hired since: what Setup said of an adopted GM's failed start is over (gmadopt.go)
 	}
+	d.mu.Unlock()
 	return status, text
 }

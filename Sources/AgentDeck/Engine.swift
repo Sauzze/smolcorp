@@ -139,13 +139,16 @@ final class GoCore {
     /// Nor one spelled with a `.` or `..` in it, or a doubled `/` (FXAGENTHOMEMACR3): a sandbox holds the place
     /// as cleaned, while the Mac takes `..` after a link a desk could make. Its name alone goes, in
     /// `agentPlacesDroppedVariable`, so the core refuses every desk's start in words that name it.
-    func environment(base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+    /// SMOLCORP_TEST_SETUP=1 too, in a test copy alone: its own Setup link then stands for the Settings window it
+    /// never shows (desktop/testsetup.go, which reads it only on a port of a copy's own).
+    func environment(base: [String: String] = ProcessInfo.processInfo.environment, testCopy: Bool = TestCopy.isOn) -> [String: String] {
         var environment = base.filter {
             GoCore.inherited.contains($0.key) && (!GoCore.agentPlaces.contains($0.key) || GoCore.isCleanWholePath($0.value))
         }
         environment["SMOLCORP_PORT"] = String(port)
         environment["SMOLCORP_TEST_SUPPORT_DIR"] = support.path
         if TestCopy.wantsLAN(base) { environment["SMOLCORP_TEST_LISTEN"] = "lan" }
+        if testCopy && base["SMOLCORP_TEST_SETUP"] == "1" { environment["SMOLCORP_TEST_SETUP"] = "1" }
         let names = GoCore.claudeNames(base)
         if !names.isEmpty { environment[GoCore.claudeNamesVariable] = names.joined(separator: ",") }
         let dropped = GoCore.agentPlaces.filter { base[$0].map { $0.utf8.first == GoCore.slash && !GoCore.isCleanWholePath($0) } ?? false }

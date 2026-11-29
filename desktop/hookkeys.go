@@ -62,8 +62,10 @@ type hookDesks struct {
 func launcherDesk(id string) string { return "launcher:" + id }
 
 // currentHookDesks is hookDesks as the registry holds it now.
-func currentHookDesks() hookDesks {
-	file := readRegistry(registryPath(), false)
+func currentHookDesks() hookDesks { return hookDesksOf(readRegistry(registryPath(), false)) }
+
+// hookDesksOf is hookDesks as registry file holds it, with no launchers filled in.
+func hookDesksOf(file registryFile) hookDesks {
 	desks := hookDesks{hashes: map[string]string{}, sockets: map[string]string{}}
 	for _, h := range file.hires {
 		hash, ok := file.hookKeys[h.ID]

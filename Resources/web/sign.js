@@ -4,7 +4,8 @@
  * Over plain http on the Wi-Fi, anyone on the same network can read every request. So the deck keeps its key
  * in its address's fragment, after #, which a browser never sends, and each request carries instead a signature:
  * HMAC-SHA256, with the SHA-256 of the key as its secret, over the method, the path, the query (with the time,
- * ts, and a random nonce, n) and the SHA-256 of the body. The computer takes each one once, within a minute of
+ * ts, and a random nonce, n) and the SHA-256 of the body: its bytes as they go, a photo's (a Uint8Array) as they are
+ * and text as UTF-8, as the computer hashes what it reads. The computer takes each one once, within a minute of
  * its own clock. A browser gives a page crypto.subtle only over HTTPS, so SHA-256 is done here, by hand.
  */
 const smolcorpSign = (() => {
@@ -20,6 +21,8 @@ const smolcorpSign = (() => {
   ]);
   const ror = (x, n) => (x >>> n) | (x << (32 - n));
   const utf8 = (text) => new TextEncoder().encode(text);
+  /** A body's bytes as they go: bytes as they are, text as UTF-8. */
+  const bytesOf = (body) => (body instanceof Uint8Array ? body : utf8(body));
 
   /** SHA-256 of bytes, as bytes. */
   function sha256(bytes) {
@@ -78,12 +81,12 @@ const smolcorpSign = (() => {
     setNow(now) {
       if (Number.isFinite(now)) skew = now - Date.now();
     },
-    /** A function that gives the signed address of a request: (method, path, params, body) → "/path?…&sig=…". */
+    /** A function that gives the signed address of a request: (method, path, params, body: text or a Uint8Array) → "/path?…&sig=…". */
     signer(key) {
       const secret = sha256(utf8(key));
       return (method, path, params = {}, body = '') => {
         const query = new URLSearchParams({ ...params, ts: String(Date.now() + skew), n: nonce() }).toString();
-        const message = ['smolcorp-v1', method, path, query, hex(sha256(utf8(body)))].join('\n');
+        const message = ['smolcorp-v1', method, path, query, hex(sha256(bytesOf(body)))].join('\n');
         return `${path}?${query}&sig=${hex(hmac(secret, utf8(message)))}`;
       };
     },
