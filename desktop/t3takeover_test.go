@@ -233,6 +233,15 @@ func (k *t3TakeOverRig) ways() t3Handing {
 	}
 }
 
+// ownClaude gives the rig's hire a Claude folder of its own, as every desk has had since SA-X8: Take over refuses one
+// without (RT126GMRES-AGENTMODER1 N3). Its session stays on the default account.
+func (k *t3TakeOverRig) ownClaude() {
+	k.t.Helper()
+	if err := os.MkdirAll(deskClaudeFolder(supportDir, k.hire.ID), 0o700); err != nil {
+		k.t.Fatal(err)
+	}
+}
+
 func (k *t3TakeOverRig) fence() string {
 	return filepath.Join(k.hire.Worktree.storedOnly(), ".claude", "settings.local.json")
 }
@@ -277,6 +286,7 @@ func TestT3TakeOverGateRefusesInOneSentenceEach(t *testing.T) {
 }
 
 func TestT3TakeOverRefusesEveryHireItCantTakeOver(t *testing.T) {
+	isolate(t)
 	home := "/home/ada"
 	wt := "/home/ada/repo-hires/ada-abcdef"
 	ok := Hire{ID: "abcdef123456", Name: "Ada", Role: "dev", Folder: keptPath(wt), Worktree: keptPath(wt), State: "working",
@@ -308,12 +318,19 @@ func TestT3TakeOverRefusesEveryHireItCantTakeOver(t *testing.T) {
 		{ok, t3Session{ID: t3TakeOverSession}, false, "Ada works on another Claude account, and T3 Code's agent works on your default one, so it can't take this session over."},
 		{ok, t3Session{ID: t3TakeOverSession, Transcript: filepath.Join(home, ".claude", "projects", "-x", "other.jsonl")}, false,
 			"Ada works on another Claude account, and T3 Code's agent works on your default one, so it can't take this session over."},
-		{ok, session, false, ""},
+		// One hired before SA-X8, with no Claude folder of its own (RT126GMRES-AGENTMODER1 N3).
+		{ok, session, false, "Ada was hired before Smolcorp gave each hire a Claude folder of its own, and Hand back goes on only from a session there, so it can't be taken over: fire it and hire it again first."},
 	}
 	for i, c := range cases {
 		if got := t3TakeOverRefusal(c.h, c.session, home, c.test); got != c.want {
 			t.Errorf("%d: %q, want %q", i, got, c.want)
 		}
+	}
+	if err := os.MkdirAll(deskClaudeFolder(supportDir, ok.ID), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := t3TakeOverRefusal(ok, session, home, false); got != "" {
+		t.Errorf("with a Claude folder of its own: %q", got)
 	}
 }
 
@@ -752,6 +769,7 @@ func TestT3HandBackWhoseLastSaveFailsSaysSo(t *testing.T) {
 // T3 Code off, t3 isn't asked its version. Without its session there, it's a Hand back as any other.
 func TestT3HandBackOfAHireAlreadyResumedOnlyClearsTheRegistry(t *testing.T) {
 	k := newT3TakeOverRig(t)
+	handBackOnClaude(t, "2.1.332 (Claude Code)") // its second Hand back resumes, asked first (RT126REALROWS O1)
 	keptMachine, keptStand := newT3Machine, t3HandingStand
 	newT3Machine = k.machine
 	t3HandingStand = func(*Deck, Hire) t3Handing { return k.ways() }
@@ -801,7 +819,8 @@ func TestT3HandBackOfAHireAlreadyResumedOnlyClearsTheRegistry(t *testing.T) {
 // RM5b S3: a hire taken over (in T3 Code, or stopped and waiting for Hand back) isn't fired from the office, Setup
 // or the GM: hand it back first.
 func TestT3AHireTakenOverIsHandedBackBeforeItsFired(t *testing.T) {
-	waiting := Hire{ID: "abcdef123456", Name: "Ada", State: "working", T3Session: t3TakeOverSession}
+	// Take over saves its session and transcript together.
+	waiting := Hire{ID: "abcdef123456", Name: "Ada", State: "working", T3Session: t3TakeOverSession, T3Transcript: "/home/ada/.claude/projects/-x/" + t3TakeOverSession + ".jsonl"}
 	inT3 := waiting
 	inT3.Engine = t3Engine
 	for _, h := range []Hire{waiting, inT3} {
@@ -825,6 +844,73 @@ func TestT3HandBackThatCantResumeSaysSoAndOffersItAgain(t *testing.T) {
 	}
 	if k.saved.Engine != "" || k.saved.T3Session != t3TakeOverSession || t3TakeOverJSON(k.saved, true)["handBack"] != true {
 		t.Errorf("%+v", k.saved)
+	}
+}
+
+// handBackOnClaude stands in version for the installed Claude Code, which Hand back asks before T3 Code is told
+// anything (RT126REALROWS O1): TestMain's stand-in, 2.1.323, is refused there.
+func handBackOnClaude(t *testing.T, version string) {
+	t.Helper()
+	saved := claudeVersion
+	claudeVersion = func() (string, bool) { return version, version != "" }
+	t.Cleanup(func() { claudeVersion = saved })
+}
+
+// Hand back asks the installed Claude Code before T3 Code is told anything (RT126REALROWS O1): on an older one, one
+// nobody checked or one it can't read, it is a conflict, with the version's words and what to do, and nothing is
+// stopped, removed, looked at, saved or resumed: T3 Code still has the session, its fence still on. The control, the
+// same Hand back on 2.1.332, goes on and resumes it.
+func TestT3HandBackOnAnOlderClaudeCodeStopsNothing(t *testing.T) {
+	k := newT3TakeOverRig(t)
+	keptMachine, keptStand := newT3Machine, t3HandingStand
+	newT3Machine = k.machine
+	t3HandingStand = func(*Deck, Hire) t3Handing { return k.ways() }
+	t.Cleanup(func() { newT3Machine, t3HandingStand = keptMachine, keptStand })
+	t3Kept.Lock()
+	t3Kept.status, t3Kept.at = t3Status{}, time.Time{}
+	t3Kept.Unlock()
+	d := newTestDeckAfter(t, func() { k.ownersHome(t); k.ownClaude() })
+	d.mu.Lock()
+	d.config.T3CodeEnabled = true // so a Hand back that went on would ask T3 Code's Force stop
+	d.mu.Unlock()
+	h := k.takenOver()
+	t3Registered(t, h)
+	fence, err := os.ReadFile(k.fence())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each refusal says when handing it back again will work, and only what would (RT126REALROWSR1 N1): a Claude Code
+	// update can't help a Claude Code Smolcorp hasn't checked, nor one whose version can't be read.
+	const kept = " Nothing was changed, so T3 Code still has Ada's session: hand it back again once "
+	for _, c := range []struct{ name, version, want string }{
+		{"an older Claude Code", "2.1.323 (Claude Code)",
+			"Update Claude Code to 2.1.332 or later to keep a conversation, or start fresh." + t3StartFresh + kept + "Claude Code is updated."},
+		{"a Claude Code nobody checked", "2.2.0 (Claude Code)",
+			"Smolcorp hasn't checked keeping a conversation with Claude Code 2.2.0 yet: start fresh, or update Smolcorp." + t3StartFresh + kept +
+				"Smolcorp is updated."},
+		{"no Claude Code version", "",
+			"Smolcorp couldn't tell which Claude Code is installed, so it can't keep a conversation: start fresh." + t3StartFresh + kept +
+				"that's fixed."},
+	} {
+		handBackOnClaude(t, c.version)
+		got := serve(t, d, t3PageCall("POST", "/setup/t3code/handback", `{"id":"`+h.ID+`"}`))
+		if got.Code != http.StatusConflict || got.Body.String() != c.want {
+			t.Errorf("%s: %d %s", c.name, got.Code, got.Body)
+		}
+		removed := slices.ContainsFunc(k.runs(), func(run []string) bool { return slices.Contains(run, "remove") })
+		if len(k.log) != 0 || removed || len(k.srv.made()) != 0 || !reflect.DeepEqual(k.saved, h) {
+			t.Errorf("%s: something was done: %q %q %q %+v", c.name, k.log, k.runs(), k.srv.made(), k.saved)
+		}
+		if now, err := os.ReadFile(k.fence()); err != nil || !bytes.Equal(now, fence) {
+			t.Errorf("%s: its fence was taken off: %v", c.name, err)
+		}
+	}
+
+	handBackOnClaude(t, "2.1.332 (Claude Code)")
+	got := serve(t, d, t3PageCall("POST", "/setup/t3code/handback", `{"id":"`+h.ID+`"}`))
+	if got.Code != http.StatusOK || !slices.Contains(k.log, "call orchestration.forceStopThread") || !slices.Contains(k.log, "resume "+t3TakeOverSession) ||
+		k.saved.T3Session != "" {
+		t.Errorf("control, on 2.1.332: %d %s %q %+v", got.Code, got.Body, k.log, k.saved)
 	}
 }
 
@@ -932,6 +1018,7 @@ func TestT3SocketFramesOfEverySize(t *testing.T) {
 // MARK: Through the deck, the routes and the pages
 
 func TestT3TakeOverAndHandBackThroughTheDeckAndItsRoutes(t *testing.T) {
+	handBackOnClaude(t, "2.1.332 (Claude Code)") // its Hand backs resume, asked first (RT126REALROWS O1)
 	k := newT3TakeOverRig(t)
 	keptMachine, keptStand := newT3Machine, t3HandingStand
 	newT3Machine = k.machine
@@ -940,7 +1027,7 @@ func TestT3TakeOverAndHandBackThroughTheDeckAndItsRoutes(t *testing.T) {
 	t3Kept.Lock()
 	t3Kept.status, t3Kept.at = t3Status{}, time.Time{}
 	t3Kept.Unlock()
-	d := newTestDeckAfter(t, func() { k.ownersHome(t) }) // after the deck's own test home, before it starts
+	d := newTestDeckAfter(t, func() { k.ownersHome(t); k.ownClaude() }) // after the deck's own test home, before it starts
 	d.mu.Lock()
 	d.config.T3CodeEnabled = true
 	d.mu.Unlock()
@@ -1216,7 +1303,7 @@ func TestT3TakeOverLetsGoOfItsDeskAndSlotWhenItPanics(t *testing.T) {
 	t3Kept.Lock()
 	t3Kept.status, t3Kept.at = t3Status{}, time.Time{}
 	t3Kept.Unlock()
-	d := newTestDeckAfter(t, func() { k.ownersHome(t) }) // after the deck's own test home, before it starts
+	d := newTestDeckAfter(t, func() { k.ownersHome(t); k.ownClaude() }) // after the deck's own test home, before it starts
 	d.mu.Lock()
 	d.config.T3CodeEnabled = true
 	d.mu.Unlock()
@@ -1264,7 +1351,7 @@ func TestT3TakeOverAndAFireOfOneHireNeverRunAtOnce(t *testing.T) {
 	t3Kept.Lock()
 	t3Kept.status, t3Kept.at = t3Status{}, time.Time{}
 	t3Kept.Unlock()
-	d := newTestDeckAfter(t, func() { k.ownersHome(t) }) // after the deck's own test home, before it starts
+	d := newTestDeckAfter(t, func() { k.ownersHome(t); k.ownClaude() }) // after the deck's own test home, before it starts
 	d.mu.Lock()
 	d.config.T3CodeEnabled = true
 	d.mu.Unlock()

@@ -85,6 +85,9 @@ type engineRequest struct {
 	// Held: the scope of the GM whose route asked for this hire, when it is held to one: the place is made only in
 	// a folder it still holds (prepareHire). nil for any other.
 	Held *gmScope
+	// Resume: a conversation of the owner's the hire carries on, checked and held open (openResumeSource), copied
+	// into its own Claude folder and resumed there, forked (hireresume.go). The engine closes it. nil for none.
+	Resume *resumeSource
 }
 
 // engineAutoMode is whether an engine hire's settings put it in auto mode: on
@@ -274,19 +277,34 @@ func calledHire(h Hire) string {
 // firing is the hires being fired right now, so two fires of one can't both go ahead; and the hires being taken
 // over in T3 Code right now (t3takeover.go), so a fire and a Take over of one never run at once (RM5c2 N1).
 // restarting are the hires being restarted in their sandbox (sandboxrestart.go, SA-X14): each is in ids too, so
-// every fire and Take over refuses it, and is told it's a restart, not a fire.
+// every fire and Take over refuses it, and is told it's a restart, not a fire. bringingBack are the GMs being brought
+// back (gmbringback.go), in ids too, held so until their start is checked. gmHires is how many hires of the gm role
+// are under way (claimGMHire), from their one-GM check until their hire is done, its row written or taken away: a
+// bring back is refused while there is one, and such a hire while a bring back holds (RT126GMRES-INT N1).
 var firing = struct {
 	sync.Mutex
-	ids        map[string]bool
-	takingOver map[string]bool
-	restarting map[string]bool
-}{ids: map[string]bool{}, takingOver: map[string]bool{}, restarting: map[string]bool{}}
+	ids          map[string]bool
+	takingOver   map[string]bool
+	restarting   map[string]bool
+	bringingBack map[string]bool
+	gmHires      int
+}{ids: map[string]bool{}, takingOver: map[string]bool{}, restarting: map[string]bool{}, bringingBack: map[string]bool{}}
 
-// beingFiredAlready is a fire's refusal while h is held (firing.ids[h.ID]), by another fire or by a restart in its
-// sandbox. Said with firing held.
+// beingBroughtBack is whether GM id is held by a bring back now (firing.bringingBack), until its start is checked.
+func beingBroughtBack(id string) bool {
+	firing.Lock()
+	defer firing.Unlock()
+	return firing.bringingBack[id]
+}
+
+// beingFiredAlready is a fire's refusal while h is held (firing.ids[h.ID]), by another fire, by a restart in its
+// sandbox or by a bring back. Said with firing held.
 func beingFiredAlready(h Hire) string {
 	if firing.restarting[h.ID] {
 		return calledHire(h) + " is being restarted in its sandbox right now, so it wasn't fired: try again once that's done."
+	}
+	if firing.bringingBack[h.ID] {
+		return calledHire(h) + " is being brought back right now, so it wasn't fired: try again once that's done."
 	}
 	return calledHire(h) + " is being fired already."
 }

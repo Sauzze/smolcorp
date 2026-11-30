@@ -516,25 +516,25 @@ func TestTheMakersAreFencedLikeTheOthers(t *testing.T) {
 			t.Errorf("the %s's brief comes as %+v, want the library's %s", want.name, role.defaultBrief(), want.id)
 		}
 	}
-	// Like the others, they come last, in that order, before the Mini Manager, and a config from before them is given
-	// them once.
-	if ids := shippedRoleIDs(); !slices.Equal(ids[len(ids)-3:], []string{"builder", "designer", "minimanager"}) {
-		t.Errorf("the roles end with %v, want the Builder, the Designer, then the Mini Manager", ids[len(ids)-3:])
+	// Like the others, they come last, in that order, before the Mini Manager and the Writer, and a config from before
+	// them is given them once.
+	if ids := shippedRoleIDs(); !slices.Equal(ids[len(ids)-4:], []string{"builder", "designer", "minimanager", "writer"}) {
+		t.Errorf("the roles end with %v, want the Builder, the Designer, the Mini Manager, then the Writer", ids[len(ids)-4:])
 	}
 	isolate(t)
 	writeFile(t, configFile, `{"roles": [{"id": "tester", "name": "Tester"}], "rolesOffered": `+
 		`["reviewer","tester","bughunter","docs","refactorer","artdirector","lawyer","therapist","plumber","gm","janitor","firefighter",`+
 		`"pilot","postman","accountant","marketer","securityguard","chef","thinker"]}`)
 	roles := loadConfig().Roles
-	if len(roles) != 4 || roles[1].ID != "builder" || roles[2].ID != "designer" || !roles[2].sameAs(shippedRoles[len(shippedRoles)-2]) ||
-		roles[3].ID != "minimanager" {
-		t.Errorf("a config from before the Builder loads %+v, want its tester, then the Builder, the Designer and the Mini Manager", roles)
+	if len(roles) != 5 || roles[1].ID != "builder" || roles[2].ID != "designer" || !roles[2].sameAs(shippedRoles[len(shippedRoles)-3]) ||
+		roles[3].ID != "minimanager" || roles[4].ID != "writer" {
+		t.Errorf("a config from before the Builder loads %+v, want its tester, then the Builder, the Designer, the Mini Manager and the Writer", roles)
 	}
 	writeFile(t, configFile, `{"roles": [{"id": "tester", "name": "Tester"}], "rolesOffered": `+
 		`["reviewer","tester","bughunter","docs","refactorer","artdirector","lawyer","therapist","plumber","gm","janitor","firefighter",`+
 		`"pilot","postman","accountant","marketer","securityguard","chef","thinker","builder"]}`)
-	if roles := loadConfig().Roles; len(roles) != 3 || roles[1].ID != "designer" || roles[2].ID != "minimanager" {
-		t.Errorf("a config from 1.26's Builder loads %+v, want its tester, then the Designer and the Mini Manager", roles)
+	if roles := loadConfig().Roles; len(roles) != 4 || roles[1].ID != "designer" || roles[2].ID != "minimanager" || roles[3].ID != "writer" {
+		t.Errorf("a config from 1.26's Builder loads %+v, want its tester, then the Designer, the Mini Manager and the Writer", roles)
 	}
 }
 
@@ -543,11 +543,11 @@ func TestTheMakersAreFencedLikeTheOthers(t *testing.T) {
 // plan, asks for each hire, and never pushes, merges, publishes or deploys.
 // Its brief is read-only and ends on a done line of its own; the guard refuses
 // it, as any hire, the General Manager's own hiring and firing. A config from
-// before it is given it once, at the end.
+// before it is given it once, at the end, then the Writer that came after it.
 func TestTheMiniManagerHiresNoOneAndIsFenced(t *testing.T) {
 	i := slices.IndexFunc(shippedRoles, func(r Role) bool { return r.ID == "minimanager" })
-	if i != len(shippedRoles)-1 {
-		t.Fatalf("the Mini Manager is shipped at %d of %d, want last", i, len(shippedRoles))
+	if i != len(shippedRoles)-2 || shippedRoles[i+1].ID != "writer" {
+		t.Fatalf("the Mini Manager is shipped at %d of %d, want last but the Writer", i, len(shippedRoles))
 	}
 	role := shippedRoles[i]
 	if role.Name != "Mini Manager" || role.Agent != "claude" || role.Badge != "flag" || len(role.Questions) != 3 {
@@ -582,9 +582,9 @@ func TestTheMiniManagerHiresNoOneAndIsFenced(t *testing.T) {
 		}
 	}
 	isolate(t)
-	writeFile(t, configFile, `{"roles": [{"id": "tester", "name": "Tester"}], "rolesOffered": `+mustJSON(t, shippedRoleIDs()[:len(shippedRoleIDs())-1])+`}`)
-	if roles := loadConfig().Roles; len(roles) != 2 || !roles[1].sameAs(role) {
-		t.Errorf("a config from 1.26's Designer loads %+v, want its tester and then the Mini Manager", roles)
+	writeFile(t, configFile, `{"roles": [{"id": "tester", "name": "Tester"}], "rolesOffered": `+mustJSON(t, shippedRoleIDs()[:len(shippedRoleIDs())-2])+`}`)
+	if roles := loadConfig().Roles; len(roles) != 3 || !roles[1].sameAs(role) || roles[2].ID != "writer" {
+		t.Errorf("a config from 1.26's Designer loads %+v, want its tester, then the Mini Manager and the Writer", roles)
 	}
 }
 
@@ -700,6 +700,10 @@ func TestEveryCompanyTemplateHiresRolesThatExist(t *testing.T) {
 			if id == "gm" || !slices.Contains(shippedRoleIDs(), id) {
 				t.Errorf("%s hires %q, which isn't a shipped role besides the General Manager", template.Name, id)
 			}
+		}
+		// A role named Writer ships: a blurb says "a writer" only for a template that hires it.
+		if strings.Contains(" "+template.Blurb, " a writer") && !slices.Contains(template.Roles, "writer") {
+			t.Errorf("%s's blurb names a writer it doesn't hire: %q", template.Name, template.Blurb)
 		}
 		// What setup sends and a hire reads must be a role as it comes: checked leaves it as it is.
 		for _, id := range append([]string{template.GM}, template.Roles...) {

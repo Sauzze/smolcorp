@@ -54,8 +54,11 @@ type hireStart struct {
 	KeyText string
 	// Settings are the hire's own Claude Code settings file and its seal (writeHireSettings), for Claude Code only.
 	Settings sealedSettings
-	// Resume is a Claude Code session to go on with (Hand back, t3takeover.go): `--resume <id>`, and no first message.
+	// Resume is a Claude Code session to go on with, by its id alone, never a path: `--resume <id>`, then the first
+	// message when there is one (a hire keeping a conversation, hireresume.go), and none for Hand back (t3takeover.go).
+	// Fork starts a session of its own from it (`--fork-session`), never under the id it goes on from.
 	Resume string
+	Fork   bool
 	// The General Manager's plugin folder (gmPluginFolder), for the gm role on Claude Code only, and the program its
 	// tools run, "" when there's none: the tools are then left without it, and the GM is told (gmIntroduction).
 	GMPlugin, GMCLI string
@@ -63,6 +66,9 @@ type hireStart struct {
 	// the account's sign-in found through CLAUDE_SECURESTORAGE_CONFIG_DIR (ConfigDir, "" for ~/.claude's). "" for
 	// none: the account's own folder, as before SA-X8.
 	DeskClaude string
+	// DeskTemp is the desk's own temp folder (desktemp.go), made for this start: its Claude Code's CLAUDE_CODE_TMPDIR,
+	// so its images, background output and scratchpad are kept apart from every other session's. "" for none.
+	DeskTemp string
 	// A test copy: both set, and the port not one a real Smolcorp owns.
 	TestPort       int
 	TestSupportDir string
@@ -187,7 +193,13 @@ func (h hireStart) plan() (deskPlan, error) {
 		words = append(words, "--plugin-dir="+h.GMPlugin, "--agent="+gmPluginName+":"+gmPluginAgent)
 	}
 	if claude && h.Resume != "" {
-		words = append(words, h.Role.resumeArguments(h.Resume)...)
+		// A path would have Claude Code load that file and write the session's turns back into it (DSGMRESUME §1.2).
+		if !t3SessionShape.MatchString(h.Resume) {
+			return deskPlan{}, errors.New("a desk goes on with a conversation by its id alone")
+		}
+		words = append(words, h.Role.resumeArguments(h.Resume, h.Fork, h.Message)...)
+	} else if h.Fork {
+		return deskPlan{}, errors.New("a desk starts a session of its own only from one it goes on with")
 	} else {
 		words = append(words, h.Role.arguments(h.Message)...)
 	}
@@ -205,6 +217,10 @@ func (h hireStart) plan() (deskPlan, error) {
 		} else if h.DefaultAccount {
 			changes = append(changes, envChange{Name: "CLAUDE_CONFIG_DIR", Unset: true})
 		}
+		// Its own temp folder, never the shared one, nor one the terminal's environment names (FXCLAUDETMP).
+		if h.DeskTemp != "" {
+			changes = append(changes, envChange{Name: deskTempEnvironment, Value: h.DeskTemp})
+		}
 	}
 	// Where the plugin's tools find the program, and nothing, if there is none, even from the terminal's.
 	if claude && h.GMPlugin != "" {
@@ -213,6 +229,10 @@ func (h hireStart) plan() (deskPlan, error) {
 	// The GM's Claude Code starts with its own memory off, whatever Smolcorp inherited (claudeMemoryStart).
 	if claude && h.Role.ID == gmRole {
 		changes = append(changes, claudeMemoryStart...)
+	}
+	// A resumed Claude Code never runs again by itself a call held when its session ended (hireresume.go).
+	if claude && h.Resume != "" {
+		changes = append(changes, envChange{Name: deferredToolResumeOff, Value: "1"})
 	}
 	plan := deskPlan{Agent: string(agent), Words: words, Changes: slices.Concat(changes, secrets, deskToolEnvironment), PathFirst: h.CLIDir,
 		APIKey: h.APIKey && h.KeyText == ""}

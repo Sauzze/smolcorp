@@ -364,7 +364,7 @@ func TestEveryDenyRowIsLookedAtOrSkippedWithAReason(t *testing.T) {
 	}
 	// The Mac's own rows (FXPLANTSTERM's), whatever computer this runs on: linkCheckSkipped names some of them.
 	mac, err := sandbox.New(sandbox.Places{GOOS: "darwin", Home: "/Users/ada", Support: "/Users/ada/Library/Application Support/Smolcorp",
-		OwnID: "h1", Root: "/Users/ada/p-hires/h1", HiresFolder: "/Users/ada/p-hires"})
+		OwnID: "h1", Root: "/Users/ada/p-hires/h1", HiresFolder: "/Users/ada/p-hires", ClaudeTemps: []string{"/private/tmp/claude-501"}})
 	if err != nil {
 		t.Fatal(err)
 	}

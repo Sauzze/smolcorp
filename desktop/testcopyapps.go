@@ -22,6 +22,15 @@ const (
 	testCopyKeepsMicrophone    = "This is a test copy of Smolcorp: it never asks for the microphone or turns dictation on."
 )
 
+// testCopyKeepsBrowser is the core's own, which the Mac app never says: the pull request badge's click opens the
+// owner's browser from the core itself (deskPROpen, openURL), never through the app. A test copy whose own Setup hands
+// out the office in a browser (SMOLCORP_TEST_SETUP) can be asked it there (RT126TESTCOPY-SETUP N1).
+const testCopyKeepsBrowser = "This is a test copy of Smolcorp: it never opens a page in your browser."
+
+// testCopyKeepsSettingsWindow is the core's own too: a Mac test copy's app answers the bridge's settings with yes and
+// shows nothing (TestCopy.mayComeForward), so the office's ⚙︎ is told this instead, and opens its own settings.
+const testCopyKeepsSettingsWindow = "This is a test copy of Smolcorp: it never opens its Settings window."
+
 // What a test copy on Linux or Windows says of the self-test's login and install fixes (RWTC N3), as the Mac's
 // SelfTest says them (testCopyLogin, FixError.testCopy), in this computer's words: opening at login is the
 // Smolcorp in use's, and a copy never installs itself over it.

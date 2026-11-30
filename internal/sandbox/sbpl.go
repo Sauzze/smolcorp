@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -424,6 +425,7 @@ func (p *Policy) Profile(svc ...Services) (string, error) {
 		return "", err
 	}
 	var s strings.Builder
+	fmt.Fprintf(&s, "%s%d\n", profileLine, generation(sections))
 	s.WriteString(";; A desk's sandbox (Smolcorp, SANDBOX-PLAN Appendix A), made from its Policy at its start.\n")
 	s.WriteString("(version 1)\n(allow default)\n")
 	for _, section := range sections {
@@ -433,6 +435,65 @@ func (p *Policy) Profile(svc ...Services) (string, error) {
 		}
 	}
 	return s.String(), nil
+}
+
+// A profile's generation (IMG1): its first line, `; smolcorp-profile <gen>`, says what the profile holds, so the core
+// can tell from a desk's own sandbox.sb, which the desk can't write, what its sandbox keeps from other desks, whatever
+// profile any other desk started with. A profile written before the line has none: generation 0.
+//
+// ProfileGenInbox (1) is a profile that holds Claude Code's shared temp folder denied whole, the desk's own temp folder
+// (both FXCLAUDETMP's) and its inbox: then each copy its Claude Code keeps of what the owner sent it is in its own
+// folders, which every other desk's profile denies with the support folder. Each desk start that writes it for Claude
+// Code sets CLAUDE_CODE_TMPDIR to the desk's own temp folder (desktop's source row).
+//
+// ProfileGenStartBelow (2) is that profile made by a Policy that also holds where a desk starts below its place, and
+// each folder up to it (Places.Starts, FXSTARTBELOW): a desk started in <tree>/sub can't put sub aside, so the project
+// settings the core reads for it are those its Claude Code read. A desk takes images only from this one on: one on a
+// generation-1 profile could still move them.
+const (
+	ProfileGenInbox      = 1
+	ProfileGenStartBelow = 2
+	profileLine          = "; smolcorp-profile "
+)
+
+// generation is the profile made of sections' generation, from its own lines: ProfileGenStartBelow only when it holds a
+// deny of Claude Code's shared temp folder, the allow of the desk's own temp folder and the allow of its inbox (a Policy
+// of this build holds its start folder whenever it has one); 0 otherwise.
+func generation(sections []sbSection) int {
+	type line struct {
+		allow bool
+		row   string
+	}
+	held := map[line]bool{}
+	for _, section := range sections {
+		for _, r := range section.rules {
+			held[line{r.allow, r.row}] = true
+		}
+	}
+	if held[line{false, rowClaudeTemp}] && held[line{true, rowOwnTemp}] && held[line{true, rowInbox}] {
+		return ProfileGenStartBelow
+	}
+	return 0
+}
+
+// ProfileGeneration is the generation a profile's text says, from its first line, which must end within head (a
+// profile's first bytes): 0 for a profile from before the line, whose first line is the header's; false for anything
+// else, a line Smolcorp didn't write as it is or no whole first line, which counts as no generation at all.
+func ProfileGeneration(head []byte) (int, bool) {
+	line, _, whole := strings.Cut(string(head), "\n")
+	if !whole {
+		return 0, false
+	}
+	if strings.HasPrefix(line, ";; A desk's sandbox (Smolcorp") {
+		return 0, true
+	}
+	digits, ok := strings.CutPrefix(line, profileLine)
+	if !ok || digits == "" || len(digits) > 4 || digits[0] == '0' && digits != "0" ||
+		strings.ContainsFunc(digits, func(c rune) bool { return c < '0' || c > '9' }) {
+		return 0, false
+	}
+	gen, err := strconv.Atoi(digits)
+	return gen, err == nil
 }
 
 // sbPlaceOf is r's place as a Seatbelt filter, with the places it doesn't hold.

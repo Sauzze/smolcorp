@@ -15,17 +15,21 @@ func init() {
 	registerPhoneRoute(phoneRoute{method: http.MethodPost, path: "/talk/say", access: accessWindow,
 		refusal: func(d *Deck) string { return d.shownOnlyInTheWindow("The conversation") },
 		serve: func(d *Deck, w http.ResponseWriter, r *request, session string) {
-			body := decodeJSON(r.Body)
-			// Send is the words and Return: the window's page says so, and an older one that doesn't gets it too.
-			var send *bool
-			if value, ok := body["send"].(bool); ok {
-				send = &value
+			// One decode, which every gate and the typing read (photosend.go). Send is the words and Return: the
+			// window's page says so, and an older one that doesn't gets it too.
+			body, status, why := sayBodyOf(r.Body)
+			if why != "" {
+				writeStatus(w)(status, why)
+				return
 			}
-			text := stringValue(body["text"])
-			status, message := d.TypeWindowText(text, session, send)
+			if body.named && !photoOn {
+				answerDormant(w)
+				return
+			}
+			status, message := d.typeMessage(textFromWindow, r.phoneID, body, session)
 			// The owner's words only from the Mac app's own window: never the office in a browser, nor a window off
 			// a Mac (accessOwnerTap, ownerwords.go).
-			d.heardOwner(textFromWindow, accessOwnerTap.lets(r, r.phoneID), session, text, status, message)
+			d.heardOwner(textFromWindow, accessOwnerTap.lets(r, r.phoneID), session, body.text, status, message)
 			writeStatus(w)(status, message)
 		}})
 }

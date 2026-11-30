@@ -84,6 +84,17 @@ final class EngineTests: XCTestCase {
                        "nothing else of a terminal Smolcorp was opened from: not its tokens")
     }
 
+    /// FXTESTCOPY-SETUP: a test copy hands its core SMOLCORP_TEST_SETUP=1 when it was opened with it; the real app
+    /// never does, and no other spelling passes.
+    func testOnlyATestCopyHandsItsCoreTheTestSetupFlag() throws {
+        let core = try core("exit 0")
+        let base = ["PATH": "/usr/bin", "SMOLCORP_TEST_SETUP": "1"]
+        XCTAssertEqual(core.environment(base: base, testCopy: true)["SMOLCORP_TEST_SETUP"], "1")
+        XCTAssertNil(core.environment(base: base, testCopy: false)["SMOLCORP_TEST_SETUP"], "the real app: never")
+        XCTAssertNil(core.environment(base: ["PATH": "/usr/bin", "SMOLCORP_TEST_SETUP": "yes"], testCopy: true)["SMOLCORP_TEST_SETUP"])
+        XCTAssertNil(core.environment(base: ["PATH": "/usr/bin"], testCopy: true)["SMOLCORP_TEST_SETUP"])
+    }
+
     /// FXAGENTHOMEMAC: the core is given each variable that moves an agent's folder when this app has it, as it is,
     /// so a desk's sandbox holds the folder where it went; and nothing else new. Without them it's given none.
     func testTheCoreIsGivenWhereYourAgentsFoldersWereMovedAndNothingElse() throws {

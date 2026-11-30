@@ -13,3 +13,14 @@ func onOwnTmux(Hire) bool { return false }
 // hireTreeTurned: no desk starts in a sandbox here, so a hire's worktree isn't checked as a start checks it on a Mac
 // (deskTreeWords).
 func hireTreeTurned(Hire) bool { return false }
+
+// bringBackGM: no desk starts in a sandbox on Windows in 1.26, so a General Manager isn't brought back here
+// (DSGMRESUME §6.2): fire it and hire it again.
+func (d *Deck) bringBackGM(string) (int, any) {
+	return http.StatusConflict, "Bringing back your General Manager works only on a Mac for now. Fire it and hire your General Manager again."
+}
+
+// gmBringBackOffer: none here.
+func (d *Deck) gmBringBackOffer() map[string]any {
+	return map[string]any{"offer": nil, "refused": "", "running": false, "said": ""}
+}

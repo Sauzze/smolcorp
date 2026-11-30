@@ -37,6 +37,8 @@ final class GMPreflightTests: XCTestCase {
     func testOpenTheOfficeSaysWhereItOpened() throws {
         let page = try source("Resources/web/setup.html")
         XCTAssertTrue(page.contains("onMac() ? 'The office opened in its own window.' : 'The office is open: in its own window, or in your browser.'"))
+        // A test copy's own Setup is handed the office's link, not a window (RT126TESTCOPY-SETUP N3): it says so.
+        XCTAssertTrue(page.contains("said.replaceChildren(\"The office's link is ready: \", Object.assign(document.createElement('a'), { href: link, textContent: link }));"))
         // R791: one fact counts once (the hooks line in both lists), and the live region is written only when it changes.
         XCTAssertTrue(page.contains("const twice = (c) => c.id === 'hooks' && hire.some((i) => i.id === 'hooks');"))
         XCTAssertTrue(page.contains("own.filter((c) => c.status === 'fix' && !twice(c))"))

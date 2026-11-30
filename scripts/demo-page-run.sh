@@ -69,10 +69,9 @@ EOF
 chmod 755 "$RUN/bin/claude"
 ln -s "$TMUX_BIN" "$RUN/bin/tmux"
 ln -s "$NODE_BIN" "$RUN/bin/node"
-# The demo's command finds the setup key where the app keeps it in its home: the copy's own folder.
-mkdir -p "$FAKE_HOME/Library/Application Support"
-ln -s "$SUPPORT" "$FAKE_HOME/Library/Application Support/AgentDeck"
-ENVS=(HOME="$FAKE_HOME" PATH="$RUN/bin:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$RUN/tmp/" LANG=en_US.UTF-8)
+# The demo's command uses the copy's own folder, named beside its port as every command aimed at a test copy names it:
+# the port alone is refused, and so is a home whose own folder is the copy's (desktop/clisupport.go).
+ENVS=(HOME="$FAKE_HOME" PATH="$RUN/bin:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$RUN/tmp/" LANG=en_US.UTF-8 SMOLCORP_TEST_SUPPORT_DIR="$SUPPORT")
 
 open -g -j -n --stdout "$RUN/app.log" --stderr "$RUN/app.log" \
   --env HOME="$FAKE_HOME" --env CFFIXED_USER_HOME="$FAKE_HOME" --env PATH="$RUN/bin:/usr/bin:/bin:/usr/sbin:/sbin" \

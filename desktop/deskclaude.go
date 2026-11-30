@@ -258,21 +258,86 @@ func makeDeskClaude(folder string, c deskClaude) error {
 	if err != nil {
 		return err
 	}
+	settings, err := c.settings()
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(folder), 0o700); err != nil {
 		return errDeskClaude
 	}
 	if err := os.Mkdir(folder, 0o700); err != nil {
 		return errDeskClaude
 	}
-	if err := c.fill(folder, seeded); err != nil {
+	if err := c.fill(folder, seeded, settings); err != nil {
 		_ = os.RemoveAll(folder)
 		return err
 	}
 	return nil
 }
 
-// fill puts the links, the settings' copy and the seeded .claude.json in folder, just made.
-func (c deskClaude) fill(folder string, seeded []byte) error {
+// deskClaudeMade are the names in a desk's Claude folder the core makes at its start (fill): the links, the settings'
+// copy and the seeded .claude.json. Everything else there is the desk's own (its transcripts, todos, shell snapshots).
+var deskClaudeMade = append(slices.Clone(deskClaudeLinks), "settings.json", ".claude.json")
+
+// refillDeskClaude makes the core's parts of folder, a desk's own Claude folder kept from its last run (a Bring back,
+// DSGMRESUME §3.2 step 6), again from c, in place: whatever is at each of deskClaudeMade's names now, a link, a file
+// or a folder, the core's or one the desk put there, is removed as itself, never followed, and what a new folder's
+// fill puts there is put there again, never written through anything. What the desk wrote under other names (its
+// conversation, in projects/) is left as it is. The account's .claude.json and settings are read before anything
+// changes, so a refill refused for them changes nothing. The folder must be there, a folder and never a link.
+func refillDeskClaude(folder string, c deskClaude) error {
+	seeded, err := c.seed()
+	if err != nil {
+		return err
+	}
+	settings, err := c.settings()
+	if err != nil {
+		return err
+	}
+	root, err := openDeskClaude(folder)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, name := range deskClaudeMade {
+		if root.RemoveAll(name) != nil {
+			return errDeskClaude
+		}
+	}
+	return c.fillIn(root, folder, seeded, settings)
+}
+
+// openDeskClaude opens folder, a desk's Claude folder, as a root: a folder there, never a link, and the one looked at.
+func openDeskClaude(folder string) (*os.Root, error) {
+	before, err := os.Lstat(folder)
+	if err != nil || !before.IsDir() { // a link is never a folder to Lstat
+		return nil, errDeskClaude
+	}
+	root, err := os.OpenRoot(folder)
+	if err != nil {
+		return nil, errDeskClaude
+	}
+	// A link swapped in after the look leads to another folder: what opened isn't what was looked at.
+	if now, err := root.Stat("."); err != nil || !os.SameFile(before, now) {
+		root.Close()
+		return nil, errDeskClaude
+	}
+	return root, nil
+}
+
+// fill puts the links, the settings' copy (nil for none) and the seeded .claude.json in folder, just made.
+func (c deskClaude) fill(folder string, seeded, settings []byte) error {
+	root, err := openDeskClaude(folder)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return c.fillIn(root, folder, seeded, settings)
+}
+
+// fillIn is fill in folder, which root holds open, at names where nothing is: a name already taken refuses it, and
+// nothing is written through what is there.
+func (c deskClaude) fillIn(root *os.Root, folder string, seeded, settings []byte) error {
 	account := c.accountFolder()
 	budget := deskClaudeCopyBudget{entries: deskClaudeCopyMost, bytes: deskClaudeCopyBytesMost}
 	for _, name := range deskClaudeLinks {
@@ -286,34 +351,58 @@ func (c deskClaude) fill(folder string, seeded []byte) error {
 			}
 			continue
 		}
-		if err := os.Symlink(filepath.Join(account, name), filepath.Join(folder, name)); err != nil {
+		if err := root.Symlink(filepath.Join(account, name), name); err != nil {
 			return errDeskClaude
 		}
 	}
-	if err := c.copySettings(folder); err != nil {
-		return err
+	// A read-only copy of the account's settings.json, when it has one: its env and apiKeyHelper are the desk's too.
+	if settings != nil {
+		if err := writeNewIn(root, "settings.json", settings, 0o400); err != nil {
+			return errDeskClaude
+		}
 	}
-	// writeNewFile (demo.go) never writes through anything already there; the umask takes nothing from these modes.
-	if err := writeNewFile(claudeJSON(folder), seeded, 0o600); err != nil {
+	if err := writeNewIn(root, filepath.Base(claudeJSON(folder)), seeded, 0o600); err != nil {
 		return errDeskClaude
 	}
 	return nil
 }
 
-// copySettings puts a read-only copy of the account's settings.json in folder, just made, when the account has one:
-// its env and apiKeyHelper are the desk's too.
+// writeNewIn writes the file name in root, which must not be there yet: never through a link or a file already
+// there. The umask takes nothing from the modes used here.
+func writeNewIn(root *os.Root, name string, data []byte, mode os.FileMode) error {
+	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		file.Close()
+		return err
+	}
+	return file.Close()
+}
+
+// copySettings puts a read-only copy of the account's settings.json in folder, just made, when the account has one.
 func (c deskClaude) copySettings(folder string) error {
+	settings, err := c.settings()
+	if err != nil {
+		return err
+	}
+	if settings != nil && writeNewFile(filepath.Join(folder, "settings.json"), settings, 0o400) != nil {
+		return errDeskClaude
+	}
+	return nil
+}
+
+// settings is the account's settings.json, nil when it has none.
+func (c deskClaude) settings() ([]byte, error) {
 	settings, err := os.ReadFile(filepath.Join(c.accountFolder(), "settings.json"))
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
+		return nil, nil
 	case err != nil:
-		return errDeskClaude
-	default:
-		if err := writeNewFile(filepath.Join(folder, "settings.json"), settings, 0o400); err != nil {
-			return errDeskClaude
-		}
+		return nil, errDeskClaude
 	}
-	return nil
+	return settings, nil
 }
 
 // On Linux the desk's folder gets copies, not links (FXSAL1R1): under L1's view a desk sees nothing of ~/.claude or

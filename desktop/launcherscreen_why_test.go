@@ -41,7 +41,7 @@ func TestABrokenScreenSaysWhatBrokeItOnceAndNeverItsText(t *testing.T) {
 	client := &http.Client{Transport: &captureTransport{seen: &seen}}
 	broken := teedScreen(t, 60, 200, "secret plans\x1b[3b", 4096)
 	postScreenAnswer(client, "http://127.0.0.1:1", "fake-key", "fake-proof", "L1", "3", broken)
-	if len(seen) != 1 || seen[0] != `{"look":"3","state":"unknown","unknown":true,"bracketed":false,"broke":"CSI 3b"}` {
+	if len(seen) != 1 || seen[0] != `{"look":"3","state":"unknown","unknown":true,"bracketed":false,"box":"none","broke":"CSI 3b"}` {
 		t.Errorf("the answer was %q", seen)
 	}
 

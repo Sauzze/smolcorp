@@ -70,6 +70,7 @@ func macSetupTest(t *testing.T) {
 	setupSystem = "darwin"
 	executable = func() (string, error) { return "/nowhere/smolcorp", nil }
 	Port = freePort(t)
+	asTestCopyFolder(t, Port) // the app checked is on a port of its own: this folder is that copy's (clisupport.go)
 	setupStartWait = time.Second
 	// The tests can't bind the default port, so they stand in for "aimed at it".
 	setupMayOpenApp = func() bool { return true }

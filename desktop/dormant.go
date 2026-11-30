@@ -20,9 +20,20 @@ var (
 	templatesOn = false
 	// Floors from other Macs (peers_mac*.go): another Mac's /peer/ routes and Setup's /setup/peers.
 	peersOn = false
-	// Sending a photo to a desk (photo.go): from the phone and from the office window.
-	photoOn = false
 )
+
+// photoOn is images to a desk (photo.go), from the office window and a paired phone: on since 1.26.2. Off, it's
+// dormant as the features above are, and its rows turn it off (turnOff) to pin each gate that would hold then.
+var photoOn = true
+
+// resumeAsksOn: the General Manager asks the owner before a hire carries on one of the owner's conversations
+// (gmhireresume.go, DSGMRESUME §2.3), and the owner's answer routes are open for those asks. It is on in this version,
+// beside the spend asks that stay off: either opens the answer routes, and each makes only its own asks. A var only so
+// the dormant rows can turn it off.
+var resumeAsksOn = true
+
+// ownerAsksOn is whether any ask is made in this version, so the owner's answer routes are open.
+func ownerAsksOn() bool { return spendAsksOn || resumeAsksOn }
 
 // notInThisVersion is what a route of a feature that's off answers, with a 404, as T3 Code's off routes do.
 const notInThisVersion = "This isn't in this version of Smolcorp."
@@ -32,7 +43,7 @@ const notInThisVersion = "This isn't in this version of Smolcorp."
 func dormantRoute(path string) bool {
 	under := func(prefix string) bool { return path == prefix || strings.HasPrefix(path, prefix+"/") }
 	switch {
-	case !spendAsksOn && (path == "/grants/answer" || path == "/setup/grants/answer"):
+	case !ownerAsksOn() && (path == "/grants/answer" || path == "/setup/grants/answer"):
 	case !nightShiftOn && isNightRoute(path):
 	case !templatesOn && under("/setup/hire/plan"):
 	case !templatesOn && !nightShiftOn && under("/setup/hire/queue"):

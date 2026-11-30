@@ -236,6 +236,8 @@ type request struct {
 	ownWindow bool
 	// heldTo is the GM's scope a setup route is held to (gmscope.go), as the gate checked the request: nil for none.
 	heldTo *gmScope
+	// bodyMost is the most its body may hold (requestLimits): what readSigned counts a big body by (FXSIGNEDBODY).
+	bodyMost int64
 }
 
 // caller is who is asking for setup: the page, a tool of yours, or no one.
@@ -262,13 +264,6 @@ var (
 )
 
 func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// As big and as slow as the route's row in the table says, else maxRequestSize and requestTimeout.
-	most, wait := requestLimits(r.Method, r.URL.Path)
-	r.Body = http.MaxBytesReader(w, r.Body, most)
-	// A body sent a byte at a time would hold its connection for as long as
-	// it liked, as long as its row says. The event streams and launchers too, until they're let in
-	// (keepOpen): then they stay open, and send nothing.
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(wait))
 	host := portSuffix.ReplaceAllString(r.Host, "")
 	remote, _, _ := net.SplitHostPort(r.RemoteAddr)
 	ip := net.ParseIP(remote)
@@ -304,6 +299,15 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		windowsServe:        windowsTailscale && servedByTailscale(r),
 		remoteAddress:       remote,
 	}
+	// As big and as slow as the route's row in the table says, where the request is in its class before its body
+	// is read, else maxRequestSize and requestTimeout (requestLimits). Nothing above reads the body.
+	most, wait := requestLimits(req)
+	req.bodyMost = most
+	r.Body = http.MaxBytesReader(w, r.Body, most)
+	// A body sent a byte at a time would hold its connection for as long as
+	// it liked, as long as its row says. The event streams and launchers too, until they're let in
+	// (keepOpen): then they stay open, and send nothing.
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(wait))
 	w.Header().Set("Cache-Control", "no-store")
 	rt.handle(w, req)
 }
@@ -501,6 +505,8 @@ func (rt *router) handle(w http.ResponseWriter, r *request) {
 		d.mu.Unlock()
 		if key := r.Header.Get(hookKeyHeader); !d.isHookKey(key) {
 			if desk = desks.deskForKey(key); desk == "" {
+				// Shown on the desk whose socket its tab names, as a claim only (hookdrop.go).
+				d.keyRefusedClaim(desks, r.Header.Get("X-AgentDeck-Agent"), r.Header.Get("X-AgentDeck-Tab"))
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
@@ -527,12 +533,25 @@ func (rt *router) handle(w http.ResponseWriter, r *request) {
 		ownFiles.noteEvent()
 		if !d.ingestAs(desks, desk, event, r.Header.Get("X-AgentDeck-Agent"), r.Header.Get("X-AgentDeck-Tab"),
 			r.Header.Get("X-AgentDeck-Project"), pid, r.Header.Get("X-AgentDeck-Parent"), at) {
+			// Counted for the key's desk, never the one its event names (hookdrop.go). ingestAs has let go of d.mu.
+			if desk != "" {
+				d.noteHookDrop(desk, dropRefused, hookDropAgent(r.Header.Get("X-AgentDeck-Agent")),
+					hookDropTabKind(r.Header.Get("X-AgentDeck-Tab")), desks.holds)
+			}
 			writeStatus(w)(http.StatusForbidden, hookNotYourDesk)
 			return
 		}
 		// ⓘ Info: whether the agent's environment has an API key or a cloud provider, never the key.
 		infos.noteBilling(r.Header.Get("X-AgentDeck-Billing"), stringValue(event["session_id"]))
 		w.WriteHeader(http.StatusNoContent)
+		return
+	// A desk's hook says it dropped an event, and why (hookdrop.go): with the desk's own key alone.
+	case r.URL.Path == hookDroppedPath:
+		if !r.isLocal || r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		d.hookDropRoute(w, r)
 		return
 	// A terminal asks for a key, and waits for the owner's answer in Smolcorp's window (terminalask.go).
 	case r.URL.Path == terminalAskPath:
@@ -541,6 +560,11 @@ func (rt *router) handle(w http.ResponseWriter, r *request) {
 			return
 		}
 		d.terminalAskRoute(w, r)
+		return
+	// A command aimed at the office on a port of its own asks it to prove it is the office of its folder (officeproof.go):
+	// this computer only, no key, an HMAC of the command's challenge and nothing else.
+	case r.URL.Path == officeProofPath:
+		officeProofRoute(w, r)
 		return
 	// A second Smolcorp asking this one to show the office instead of staying.
 	case r.URL.Path == raisePath:
@@ -581,6 +605,18 @@ func (rt *router) handle(w http.ResponseWriter, r *request) {
 			return
 		}
 		rt.launcher(w, r)
+		return
+	// A session's launcher asks for its own temp folder, before its Claude Code starts (runtemp.go).
+	case r.URL.Path == runTempPath:
+		if !r.isLocal || r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if !d.isHookKey(r.Header.Get(hookKeyHeader)) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		d.runTempRoute(w, r.URL.Query())
 		return
 	// An engine hire's launcher asks for its start environment, once (hirestartenv.go).
 	case r.URL.Path == hireStartPath:
@@ -640,8 +676,12 @@ func (rt *router) handle(w http.ResponseWriter, r *request) {
 	if r.Method == http.MethodPost && r.URL.Path == "/pair" {
 		// Scanned: the QR code's key, never sent, signs the request. Its body is read before the deck is held.
 		if isSigned(r.Request) {
-			parts, ok := readSigned(r.Request)
 			d.mu.Lock()
+			started := d.access.started
+			d.mu.Unlock()
+			parts, ok := readSigned(r, time.Now(), started)
+			d.mu.Lock()
+			// Its time checked again as its nonce is looked up, after its body: never only as it arrived (as below).
 			why := d.access.Claim(parts, ok, r.URL.Query().Get("p"), r.remoteAddress, r.UserAgent(), time.Now())
 			d.mu.Unlock()
 			if why != "" {
@@ -745,7 +785,16 @@ func (rt *router) handle(w http.ResponseWriter, r *request) {
 	var parts signedParts
 	var wellFormed bool
 	if signed {
-		parts, wellFormed = readSigned(r.Request)
+		// The office's window never signs (below): a signed request to a route only it may use is refused before
+		// its body is read, as its row refuses a phone (FXSIGNEDBODY).
+		if row := phoneRouteFor(r.Method, r.URL.Path); row != nil && row.access == accessWindow {
+			d.refuseByRow(w, row)
+			return
+		}
+		d.mu.Lock()
+		started := d.access.started
+		d.mu.Unlock()
+		parts, wellFormed = readSigned(r, time.Now(), started)
 	}
 	d.mu.Lock()
 	phoneID, refused := "", ""
@@ -758,6 +807,8 @@ func (rt *router) handle(w http.ResponseWriter, r *request) {
 	} else if r.isLocal && d.access.IsBrowserKey(key) {
 		phoneID = officeWindowID
 	} else if signed {
+		// The time its nonce is looked up, under the lock, after its body has come (RT126SIGNEDBODY B1): with the time
+		// it arrived, a body sent slowly would be checked as fresh after the nonce memory had let its first send go.
 		if phone, why := d.access.SignedPhone(parts, wellFormed, time.Now()); phone != nil {
 			d.access.Phones.MarkSeen(phone)
 			phoneID, r.windowDevice = phone.ID, phone.isWindowDevice()
@@ -951,12 +1002,19 @@ func (d *Deck) callerOf(r *http.Request) caller {
 // token, read under the deck's lock with the rest (the token changes under it).
 func (d *Deck) callerAndGM(r *http.Request) (caller, bool) {
 	hireKey := r.Header.Get(hireKeyHeader)
+	// What a GM's session header is weighed against (noteGM), read with the deck's lock let go, only for a request
+	// that names a session beside a token.
+	named, gmUp, desks := r.Header.Get(gmSessionHeader), false, hookDesks{}
+	if named != "" && r.Header.Get(gmTokenHeader) != "" {
+		file := readRegistry(registryPath(), false)
+		gmUp, desks = file.gmIsHired(), hookDesksOf(file)
+	}
 	d.mu.Lock()
 	page := func() bool { c, err := r.Cookie(setupCookie()); return err == nil && d.access.IsSetupSession(c.Value) }()
 	isTool := d.access.IsSetupKey(r.Header.Get(setupKeyHeader))
 	isGM := d.isGMToken(r.Header.Get(gmTokenHeader))
 	if isGM {
-		d.noteGM(r.Header.Get(gmSessionHeader)) // a GM started by hand, and its session (gmbyhand.go)
+		d.noteGM(named, gmUp, desks) // a GM started by hand, and its session (gmbyhand.go)
 	}
 	d.mu.Unlock()
 	if page {
@@ -1205,6 +1263,7 @@ func (rt *router) launcher(w http.ResponseWriter, r *request) {
 	if query.Get("sandbox") == "off" {
 		rt.deck.noteNoSandbox(tab)
 	}
+	rt.deck.noteLauncherWords(id, tab, query)
 	// Its relay's own key, for its sandboxed agent's events (hookrelay.go): kept before the launcher hears it was.
 	if key := r.Header.Get(launcherRelayKeyHeader); key != "" {
 		rt.deck.keepLauncherHookKey(tab, key)
@@ -1324,6 +1383,13 @@ func (rt *router) setup(w http.ResponseWriter, r *request) {
 		// Setup in a browser on a Mac: no code to pair with, no secret, and the note that says where things change.
 		if r.caller == callerPage && d.browserBesideTheWindow(r.Request) {
 			state = forABrowserBesideTheWindow(state, d.macHost() != nil)
+		} else if r.caller == callerPage && d.testWindowPage(r.Request) {
+			state["testSetup"] = testSetupLine
+		}
+		// The General Manager's asks to carry a conversation into a hire, for Setup's box (gmhireresume.go): the page's
+		// alone, and the owner's words only to the owner's own Setup (ownersPage).
+		if r.caller == callerPage && resumeAsksOn {
+			state["gmAsks"] = d.grants.resumeAsksFor(d.ownersPage(r))
 		}
 		writeJSON(w, http.StatusOK, state)
 
@@ -1349,6 +1415,10 @@ func (rt *router) setup(w http.ResponseWriter, r *request) {
 	// The Claude accounts Smolcorp follows: a tool may read them, only the page changes them (claudeaccounts.go).
 	case (r.Method == http.MethodGet || r.Method == http.MethodPost) && path == "/setup/claude-accounts":
 		rt.claudeAccounts(w, r)
+
+	// Hire on, the account the office's hires go on with more than one: only the page changes it (claudeaccounts.go).
+	case (r.Method == http.MethodGet || r.Method == http.MethodPost) && path == "/setup/hire-account":
+		rt.hireAccount(w, r)
 
 	case r.Method == http.MethodPost && path == "/setup/profiles":
 		rt.profiles(w, r)
@@ -2368,6 +2438,22 @@ func (rt *router) setup(w http.ResponseWriter, r *request) {
 	// your hires, its questions asked in its terminal. `account=` names the
 	// Claude account and `worktree=1` gives it a worktree, as on the Mac.
 	case r.Method == http.MethodPost && path == "/setup/hire/gm":
+		// A conversation to keep (resume=<id>, DSGMRESUME §1.5 step 1): the owner's own page alone, whoever else the
+		// route lets in, before anything else is asked. Named in any spelling the core would fold to resume ("Resume",
+		// "reſume"), it is refused too, and the page's own is told to spell it so, never started fresh unasked
+		// (RT126GMRES-INTR1 O4, as the sheet's body).
+		resume := query.Get("resume")
+		otherwise := slices.ContainsFunc(slices.Collect(maps.Keys(query)), func(key string) bool {
+			return key != "resume" && foldedName(key) == foldedName("resume")
+		})
+		if (resume != "" || otherwise) && r.caller != callerPage {
+			writeStatus(w)(http.StatusForbidden, resumeOwnersOnly)
+			return
+		}
+		if otherwise {
+			writeStatus(w)(http.StatusBadRequest, resumeSpelledOtherwise)
+			return
+		}
 		// One GM per office: the GM's token never hires the gm role. Checked before anything is saved
 		// (DeckRouter.swift: the same refusal before the hire).
 		if status, text, refused := gmHireRefusal(gmRole, r.caller, readRegistry(registryPath(), false).gmIsHired()); refused {
@@ -2375,11 +2461,53 @@ func (rt *router) setup(w http.ResponseWriter, r *request) {
 			return
 		}
 		// The rest is hireGMFromSetup's (the hire queue makes the same hire).
-		writeStatus(w)(d.hireGMFromSetup(query.Get("account"), query.Get("worktree") == "1"))
+		writeStatus(w)(d.hireGMFromSetup(query.Get("account"), query.Get("worktree") == "1", resume, ""))
+
+	// The conversations Start here's General Manager may keep, or with folder= those a hire from setup's sheet may keep
+	// in that folder (conversations.go; goOnlyRoutes: the page alone, and where Smolcorp has its own Settings window,
+	// that window alone): 200 and the list, or the words why none can be.
+	// The count of those left out for their date, since when, and while that is ahead of now why, go in headers, so the
+	// list keeps its shape; older=1 adds the Older group after it (FXGMRES-OLDER).
+	case r.Method == http.MethodGet && path == "/setup/conversations":
+		if status, answer := d.conversationsFor(query.Get("account"), query.Get("folder"), query.Get("older") == "1"); status == http.StatusOK {
+			a := answer.(conversationsAnswer)
+			w.Header().Set(conversationsOlderHeader, strconv.Itoa(a.older))
+			w.Header().Set(conversationsSinceHeader, strconv.FormatInt(a.since.UnixMilli(), 10))
+			if why := recordsAheadWhy(a.since, time.Now()); why != "" {
+				w.Header().Set(conversationsAheadHeader, why)
+			}
+			writeJSON(w, status, a.list)
+		} else {
+			writeStatus(w)(status, answer.(string))
+		}
 
 	// routes.json: POST /setup/gm/hire is an action for gm and page (see gmhire.go).
 	case r.Method == http.MethodPost && path == "/setup/gm/hire":
 		d.gmHire(w, r)
+
+	// "Bring back my General Manager" (gmbringback.go; goOnlyRoutes: the page alone): what Setup's row offers, and its
+	// button.
+	case r.Method == http.MethodGet && path == "/setup/gm/bring-back":
+		writeJSON(w, http.StatusOK, d.gmBringBackOffer())
+	case r.Method == http.MethodPost && path == "/setup/gm/bring-back":
+		status, answer := d.bringBackGM(query.Get("id"))
+		if words, ok := answer.(string); ok {
+			writeStatus(w)(status, words)
+			return
+		}
+		writeJSON(w, status, answer)
+
+	// "Make this my hired General Manager, keeping its conversation" (gmadopt.go; goOnlyRoutes: the page alone): what
+	// Setup's manager row offers, and its button.
+	case r.Method == http.MethodGet && path == "/setup/gm/adopt":
+		writeJSON(w, http.StatusOK, d.gmAdoptOffer())
+	case r.Method == http.MethodPost && path == "/setup/gm/adopt":
+		status, answer := d.adoptByHandGM(query)
+		if words, ok := answer.(string); ok {
+			writeStatus(w)(status, words)
+			return
+		}
+		writeJSON(w, status, answer)
 
 	// A new project folder, made by the core in the GM's projects folder (gmproject.go; goOnlyRoutes: gm and page).
 	case r.Method == http.MethodPost && path == "/setup/gm/project":
@@ -2588,7 +2716,8 @@ func (rt *router) setupStateFor(who caller) map[string]any {
 	}
 	connected := allConnected()
 	openAtLogin := d.openAtLogin()
-	gmHired := readRegistry(registryPath(), false).gmIsHired()
+	registry := readRegistry(registryPath(), false)
+	gmHired := registry.gmIsHired()
 	// Under the Mac app, what only it can say of this Mac (hostsetup.go), and what Tailscale last said of it,
 	// for the phone mic (hostphonemic.go).
 	facts := d.macFactsNow()
@@ -2759,6 +2888,15 @@ func (rt *router) setupStateFor(who caller) map[string]any {
 	}
 	// A terminal's ask for a key, for the page alone: its folder and code, never its ticket (terminalask.go).
 	if asks := d.asks.waiting(); asks != nil && who == callerPage {
+		// A General Manager's login, while a hired one's row is open: its Allow stops that one (a new token), named on
+		// the ask (DSGMRESUME §4, RT126GMRESUMED N9).
+		if hired := gmOf(registry.hires); hired.ID != "" {
+			for _, ask := range asks {
+				if ask["kind"] == askGM {
+					ask["stops"] = calledHire(hired)
+				}
+			}
+		}
 		state["terminalAsks"] = asks
 	}
 	// Where Smolcorp has no Settings window of its own (Linux, a Windows without WebView2), no terminal is given a

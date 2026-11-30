@@ -33,6 +33,7 @@ func staleSocketAt(t *testing.T, path string) {
 // starts.
 func sandboxedForHandBack(t *testing.T) (d *Deck, r *engineRig, hire Hire, starts *int) {
 	t.Helper()
+	resumeClaude(t, "2.1.332 (Claude Code)") // Hand back goes on only on a Claude Code that keeps a held call from running (FXREALROWS)
 	d, r, _ = engineDeck(t)
 	deskSockets(t)
 	starts = new(int)
@@ -172,6 +173,7 @@ func TestASandboxedHandBackStopsAndResumesTheDeskInItsSandbox(t *testing.T) {
 	}
 
 	// Hand back's resume: in its sandbox, through its start-only runner alone, nothing asked of tmux before it.
+	handBackSession(t, row, "")
 	before := len(r.tmux.asked)
 	resumed, err := d.t3ResumeInTmux(row, t3TakeOverSession, nil)
 	if err != nil || resumed.Socket != deskSocketPath(hire.ID, 0) || resumed.Server != 5151 || resumed.Pane <= 1 { // its pane's process too (SA-M7)
@@ -228,6 +230,7 @@ func TestASandboxedHandBackRunsTheBundledTmuxOnlyWithItsCheckedServer(t *testing
 	if _, err := os.Lstat(up); !errors.Is(err, os.ErrNotExist) {
 		t.Error("its session wasn't ended")
 	}
+	handBackSession(t, row, "")
 	resumed, err := d.t3ResumeInTmux(row, t3TakeOverSession, nil)
 	if err != nil || resumed.Program != recordableTmux(program) || resumed.Server != 5151 || resumed.Socket != deskSocketPath(hire.ID, 0) {
 		t.Fatalf("%+v %v", resumed, err)

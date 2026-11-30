@@ -57,6 +57,9 @@ var deskStartRunner = deskStartRun{command: macStartCommand, serverIsOurs: sandb
 // none of its sandbox runs any more (deskMarkAfterProfile, FXFIREREAPR6): the profile just written allows it. A mark
 // folder made meanwhile without that mark refuses the start (FXFIREREAPR7).
 func (s *deskSandbox) prepareProfile(profile string, svc sandbox.Services) error {
+	// Where it starts below its tree, kept first: the profile it starts on holds it (FXSTARTBELOW, startheld.go). Never
+	// a refusal: what isn't kept only takes images away (FXSTARTBELOWR1).
+	keepStartID(s.at.ID, s.places.Starts)
 	if err := sandbox.PrepareProfile(s.policy, profile, svc); err != nil {
 		return err
 	}

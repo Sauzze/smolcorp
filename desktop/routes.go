@@ -58,6 +58,8 @@ var routeTable = []routeRow{
 	{"POST", "/setup/hiring", []string{"gm", "page"}},
 	{"POST", "/setup/hiring/choose", []string{"page"}},
 	{"POST", "/setup/hire-folder", []string{"page"}},
+	{"GET", "/setup/hire-account", []string{"page"}},
+	{"POST", "/setup/hire-account", []string{"page"}},
 	{"POST", "/setup/roles", []string{"gm", "page"}},
 	{"POST", "/setup/hooks", []string{"gm", "page"}},
 	{"POST", "/setup/unpair", []string{"gm", "page"}},
@@ -172,6 +174,17 @@ var goOnlyRoutes = []routeRow{
 	// A new project folder in the GM's projects folder, made by the core (gmproject.go): the GM and the page, as a
 	// hire; an MCP key and a night job are refused at the gate.
 	{"POST", "/setup/gm/project", []string{"gm", "page"}},
+	// The conversations Start here's General Manager may keep (conversations.go): the owner's own titles and first
+	// prompts, the page's alone, never the GM, a hire or a tool (DSGMRESUME §1.4, RT126GMRESUMEDR1 N7).
+	{"GET", "/setup/conversations", []string{"page"}},
+	// "Bring back my General Manager" (gmbringback.go, DSGMRESUME §3.2): the page alone, never the GM's token, a tool's
+	// key or a hire's, though /setup/gm/* would let the GM in (RT126GMRESUMED N7).
+	{"GET", "/setup/gm/bring-back", []string{"page"}},
+	{"POST", "/setup/gm/bring-back", []string{"page"}},
+	// "Make this my hired General Manager, keeping its conversation" (gmadopt.go, DSGMRESUME §4): the page alone, never
+	// the GM's token, a tool's key or a hire's, though /setup/gm/* would let the GM in (RT126GMRESUMED N7).
+	{"GET", "/setup/gm/adopt", []string{"page"}},
+	{"POST", "/setup/gm/adopt", []string{"page"}},
 }
 
 // name is how the table spells a caller.
@@ -240,13 +253,16 @@ func routeAllows(who caller, method, path string) bool {
 // (/grants/answer), never the page's. With no window of Smolcorp's own (Linux, a Windows without WebView2) nothing
 // changes: Setup opens in the browser there, or by the phone's tap once a phone is paired (setupask.go).
 
-// windowOnlyReads are the reads in the class: each shows a code to pair with or a link that holds a key.
+// windowOnlyReads are the reads in the class: each shows a code to pair with or a link that holds a key, or the owner's
+// own conversations' titles.
 var windowOnlyReads = []string{
 	"GET /setup/qr.png",         // the phone's pairing code
 	"GET /setup/viewer",         // the viewer's link, which holds its key (setupReadsNoted)
 	"GET /setup/viewer/qr.png",  // the same link
 	"GET /setup/peers",          // the code another Mac pairs with
 	"GET /setup/accounts/login", // a sign-in's link and code
+	"GET /setup/conversations",  // the owner's conversations' titles and first prompts (RT126GMRESUMEDR1 O3)
+	"GET /setup/gm/adopt",       // the GM started by hand's conversation and its account (RT126GMRES-R4 O2)
 }
 
 // pageNeedsTheWindow is whether a route the page may use is in the class: where Smolcorp has its own Settings window,

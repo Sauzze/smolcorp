@@ -304,8 +304,9 @@ func TestTalkSayIsTheWindowsAlone(t *testing.T) {
 	if got := say(phone, deckOnWiFi, aPhone, `{"text":"hello there"}`, nil); got.code != http.StatusForbidden || got.body != d.shownOnlyInTheWindow("The conversation") {
 		t.Errorf("a phone's key: %d %q", got.code, got.body)
 	}
-	if got := say(window, deckOnWiFi, aPhone, `{"text":"hello there"}`, nil); got.code != http.StatusUnauthorized {
-		t.Errorf("the window's key from another device: %d", got.code)
+	// Signed with it, as a phone on the Wi-Fi signs: refused as a phone is, before its body (FXSIGNEDBODY).
+	if got := say(window, deckOnWiFi, aPhone, `{"text":"hello there"}`, nil); got.code != http.StatusForbidden || got.body != d.shownOnlyInTheWindow("The conversation") {
+		t.Errorf("the window's key from another device: %d %q", got.code, got.body)
 	}
 	if got := say(window, "localhost:7710", thisComputer, `{"text":"hello there"}`, map[string]string{"X-Forwarded-For": "100.64.0.9"}); got.code != http.StatusUnauthorized {
 		t.Errorf("the window's key through a proxy: %d", got.code)

@@ -64,15 +64,21 @@ func fireEngineHireSaid(h Hire, testPort int, o engineOptions, force bool) (kept
 	// One taken over whose worktree turned since its hire (hireTreeTurned) can't be handed back (t3HandBack refuses
 	// it first), so its fire goes ahead: what's left of its tmux desk is ended, and its worktree kept with no git run
 	// and nothing done there, as for any fire of a moved tree; T3 Code's project is yours to remove (FXGMHIRENOGIT126R8).
-	gone, takenOver := false, false
+	// One let go from T3 Code by a Hand back that couldn't resume it (no Claude folder of its own, t3LetGoUnresumed)
+	// is fired as any stopped desk is: nothing of it runs, and its fire is the way out (RT126GMRES-AGENTMODER1 N3).
+	gone, takenOver, letGo := false, false, false
 	for _, now := range readRegistry(registryPath(), false).hires {
 		if now.ID == h.ID && (now.State == "fired" || now.State == "failed") {
 			h.State, gone = now.State, true
 		} else if now.ID == h.ID && now.T3Session != "" {
-			if !hireTreeTurned(now) {
+			switch {
+			case hireTreeTurned(now):
+				h, takenOver, o.KeepWorktree = now, true, true
+			case t3LetGoUnresumed(now):
+				h, letGo = now, true
+			default:
 				return refuse(t3FireTakenOver(now))
 			}
-			h, takenOver, o.KeepWorktree = now, true, true
 		}
 	}
 	unreached := "Couldn't reach " + calledHire(h) + "'s tmux session, so nothing was changed."
@@ -96,7 +102,7 @@ func fireEngineHireSaid(h Hire, testPort int, o engineOptions, force bool) (kept
 	}
 	// Take over ended its tmux session (a sandboxed desk's socket folder with it): with no socket of its own left,
 	// nothing of it runs there to end.
-	if tmux == nil && !takenOver {
+	if tmux == nil && !takenOver && !letGo {
 		return refuse(unreached)
 	}
 	up, known := false, true
@@ -139,7 +145,8 @@ func fireEngineHireSaid(h Hire, testPort int, o engineOptions, force bool) (kept
 			return refuse(message)
 		}
 		// Only an idle, empty box is typed into, and only if it still is: "/exit" and Return, then a bounded wait.
-		if ReadStyledPaneState(capture) == PaneIdle {
+		// Never one a send with images left under its late mark: « Pasting… » may be hidden there (EndOnly).
+		if ReadStyledPaneState(capture) == PaneIdle && !o.EndOnly {
 			if !ok || ReadStyledPaneState(fresh) != PaneIdle {
 				return refuse("Its window changed while it was being looked at, so nothing was sent. Try again.")
 			}
@@ -215,6 +222,10 @@ func fireEngineHireSaid(h Hire, testPort int, o engineOptions, force bool) (kept
 	if takenOver {
 		said = joinNote(t3FireTurnedWords(h), said)
 	}
+	// Take over's copy of a let-go desk's session can't be taken away by its fire (t3TakeOversCopy): said, with where.
+	if letGo {
+		said = joinNote(said, t3LetGoCopyKept(h))
+	}
 	if worktreeKept && storeKept != "" {
 		markFired(h.ID, joinNote(storeKept, said))
 	} else if worktreeKept {
@@ -232,6 +243,9 @@ func fireEngineHireSaid(h Hire, testPort int, o engineOptions, force bool) (kept
 	}
 	// Its own Claude folder goes with its session (SA-X8): its transcripts too, as NB6 plans.
 	_ = removeDeskClaude(supportDir, h.ID)
+	// Its own temp folder too (FXCLAUDETMP): its images, background output and scratchpad. And its inbox (IMG2a).
+	removeDeskTemp(supportDir, h.ID)
+	removeDeskInbox(supportDir, h.ID)
 	// A hire without a worktree, and the GM, keep their plans in a folder others share: its own go now (MSYSAX8).
 	// Smolcorp's own folder, never a plant: it goes after the listing, so a .claude a desk made in it is held first.
 	if !hasTree {
@@ -264,7 +278,12 @@ func waitForSessionEnd(tmux *hireTmux, o engineOptions) {
 // hire is never taken for another tab. A row counts as an engine hire's when
 // its socket is named like one (isHireSocket's name check implies it, so
 // checking it too would add nothing), so a socket that has gone is refused by
-// the fire, not closed the old way.
+// the fire, not closed the old way. A sandboxed desk's socket is named s, in a
+// folder of its own (deskSocketPath): its row counts when the tab's socket is
+// where deskSocketID finds a desk, that desk is the row's own id, and the row
+// records that socket (FXFIRESANDBOX). Any other id, a test copy's on another
+// port, or a desk's place spelled in another case is no engine hire's here;
+// links in the folders on the way are resolved.
 func engineHireAt(socket string) (Hire, bool) {
 	if socket == "" || !filepath.IsAbs(socket) {
 		return Hire{}, false
@@ -273,11 +292,14 @@ func engineHireAt(socket string) (Hire, bool) {
 		return filepath.Join(physical(filepath.Dir(filepath.Clean(a))), filepath.Base(a)) ==
 			filepath.Join(physical(filepath.Dir(filepath.Clean(b))), filepath.Base(b))
 	}
+	desk := deskSocketID(socket, testCopyPort())
 	frontDeskMu.Lock()
 	defer frontDeskMu.Unlock()
 	for _, h := range readRegistry(registryPath(), false).hires {
-		if h.TmuxSocket != "" && same(h.TmuxSocket, socket) &&
-			strings.HasPrefix(filepath.Base(h.TmuxSocket), hireSocketPrefix) {
+		if h.TmuxSocket == "" || !same(h.TmuxSocket, socket) {
+			continue
+		}
+		if strings.HasPrefix(filepath.Base(h.TmuxSocket), hireSocketPrefix) || desk != "" && h.ID == desk {
 			return h, true
 		}
 	}
@@ -295,10 +317,17 @@ func (d *Deck) fireTab(tab string, force bool) (status int, message string, hand
 	if !ok {
 		return d.fireOwnWindowTab(tab, force)
 	}
+	// Its « /exit » is typed into its box: never during a send with images there, nor one started meanwhile.
+	release, free := d.claimToFire(h)
+	defer release()
+	if !free {
+		return http.StatusConflict, photoStillSending, true
+	}
 	d.mu.Lock()
 	options := d.engine
 	options.Worktrees = d.worktreesFolder(options.Worktrees)
 	d.mu.Unlock()
+	options.EndOnly = d.lateMarkedHire(h.ID)
 	stopped := "" // its row already said gone and only its session was ended (gonedesk.go): cleaned up as a fire
 	_, said, err := fireEngineHireSaid(h, testCopyPort(), options, force)
 	if err != nil {
@@ -344,11 +373,17 @@ func (d *Deck) fireTmuxHire(h Hire, force, keep bool) (kept, note string, err er
 		// Its tab is never closed from here: only by folder could it be found, and that may be the owner's (RHIRE2 B1).
 		return d.fireOwnWindowHire(h, "", "", force, keep)
 	}
+	release, free := d.claimToFire(h)
+	defer release()
+	if !free {
+		return "", "", &hireRefusal{Status: http.StatusConflict, Message: photoStillSending}
+	}
 	d.mu.Lock()
 	options := d.engine
 	options.Worktrees = d.worktreesFolder(options.Worktrees)
 	d.mu.Unlock()
 	options.KeepWorktree = keep
+	options.EndOnly = d.lateMarkedHire(h.ID)
 	kept, said, err := fireEngineHireSaid(h, testCopyPort(), options, force)
 	d.failHeldMail(h, err)
 	if err == nil {

@@ -1,0 +1,23 @@
+
+[38;5;246m✻[39m [38;5;246mChurned for 4s · done 1:24 PM[39m
+
+[38;5;246m[48;5;237m❯ [38;5;231mask me, as a multiple-choice question, which of red, green or blue I prefer, [39m
+  [38;5;231mand wait for my answer[39m
+
+[38;5;246m[49m⏺[39m Answered Claude's questions:
+[38;5;246m  ⎿  · Which colour do you prefer: red, green or blue? → Blue[39m
+
+[38;5;114m⏺[39m Background command "Sleep for 40 seconds in the background" completed (exit
+  code 0)
+
+[38;5;231m⏺[39m You prefer blue.
+
+  The background [38;5;153msleep 40[39m from earlier has also finished, so I can say done for
+  that one.
+
+[38;5;246m✻[39m [38;5;246mCogitated for 3s · done 1:25 PM[39m
+
+[38;5;244m────────────────────────────────────────────────── smolcorp-gm:general-manager ─
+[39m❯ 
+[38;5;244m────────────────────────────────────────────────────────────────────────────────
+[39m  [38;5;220m⏵⏵ auto mode on[38;5;246m (shift+tab to cycle)[39m

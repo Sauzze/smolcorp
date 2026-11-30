@@ -149,6 +149,25 @@ func (t commandTab) runs(agent Agent) (running, known bool) {
 	return false, false
 }
 
+// agentAway is what a send into the pane is told once it has looked at it: nil while agent is in front there, or
+// while that can't be told. Not in front, it is errAgentGone, and the send drops the session (inTabPast); but never
+// for a desk's own start pane while the process its start made still runs there (deskPaneRuns): that is
+// errDeskBehind, nothing goes, and the session stays. Only the prune drops such a desk, at two looks, once that
+// process has ended too (pruneClosedTabs, FXSENDLOOK). On the key worker, as every look is.
+func (t commandTab) agentAway(agent Agent) error {
+	if running, known := t.runs(agent); !known || running {
+		return nil
+	}
+	if runs, known := deskPaneRuns(t.socket, t.id); known && runs {
+		return errDeskBehind
+	}
+	return errAgentGone
+}
+
+// errDeskBehind is a desk whose agent isn't seen in front of its start pane, where the process its start made still
+// runs: an agent behind, never one gone (agentAway).
+var errDeskBehind = fmt.Errorf("its desk's own process still runs: %w", errAgentBehind)
+
 // kittyWindow is what kitty says of the window: its own process, and those
 // in front of it. Nil if kitty answered without it.
 func (t commandTab) kittyWindow() (*kittyWindow, error) {
@@ -514,8 +533,10 @@ func frontOf(lines string, own int) inFront {
 }
 
 // alive asks the terminal whether the pane is still there. Unknown counts as
-// alive: a session is only dropped when its tab is known to be gone.
-func (t commandTab) alive() bool {
+// alive: a session is only dropped when its tab is known to be gone. said, when
+// given, gets what tmux answered when it says no, for the prune's log, and its
+// guard's refusal, which is still taken as alive: the prune asks the desk's agent.
+func (t commandTab) alive(said ...*string) bool {
 	switch t.kind {
 	case "tmux":
 		if linkedDeskSocket(t.socket) {
@@ -530,11 +551,36 @@ func (t commandTab) alive() bool {
 		output, err := cmd.Output()
 		var answered *exec.ExitError
 		if errors.As(err, &answered) && answered.Exited() {
-			return false // tmux is there, and says the pane isn't; stopped for taking too long, it said nothing
+			// tmux is there, and says the pane isn't; stopped for taking too long, it said nothing. The guard's own
+			// refusals (97, 98: guard.patch) say nothing of the pane either: unknown, said (FXDESKPRUNE, R1 O2).
+			if status := answered.ExitCode(); status == tmuxGuardRefused || status == tmuxGuardPeer {
+				paneSaid(said, fmt.Sprintf("tmux's guard refused, exit %d: %q", status, firstLine(string(answered.Stderr))))
+				return true
+			}
+			paneSaid(said, fmt.Sprintf("tmux exited %d: %q", answered.ExitCode(), firstLine(string(answered.Stderr))))
+			return false
 		}
-		return err != nil || strings.TrimSpace(string(output)) == t.id
+		if err == nil && strings.TrimSpace(string(output)) != t.id {
+			paneSaid(said, fmt.Sprintf("tmux answered %q", firstLine(string(output))))
+			return false
+		}
+		return true
 	}
 	return true
+}
+
+// The tmux guard's own exit statuses (third_party/tmux/guard.patch): a message it doesn't take, and a server that
+// isn't the one it was told. Neither is tmux's answer about a pane.
+const (
+	tmuxGuardRefused = 97
+	tmuxGuardPeer    = 98
+)
+
+// paneSaid keeps why a pane was taken as closed in said, when the caller asked for it.
+func paneSaid(said []*string, why string) {
+	if len(said) > 0 && said[0] != nil {
+		*said[0] = why
+	}
 }
 
 // kittyEscaped writes control characters the way kitty's send-text reads
@@ -647,6 +693,16 @@ func (t commandTab) screen() (string, error) {
 	default:
 		return "", errUnsupported
 	}
+	return string(output), err
+}
+
+// styledScreen is a tmux pane's visible lines with their escapes (`capture-pane -p -e`), as the mail gate reads a
+// window, so Claude Code's faint suggestion isn't taken for words (ReadStyledPaneState, readBox).
+func (t commandTab) styledScreen() (string, error) {
+	if t.kind != "tmux" {
+		return "", errUnsupported
+	}
+	output, err := t.output("capture-pane", "-p", "-e", "-t", t.id)
 	return string(output), err
 }
 

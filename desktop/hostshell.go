@@ -87,6 +87,11 @@ func (rt *router) macShell(w http.ResponseWriter, r *request) bool {
 
 	// The office's window, from the page: the Mac's own, never the browser.
 	case "/setup/office":
+		// A test copy under SMOLCORP_TEST_SETUP shows no window: its own Setup is handed the office's link instead.
+		if d.testWindowPage(r.Request) {
+			writeJSON(w, http.StatusOK, map[string]any{"link": d.testOfficeLink()})
+			return true
+		}
 		if err := hostShowOffice(h); err != nil {
 			bridgeFailed(w, err)
 			return true

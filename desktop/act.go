@@ -18,6 +18,11 @@ func (d *Deck) act(w http.ResponseWriter, r *request, phoneID, session string) {
 			return
 		}
 		if h := d.macHost(); h != nil {
+			// A Mac test copy never shows its Settings window (TestCopy.mayComeForward), so the app would answer yes
+			// with nothing open: it says so instead, and the office opens its own settings (RT126TESTCOPY-SETUPR1 O1).
+			if refusedInTestCopy(w, testCopyKeepsSettingsWindow) {
+				return
+			}
 			if err := hostShowSettings(h); err != nil {
 				writeStatus(w)(http.StatusBadGateway, "Couldn't open Smolcorp's Settings ("+err.Error()+"). Instead: "+askWhere(true, true)+".")
 				return

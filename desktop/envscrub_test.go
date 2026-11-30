@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"slices"
@@ -16,13 +17,19 @@ import (
 // marker reaches the agent, and the owner's configuration does. The rows that start a stand-in agent are
 // envscrub_unix_test.go's.
 
-// inheritedMarkers are a Claude Code session's, the Windows report's first, one a later Claude Code could add, and
-// the three a real session exports outside the CLAUDE_CODE_* namespace (RT126ENVSCRUB1 B1).
+// inheritedMarkers are a Claude Code session's, the Windows report's first, one a later Claude Code could add, the
+// three a real session exports outside the CLAUDE_CODE_* namespace (RT126ENVSCRUB1 B1), and the temp folder its
+// sessions keep their files in (inheritedTemp).
 var inheritedMarkers = map[string]string{
 	"CLAUDECODE": "1", "CLAUDE_CODE_CHILD_SESSION": "fake-child", "CLAUDE_CODE_ENTRYPOINT": "cli", "CLAUDE_CODE_SSE_PORT": "54321",
 	"CLAUDE_CODE_SESSION_ID": "fake-session-id", "CLAUDE_CODE_ENVIRONMENT_KIND": "byoc", "CLAUDE_CODE_A_LATER_MARKER": "1",
-	"CLAUDE_PID": "4242", "CLAUDE_EFFORT": "fake-effort", "AI_AGENT": "fake-agent",
+	"CLAUDE_PID": "4242", "CLAUDE_EFFORT": "fake-effort", "AI_AGENT": "fake-agent", deskTempEnvironment: inheritedTemp,
 }
+
+// inheritedTemp is the CLAUDE_CODE_TMPDIR of the session or terminal Smolcorp was opened in: the folder the owner's
+// own sessions keep their files in. It never reaches a desk (FXCLAUDETMPR2): a desk's Claude Code gets its own folder
+// (desktemp.go), set over the scrubbed environment, or none.
+const inheritedTemp = "/fake/inherited/claude-temp"
 
 // ownersProvider is the owner's configuration that must reach every desk: Bedrock and its credentials (FAKEKEY
 // values only), Git Bash's place on Windows, and its own memory switch, which only the GM's start sets over.
@@ -54,9 +61,37 @@ func openedOutsideClaudeCode(t *testing.T) {
 }
 
 // noMarkerAndTheOwnersKept fails the row when env has any marker (in any case), or lacks one of the owner's
-// variables want names, with that value. Values are never printed: only names.
+// variables want names, with that value. Values are never printed: only names. It is for an agent given no temp
+// folder of its own: CLAUDE_CODE_TMPDIR is a marker there as any other.
 func noMarkerAndTheOwnersKept(t *testing.T, row string, env []string, want map[string]string) {
 	t.Helper()
+	noMarkerButItsOwnTemp(t, row, env, want, nil)
+}
+
+// noMarkerButItsOwnTemp is noMarkerAndTheOwnersKept for a desk Smolcorp gives its own temp folder: CLAUDE_CODE_TMPDIR,
+// the one marker a start sets itself, is there once, in any case, and is the desk's own (itsOwn says whether a folder
+// is), never the inherited one (FXCLAUDETMPR2). itsOwn nil: the desk has none, and the variable mustn't be there.
+func noMarkerButItsOwnTemp(t *testing.T, row string, env []string, want map[string]string, itsOwn func(folder string) bool) {
+	t.Helper()
+	temps := slices.DeleteFunc(slices.Clone(env), func(e string) bool {
+		key, _, _ := strings.Cut(e, "=")
+		return !strings.EqualFold(key, deskTempEnvironment)
+	})
+	if itsOwn != nil {
+		if len(temps) != 1 || !strings.HasPrefix(temps[0], deskTempEnvironment+"=") {
+			var names []string
+			for _, e := range temps {
+				name, _, _ := strings.Cut(e, "=")
+				names = append(names, name)
+			}
+			t.Errorf("%s: the desk's temp folder is set as %q, want %s once", row, names, deskTempEnvironment)
+		} else if folder := strings.TrimPrefix(temps[0], deskTempEnvironment+"="); folder == inheritedTemp {
+			t.Errorf("%s: the inherited %s reaches the desk, not its own", row, deskTempEnvironment)
+		} else if !itsOwn(folder) {
+			t.Errorf("%s: %s isn't the desk's own temp folder: %q", row, deskTempEnvironment, folder)
+		}
+		env = slices.DeleteFunc(slices.Clone(env), func(e string) bool { return slices.Contains(temps, e) })
+	}
 	if found := claudeenv.Found(env); len(found) != 0 {
 		t.Errorf("%s: a Claude Code session's markers reach the agent: %q", row, found)
 	}
@@ -72,6 +107,11 @@ func noMarkerAndTheOwnersKept(t *testing.T, row string, env []string, want map[s
 	}
 }
 
+// tempIs is a desk's own temp folder for noMarkerButItsOwnTemp: folder, as it was made.
+func tempIs(folder string) func(string) bool {
+	return func(got string) bool { return folder != "" && got == folder }
+}
+
 func TestHireEnvironmentHasNoClaudeSessionMarkerAndKeepsTheOwnersProvider(t *testing.T) {
 	openedInsideClaudeCode(t)
 	noMarkerAndTheOwnersKept(t, "hireEnvironment (tmux servers, hire windows, desk starts, the GM's sign-in check)", hireEnvironment(), ownersProvider)
@@ -80,11 +120,14 @@ func TestHireEnvironmentHasNoClaudeSessionMarkerAndKeepsTheOwnersProvider(t *tes
 }
 
 // smolcorp run on every system, Windows' (where the report came from) first among them: the GM's start as
-// hirelauncher.go makes it (its token, its memory's start, the default account), over an environment that has the
-// markers in any case. The GM's token reaches it, the owner's provider too, and no marker does. The launcher rig's
-// real start environments are envscrub_unix_test.go's row.
+// hirelauncher.go makes it (its token, its memory's start, the default account, its own temp folder), over an
+// environment that has the markers in any case. The GM's token reaches it, the owner's provider too, its own temp
+// folder in place of the inherited one, and no marker does. The launcher rig's real start environments are
+// envscrub_unix_test.go's row.
 func TestOnEverySystemTheLaunchersGMHasItsTokenAndNoClaudeSessionMarker(t *testing.T) {
-	gmStart := hireStartEnv{Set: map[string]string{"SMOLCORP_GM_TOKEN": testGMToken, "DISABLE_AUTOUPDATER": "1"}, Unset: []string{"CLAUDE_CONFIG_DIR"}}
+	own := "/fake/support/hires/g1/tmp"
+	gmStart := hireStartEnv{Set: map[string]string{"SMOLCORP_GM_TOKEN": testGMToken, "DISABLE_AUTOUPDATER": "1", deskTempEnvironment: own},
+		Unset: []string{"CLAUDE_CONFIG_DIR"}}
 	for _, change := range claudeMemoryStart {
 		if change.Unset {
 			gmStart.Unset = append(gmStart.Unset, change.Name)
@@ -93,7 +136,7 @@ func TestOnEverySystemTheLaunchersGMHasItsTokenAndNoClaudeSessionMarker(t *testi
 		}
 	}
 	base := []string{"PATH=/fake/bin", "SMOLCORP_SESSION=fake-inherited", "claudecode=1", "Claude_Code_Child_Session=fake-child", "CLAUDE_CODE_SSE_PORT=1",
-		"Claude_Pid=4242", "claude_effort=fake-effort", "AI_AGENT=fake-agent"}
+		"Claude_Pid=4242", "claude_effort=fake-effort", "AI_AGENT=fake-agent", "Claude_Code_TmpDir=" + inheritedTemp}
 	for name, value := range ownersProvider {
 		base = append(base, name+"="+value)
 	}
@@ -101,13 +144,36 @@ func TestOnEverySystemTheLaunchersGMHasItsTokenAndNoClaudeSessionMarker(t *testi
 		env := agentEnvironment(base, "fake-session", true, true, "", &gmStart, caseless)
 		want := maps.Clone(ownersProvider)
 		want[claudeMemoryEnv] = "1"
-		noMarkerAndTheOwnersKept(t, "the GM", env, want)
+		noMarkerButItsOwnTemp(t, "the GM", env, want, tempIs(own))
 		if token, ok := environ(env, "SMOLCORP_GM_TOKEN", caseless); !ok || token != testGMToken {
 			t.Errorf("caseless %v: the GM's token is there %v (its value isn't printed)", caseless, ok)
 		}
 		if session, _ := environ(env, "SMOLCORP_SESSION", caseless); !strings.Contains(strings.Join(env, "\n"), "SMOLCORP_SESSION=fake-session") || session == "" {
 			t.Errorf("caseless %v: the launcher's own session doesn't reach the GM", caseless)
 		}
+	}
+}
+
+// FXCLAUDETMPR2: a CLAUDE_CODE_TMPDIR Smolcorp inherited (the folder its terminal's sessions keep their files in), by
+// any case, never survives a start through the launcher. A desk given its own temp folder (the GM's and an engine
+// hire's start, hirelauncher.go) gets that one, once, in its place; a start given none (a plain hire off a Mac,
+// smolcorp run by hand) gets none. Names compared as each system does. The tmux desks' start is
+// TestEveryDeskStartHasNoClaudeSessionMarkerAndKeepsTheOwnersProvider's.
+func TestADesksOwnTempFolderReplacesAnInheritedOne(t *testing.T) {
+	own := "/fake/support/hires/h1/tmp"
+	for _, caseless := range []bool{false, true} {
+		for _, inherited := range []string{deskTempEnvironment, "claude_code_tmpdir", "Claude_Code_TmpDir"} {
+			base := []string{"PATH=/fake/bin", inherited + "=" + inheritedTemp, "CLAUDE_CODE_USE_BEDROCK=1"}
+			row := fmt.Sprintf("caseless %v, inherited as %s", caseless, inherited)
+			start := hireStartEnv{Set: map[string]string{deskTempEnvironment: own}}
+			noMarkerButItsOwnTemp(t, "a desk given its own, "+row, agentEnvironment(base, "fake-session", true, true, "", &start, caseless),
+				map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1"}, tempIs(own))
+			noMarkerAndTheOwnersKept(t, "a plain Claude hire, "+row, agentEnvironment(base, "fake-session", true, true, "", nil, caseless), nil)
+			noMarkerAndTheOwnersKept(t, "smolcorp run by hand, "+row, agentEnvironment(base, "fake-session", false, true, "", nil, caseless), nil)
+		}
+	}
+	if !claudeenv.Marker(deskTempEnvironment) {
+		t.Error("the scrub keeps " + deskTempEnvironment + ": an inherited one would reach every start given none of its own")
 	}
 }
 

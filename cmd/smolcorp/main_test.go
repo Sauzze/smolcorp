@@ -102,7 +102,8 @@ func TestARunMakesTheSupportFolderAtItsStartNotAtLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !regexp.MustCompile(`args := os\.Args\[1:\]\s*if makesSupportFolder\(args\) \{\s*desktop\.MakeSupportFolder\(\)\s*\}\s*if len\(args\) == 0 \{`).Match(data) {
+	// Its folder is decided first (desktop/clisupport.go, FXCLISUPPORT), and only then made.
+	if !regexp.MustCompile(`args := os\.Args\[1:\]\s*(//[^\n]*\s*)*if err := desktop\.UseSupportFolder\(args\); err != nil \{\s*fmt\.Fprintln\(os\.Stderr, "smolcorp:", err\)\s*os\.Exit\(2\)\s*\}\s*if makesSupportFolder\(args\) \{\s*desktop\.MakeSupportFolder\(\)\s*\}\s*if len\(args\) == 0 \{`).Match(data) {
 		t.Error("main no longer makes the support folder first, before its command")
 	}
 }

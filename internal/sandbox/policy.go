@@ -252,6 +252,12 @@ type Places struct {
 	Root string
 	// Checkout is the owner's checkout Root is a worktree of, "" when the desk works at the project itself.
 	Checkout string
+	// Starts are, for a desk that starts in a folder below Root (a hire into <repo>/sub with a worktree starts in
+	// <tree>/sub), that folder as its start spells it and as it resolves; none for a desk that starts at Root. On a Mac
+	// it and each folder up to Root can't be moved, removed or made by the desk (FXSTARTBELOW, RT126IMG2CR1 N1): Claude
+	// Code reads its project settings there and in each folder above, and the core reads the same ones for the images,
+	// so none is put aside and another, or a link, made in its place. One that isn't below Root holds nothing here.
+	Starts []string
 	// GitDir is the repo's shared .git (git's common dir); OwnWorktree its registration in worktrees/, by name.
 	GitDir, OwnWorktree string
 	// OtherWorktrees are the other registrations in GitDir/worktrees/ at the start (other desks'), by name.
@@ -320,6 +326,12 @@ type Places struct {
 	// `default`, and the desk-start socket when its path is too long elsewhere. On a Mac a desk can't write, link or
 	// bind anything below it (FXTMUXDIR); a Linux desk's view has a /tmp of its own.
 	TmuxFolder string
+	// ClaudeTemps are the folders Claude Code keeps every session's own files in (FXCLAUDETMP): claude-<uid> in /tmp,
+	// and in the folder the core's own CLAUDE_CODE_TMPDIR names when it has one, each resolved. A session there keeps
+	// its pasted images, its background commands' output and its scratchpad, 0600 but the user's, so another desk could
+	// read them all: the owner's own sessions', the GM by hand's, and a desk's from before this version. On a Mac a desk
+	// neither reads nor writes there: its Claude Code is given a temp folder of its own (OwnTempName).
+	ClaudeTemps []string
 	// Accounts are the confirmed Claude account folders besides ~/.claude.
 	Accounts []string
 	// InstallRoots are Smolcorp's install and the whole install roots of the programs the core and the app resolved.
@@ -468,7 +480,23 @@ var (
 	ErrProjectsWhole = errors.New("sandbox: a desk's place is the projects folder or the home folder, or holds one")
 	// ErrGitBelow is a git folder given in GitBelow that isn't a .git strictly below the desk's place (FXHIREPROJECTSR6).
 	ErrGitBelow = errors.New("sandbox: a git folder below a desk's place isn't a .git strictly below it")
+	// ErrClaudeTemp is, on a Mac, a desk's place, or another place it needs (the home folder, a support folder, its
+	// sockets, its checkout and git folder, an account folder, an install root), at or inside Claude Code's shared
+	// temp folder (Places.ClaudeTemps, FXCLAUDETMP): its row would deny the desk its own work.
+	ErrClaudeTemp = errors.New("sandbox: a desk's place, or a place it needs, is inside Claude Code's shared temp folder")
 )
+
+// OwnTempName is the desk's own temp folder in its own folder, <Support>/hires/<OwnID>/tmp: its Claude Code's
+// CLAUDE_CODE_TMPDIR, which the core makes before the desk starts (FXCLAUDETMP).
+const OwnTempName = "tmp"
+
+// InboxName is the desk's inbox in its own folder, <Support>/hires/<OwnID>/inbox (IMG1): what the owner sent it, which
+// only the core writes, at the owner's send, and which the desk reads and can't change. On a Mac only, as its row.
+const InboxName = "inbox"
+
+// statusCopyTail is, in the desk's own folder, the temporary copy Claude Code's Write and Edit tools make of a file
+// they save, beside it: <name>.tmp.<pid>.<12 hex digits> (2.1.332), for a .md there. On a Mac only, as its row.
+const statusCopyTail = "*.md.tmp.*.????????????"
 
 // gmStartFiles are the agent files at the top of the folder a GM starts in that Claude Code (and other agents) load
 // into its session: no other desk writes them, nor their writers' names beside them (FXGMROOTR1 N2).
@@ -545,12 +573,24 @@ const (
 	rowCheckout       = "the owner's checkout"
 	rowSockets        = "the socket folder"
 	rowTmuxFolder     = "tmux's own folder"
+	// rowClaudeTemp is Claude Code's shared temp folder, and rowOwnTemp the desk's own (FXCLAUDETMP).
+	rowClaudeTemp = "Claude Code's shared temp folder, whole"
+	rowOwnTemp    = "its own temp folder"
+	// rowInbox is the desk's own inbox (IMG1). Its words name no feature this version leaves off.
+	rowInbox = "its inbox: what the owner sent it, read only"
+	// rowStatusCopy is the temporary copy Claude Code makes beside its status or report as it saves one
+	// (FXSTATUSWRITE, statusCopyTail).
+	rowStatusCopy = "its status and report: Claude Code's copy as it saves one"
+	// rowOwnFolder is the desk's own folder itself, which Claude Code opens before it saves a file there (FXSTATUSWRITER1).
+	rowOwnFolder = "its own folder itself: Claude Code opens it as it saves a file there"
 	// rowOwnSockets is the desk's own socket folder: its own socket must be in it (sbpl.go's serviceRules).
 	rowOwnSockets = "its own socket folder"
 	rowSupport    = "the support folder, whole"
 	rowAbove      = "the folders above a denied place can't be moved or removed"
 	// rowPlaceAbove is a desk's place and each folder above it, each held itself, not what's in it.
 	rowPlaceAbove = "a desk's place and the folders above it can't be moved or removed"
+	// rowStartBelow is where a desk starts below its place and each folder up to it, each held itself (FXSTARTBELOW).
+	rowStartBelow = "where a desk starts and the folders up to its place can't be moved or removed"
 )
 
 // rowSupportOtherName is a support folder by its other name, whole (supportSiblings).
@@ -1009,6 +1049,20 @@ func build(pl Places) (*Policy, error) {
 	if root := key(goos, pl.Root); goos == "darwin" && (projects != "" && under(projects, root) || under(key(goos, pl.Home), root)) {
 		return nil, ErrProjectsWhole
 	}
+	// Claude Code's shared temp folders (FXCLAUDETMP), denied whole on a Mac: never a place the desk works in or needs.
+	if goos == "darwin" {
+		// Its account folders and the install roots of the programs it runs too (RT126CLAUDETMP O5).
+		needs := append(append(append(ownPlaces(pl), pl.Home, pl.GMProjects, pl.GMFolder), pl.Accounts...), pl.InstallRoots...)
+		for _, temp := range pl.ClaudeTemps {
+			tk := key(goos, temp)
+			if tk == "" {
+				return nil, ErrNotWhole
+			}
+			if slices.ContainsFunc(append(needs, supports...), func(place string) bool { return place != "" && under(key(goos, place), tk) }) {
+				return nil, ErrClaudeTemp
+			}
+		}
+	}
 	if !plainName(pl.OwnID) || pl.OwnWorktree != "" && !plainName(pl.OwnWorktree) || pl.DefaultBranch != "" && !branchName(pl.DefaultBranch) ||
 		pl.ReapMark != "" && !ReapMarkValid(pl.ReapMark) ||
 		pl.DefaultBranchNow != "" && !branchName(pl.DefaultBranchNow) ||
@@ -1199,7 +1253,7 @@ func build(pl Places) (*Policy, error) {
 		// their own state in a desk: Codex, Gemini CLI and OpenCode need it to start, and Grok would lose its sessions
 		// and sign-in refresh. In 1.26.0 their hires are refused on a Mac, in words, before a window opens (the owner's
 		// rulings; desktop's notonamac.go), and no row here opens a place for them. A home of their own in each desk
-		// comes in 1.26.1. Linux's view and Windows' jail come with their sandboxes.
+		// comes in a later release. Linux's view and Windows' jail come with their sandboxes.
 		for _, folder := range terminalPlaces {
 			b.add(Rule{Row: rowTerminals, Path: join(home, folder), Below: true, Write: Deny})
 			// Those in ~/.config where the owner's environment moves it (O3): Ghostty, kitty and WezTerm read them there.
@@ -1631,6 +1685,15 @@ func build(pl Places) (*Policy, error) {
 			}
 		}
 	}
+	// …and, on a Mac, where it starts below its place, up to it (FXSTARTBELOW). Off a Mac a desk's view has no such row.
+	if goos == "darwin" {
+		root := key(goos, pl.Root)
+		for _, start := range pl.Starts {
+			for folder := spell(goos, start); key(goos, folder) != root && under(key(goos, folder), root); folder = parent(folder) {
+				b.add(Rule{Row: rowStartBelow, Path: folder, Write: Deny})
+			}
+		}
+	}
 	if pl.SocketParent != "" {
 		b.add(Rule{Row: rowSockets, Path: pl.SocketParent, Below: true, Write: Deny, Wide: true})
 		b.add(Rule{Row: "no links anywhere in the socket folder", Path: pl.SocketParent, Below: true, Link: Deny})
@@ -1644,6 +1707,13 @@ func build(pl Places) (*Policy, error) {
 	// may be in it: connecting is another operation, which its own row allows.
 	if goos == "darwin" && pl.TmuxFolder != "" {
 		b.add(Rule{Row: rowTmuxFolder, Path: pl.TmuxFolder, Below: true, Write: Deny})
+	}
+	// Claude Code's shared temp folders (FXCLAUDETMP), whole, with no exception: every session's images, background
+	// output and scratchpad that isn't this desk's. Its own are in its own temp folder, below.
+	if goos == "darwin" {
+		for _, temp := range pl.ClaudeTemps {
+			b.add(Rule{Row: rowClaudeTemp, Path: temp, Below: true, Read: Deny, Write: Deny, Connect: Deny})
+		}
 	}
 
 	// The support folder, whole, with the desk's own exceptions in its core's. Another support folder has none.
@@ -1669,6 +1739,19 @@ func build(pl Places) (*Policy, error) {
 	b.add(Rule{Row: "a file only the core writes: read only, as the guard file", Path: join(support, "nightshift.json"), Read: Allow, Opens: opens})
 	own := join(support, "hires", pl.OwnID)
 	b.add(Rule{Row: "its status and report", Path: own, Tail: "*.md", Read: Allow, Write: Allow, Opens: opens})
+	// Claude Code's Write and Edit tools save a file whole through a temporary copy beside it, <name>.tmp.<pid>.<12 hex
+	// digits>, made new (O_CREAT|O_EXCL), then renamed over the file; a copy it can't make is an error, not a write in
+	// place (FXSTATUSWRITE). So the row above alone let the start's check write STATUS.md in place, and the tool its
+	// brief names couldn't. Only that name, beside a .md the row above lets it write, written and never read: its brief
+	// and fence stay as they are (BRIEF*.md's row below still denies a name both match), and the rest of its folder too.
+	if goos == "darwin" {
+		b.add(Rule{Row: rowStatusCopy, Path: own, Tail: statusCopyTail, Write: Allow, Opens: opens})
+		// Before it saves, the tool opens the file's folder itself, O_RDONLY|O_DIRECTORY, and holds it while it makes
+		// the copy and renames it there (2.1.332's pinWriteTarget): a folder it can't open is an error too
+		// (FXSTATUSWRITER1). So its own folder reads, that folder alone, by its own id: the desk lists the names in it,
+		// which its own profile names already, and reads nothing in it it couldn't read before.
+		b.add(Rule{Row: rowOwnFolder, Path: own, Read: Allow, Opens: opens})
+	}
 	for _, tail := range []string{"BRIEF*.md", "settings.json", "sandbox.sb"} {
 		b.add(Rule{Row: "its brief and its fence", Path: own, Tail: tail, Read: Allow, Write: Deny, Opens: opens})
 	}
@@ -1677,6 +1760,12 @@ func build(pl Places) (*Policy, error) {
 	// the mark reads that folder too, and isn't taken for the desk's.
 	if goos == "darwin" && pl.ReapMark != "" {
 		b.add(Rule{Row: "its mark: only its sandbox reads it", Path: join(own, ReapMarkFolder, pl.ReapMark), Read: Allow, Opens: opens})
+	}
+	// Its inbox (IMG1): read only, the folder itself and all below it. Only the core makes it and writes in it, at the
+	// owner's send, one new name at a time; the desk can't make, move, link, rename or fill anything there, so what it
+	// reads there is what the owner sent it. Every other desk's is in the support folder's row, older profiles' too.
+	if goos == "darwin" {
+		b.add(Rule{Row: rowInbox, Path: join(own, InboxName), Below: true, Read: Allow, Write: Deny, Opens: opens})
 	}
 	claude := join(own, "claude")
 	b.add(Rule{Row: "its own Claude folder", Path: claude, Below: true, Read: Allow, Write: Allow, Opens: opens})
@@ -1691,6 +1780,12 @@ func build(pl Places) (*Policy, error) {
 	for _, link := range []string{"CLAUDE.md", "commands", "agents", "skills", "plugins", "output-styles"} {
 		b.add(Rule{Row: "the links the core put in its Claude folder", Path: join(claude, link), Below: true, Read: Allow, Write: Deny, Opens: opens})
 	}
+	// Its own temp folder (FXCLAUDETMP), its Claude Code's CLAUDE_CODE_TMPDIR: all below it is the desk's, and the
+	// folder itself is the core's, never moved, removed, made a link or its mode changed, so the core's next look finds
+	// the folder it made. Every other desk's is in the support folder's row.
+	temp := join(own, OwnTempName)
+	b.add(Rule{Row: rowOwnTemp, Path: temp, Below: true, Read: Allow, Write: Allow, Opens: opens})
+	b.add(Rule{Row: rowOwnTemp + ": the folder itself", Path: temp, Write: Deny})
 	// Linux's copy of the places no mount holds (L1GUARD1, kept.go): its guard compares them with it. It holds copies
 	// of places the desk can read anyway (its place's .claude, its registration's files, the shared objects/info), and
 	// a place is never home nor holds the support folder (ErrRootHasSupport), so reading it opens nothing new. Beside
@@ -2216,17 +2311,19 @@ func DefaultBranch(gitDir string) string {
 var supportFiles = func() map[string]string {
 	rows := map[string]string{}
 	for why, names := range map[string][]string{
-		"denied: a sealed record":                                                   {"phones.json", "mac-peers.json", "registry.json", "config.json", "claude-held.json"},
-		"read only: the guard reads it, nothing in a desk writes":                   {"hire-guard.json"},
-		"read only: the night shift's jobs, which only the core writes (NS1)":       {"nightshift.json"},
-		"denied: the records' and the core's own state":                             {"hire-guard.seal", "keys-changed-1.26", "nightshift.json.bad", "instance.lock", "smolcorp.pid", "claude-install", "voice-set-by-smolcorp", "WebView2", "paste-hold", "paste-hold-seen", "default-branches.json"},
-		"denied: what desks did, said and were sent":                                {"sessions.json", "events.jsonl", "events.1.jsonl", "grants.jsonl", "saved.json", "hire-queue.json", "outbox.json", "acp-transcripts", "recaps", "briefs", "checkpoints", "photos"},
-		"denied, but the desk's own brief, status, report, fence and Claude folder": {"hires"},
-		"denied: the hook's key, the owner's sessions' (§5.10)":                     {"hook-key", "hook-header", "report.sh"},
-		"denied: a key, or an old key's file removed at each start":                 {"setup-key", "window-key", "selftest-key", "hold-key", "token", "phones-seal", "gm-token", "gm-token-kept", "push-key-kept", "gm-session"},
-		"connect only: the desk-start socket (SG2)":                                 {"desk-start"},
-		"denied, with no exception: the owner's tap (SN1)":                          {"serve.sock"},
-		"denied, with no exception: the GM's memory (PL126M)":                       {"gm-memory"},
+		"denied: a sealed record":                                                                                  {"phones.json", "mac-peers.json", "registry.json", "config.json", "claude-held.json"},
+		"read only: the guard reads it, nothing in a desk writes":                                                  {"hire-guard.json"},
+		"read only: the night shift's jobs, which only the core writes (NS1)":                                      {"nightshift.json"},
+		"denied: the records' and the core's own state":                                                            {"hire-guard.seal", "keys-changed-1.26", "nightshift.json.bad", "instance.lock", "smolcorp.pid", "claude-install", "voice-set-by-smolcorp", "WebView2", "paste-hold", "paste-hold-seen", "default-branches.json"},
+		"denied: what desks did, said and were sent":                                                               {"sessions.json", "events.jsonl", "events.1.jsonl", "grants.jsonl", "saved.json", "hire-queue.json", "outbox.json", "acp-transcripts", "recaps", "briefs", "checkpoints", "photos"},
+		"denied, but the desk's own brief, status, report, fence, Claude and temp folders, and on a Mac its inbox": {"hires"},
+		"denied: the hook's key, the owner's sessions' (§5.10)":                                                    {"hook-key", "hook-header", "report.sh"},
+		"denied: a key, or an old key's file removed at each start":                                                {"setup-key", "window-key", "selftest-key", "hold-key", "token", "phones-seal", "gm-token", "gm-token-kept", "push-key-kept", "gm-session"},
+		"denied: the office's record on a port of its own, its secret (desktop/officeproof.go)":                    {"office-proof"},
+		"connect only: the desk-start socket (SG2)":                                                                {"desk-start"},
+		"denied, with no exception: the owner's tap (SN1)":                                                         {"serve.sock"},
+		"denied, with no exception: the GM's memory (PL126M)":                                                      {"gm-memory"},
+		"denied, with no exception: smolcorp run sessions' temp files":                                             {"run-temp"},
 	} {
 		for _, name := range names {
 			rows[name] = why

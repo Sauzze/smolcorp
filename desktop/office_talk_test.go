@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -20,15 +21,38 @@ func anchorsSource(t *testing.T) string {
 	return string(src)
 }
 
+// nodeScriptLoader is runNode's -e: it runs the script in the file SMOLCORP_NODE_SCRIPT names as -e itself would, in
+// the global scope, with the arguments still from process.argv[1].
+// It assumes each runNode script runs as a global indirect eval: no top-level return, no use of -e's __filename.
+const nodeScriptLoader = `(0, eval)(require('fs').readFileSync(process.env.SMOLCORP_NODE_SCRIPT, 'utf8'))`
+
+// runNode runs script in node, args after it. The script goes in a file, never on the command line: Linux takes at
+// most 128 KB in one argument and Windows 32,767 characters in all, less than the office's image rows (FXCIPORT).
 func runNode(t *testing.T, script string, args ...string) {
 	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is not installed")
 	}
-	if out, err := exec.Command(node, append([]string{"-e", script}, args...)...).CombinedOutput(); err != nil {
+	file := filepath.Join(t.TempDir(), "script.js")
+	if err := os.WriteFile(file, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := exec.Command(node, append([]string{"-e", nodeScriptLoader}, args...)...)
+	run.Env = append(os.Environ(), "SMOLCORP_NODE_SCRIPT="+file)
+	if out, err := run.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
+}
+
+// runNode runs a script longer than any system's command line (2 MB: a Mac takes 1 MB in all), as -e would: its
+// arguments from process.argv[1], its declarations global (FXCIPORT).
+func TestRunNodeTakesAScriptLongerThanAnyCommandLine(t *testing.T) {
+	runNode(t, `var pad = '`+strings.Repeat("x", 2<<20)+`';
+function seen() { return typeof globalThis.pad === 'string' && typeof globalThis.seen === 'function'; }
+if (pad.length !== `+strconv.Itoa(2<<20)+` || !seen()) throw new Error('the script ran as another one');
+if (process.argv[1] !== 'one' || process.argv[2] !== 'two words' || process.argv.length !== 3) throw new Error('arguments ' + JSON.stringify(process.argv.slice(1)));
+`, "one", "two words")
 }
 
 // The bubble's box and tail over a head, padded to at least 12 × 12 art pixels, slid inside the room at its edges;

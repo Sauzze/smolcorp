@@ -139,7 +139,10 @@ func (d *Deck) idlessWindowIn(h Hire) bool {
 // goneWhileRunning is the edit's refusal to mark hire id in the registry at path fired or failed (state, as sent)
 // while its session runs, its start is under way, or that can't be told; or nil. looked is whether an open row was
 // looked at and found ended: the edit's save, under the registry's lock, goes ahead for that row alone. Looked at
-// before the lock is taken: the look may ask tmux, the launchers (under the deck's lock) or the processes.
+// before the lock is taken: the look may ask tmux, the launchers (under the deck's lock) or the processes. A hire
+// taken over is left to the edit's own refusal (hand it back first), but one let go from T3 Code by a Hand back that
+// couldn't resume it (t3LetGoUnresumed) is looked at as any stopped desk is, in its own tmux, as Setup's fire does
+// (RT126GMRES-AGENTMODER2 N2).
 func goneWhileRunning(path string, state json.RawMessage, id string, session func(Hire) deskLook) (refused *refusal, looked bool) {
 	var text string
 	if state == nil || json.Unmarshal(state, &text) != nil || text != "fired" && text != "failed" {
@@ -147,7 +150,7 @@ func goneWhileRunning(path string, state json.RawMessage, id string, session fun
 	}
 	hires := readRegistry(path, false).hires
 	i := slices.IndexFunc(hires, func(h Hire) bool { return h.ID == id })
-	if i < 0 || !isOpen(hires[i]) || hires[i].T3Session != "" {
+	if i < 0 || !isOpen(hires[i]) || hires[i].T3Session != "" && !t3LetGoUnresumed(hires[i]) {
 		return nil, false
 	}
 	h := hires[i]

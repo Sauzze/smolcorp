@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -110,8 +111,69 @@ func t3TakeOverRefusal(h Hire, session t3Session, home string, testCopy bool) st
 		return name + "'s session id isn't one T3 Code resumes, so it can't be taken over."
 	case !t3OnDefaultAccount(h, session, home):
 		return name + " works on another Claude account, and T3 Code's agent works on your default one, so it can't take this session over."
+	// Hand back goes on only from a checked copy in the desk's own Claude folder (FXGMRES-AGENTMODER1 N2): one hired
+	// before SA-X8 has none, so it would come back to nothing (RT126GMRES-AGENTMODER1 N3).
+	case !t3HasOwnClaude(h):
+		return name + " was hired before Smolcorp gave each hire a Claude folder of its own, and Hand back goes on only from a session there, so it can't be taken over: fire it and hire it again first."
 	}
 	return ""
+}
+
+// t3HasOwnClaude is whether hire h has a Claude folder of its own (SA-X8), where Hand back's resume goes on.
+func t3HasOwnClaude(h Hire) bool {
+	_, own := deskOwnClaude(h.ID)
+	return own
+}
+
+// t3LetGoUnresumed is whether hire h, taken over, was let go from T3 Code by a Hand back that couldn't resume it, as it
+// has no Claude folder of its own (t3NoOwnClaude, a desk taken over before Take over refused those, or one whose own
+// folder went missing): that Hand back's own mark (T3LetGo) says so, and nothing else does. A Take over stopped part
+// way leaves its session, its transcript, Take over's copy, and no engine or thread on record, which a look at those
+// fields alone could take for let go once the desk's own folder is gone (RT126GMRES-AGENTMODER3 N1): it waits for
+// Hand back. Nothing of T3 Code's is on record any more (no engine, no thread). Its fire goes ahead, as any stopped
+// desk's; Hand back has nothing more to do for it, until its own folder is back.
+func t3LetGoUnresumed(h Hire) bool {
+	return h.T3Session != "" && h.T3LetGo && h.Engine == "" && h.T3Thread == "" && !t3HasOwnClaude(h)
+}
+
+// t3TakingOver is whether a Take over holds hire id right now (firing.takingOver): Setup's fire and the registry edit
+// refuse it then (t3BeingTakenOver).
+func t3TakingOver(id string) bool {
+	firing.Lock()
+	defer firing.Unlock()
+	return firing.takingOver[id]
+}
+
+// t3LetGoCopyKept are the words a let-go desk's fire adds (t3LetGoUnresumed) when Take over's copy is on record: it is
+// taken away only from a desk with its own Claude folder there (t3TakeOversCopy), and a let-go desk has none, so it
+// stays in ~/.claude, and the owner is told where. "" when there's no copy on record.
+func t3LetGoCopyKept(h Hire) string {
+	if !h.T3Copied || h.T3Transcript == "" {
+		return ""
+	}
+	return "Take over's copy of " + calledHire(h) + "'s session stays in ~/.claude (" + shownInWords(filepath.Clean(h.T3Transcript)) +
+		"): Smolcorp takes it away only while the desk's own Claude folder is there. Remove it yourself if you don't need it."
+}
+
+// t3NoOwnClaude is a resume refused because the desk has no Claude folder of its own (one hired before SA-X8), as Hand
+// back says it. Take over refuses such a desk now (t3TakeOverRefusal); one taken over before is let go from T3 Code by
+// Hand back, which then says this (t3LetGoWords), and its fire goes ahead (t3LetGoUnresumed).
+const t3NoOwnClaude = "it has no Claude folder of its own, and Smolcorp checks a session it goes on with only there. " +
+	"Fire it (its conversation stays in ~/.claude) and hire it again."
+
+// errT3NoOwnClaude is t3NoOwnClaude as the resume's error, which Hand back knows.
+var errT3NoOwnClaude = errors.New(t3NoOwnClaude)
+
+// t3StartFresh is what to do for a hire Hand back can't go on from its session for: fire it and hire it again.
+const t3StartFresh = " To start fresh, fire it and hire it again."
+
+// errT3HeldCall is a resume refused because its session stopped on a call held for an answer (resumeOwnHeld): handing
+// it back again finds the same call, so Hand back says to start fresh, and not to retry.
+var errT3HeldCall = errors.New(resumeOwnHeld + t3StartFresh)
+
+// t3LetGoWords are Hand back's words for hire h, let go from T3 Code but not resumed (t3LetGoUnresumed).
+func t3LetGoWords(h Hire) string {
+	return "T3 Code let go of " + calledHire(h) + ", but it wasn't resumed: " + t3NoOwnClaude
 }
 
 // t3OnDefaultAccount is whether session's transcript is the default account's: in ~/.claude/projects/<folder>/<id>.jsonl,
@@ -183,6 +245,10 @@ func t3CopyIn(from, to string) error {
 // ~/.claude/projects, for a hire with a Claude folder of its own, and only when the registry says Take over made it
 // (T3Copied). Where a transcript is never says so on its own: a desk given its own folder later (a restart that makes
 // it anew, SA-X14) while its session is still on ~/.claude must never have that transcript moved (RT126SAX9R2 F2).
+// So that copy can be taken away (t3DropCopy) only while the desk's own folder is there. With that folder gone, Hand
+// back lets the desk go (t3LetGoUnresumed), and its fire can't take the copy away: it stays in ~/.claude, on record,
+// and the fire's answer says so, with where (t3LetGoCopyKept). Only a Hand back once that folder is back takes it
+// away (RT126GMRES-AGENTMODER3 O3).
 func t3TakeOversCopy(h Hire, home string) string {
 	_, ok := deskOwnClaude(h.ID)
 	copied := filepath.Clean(h.T3Transcript)
@@ -423,11 +489,11 @@ func t3TakeOverSaid(h Hire, session t3Session, ways t3Handing) (thread, said str
 		return "", "", err
 	}
 	// From here it's on record as taken over: whatever stops part way is handed back, never lost.
-	h.T3Session, h.T3Transcript, h.T3Copied = session.ID, session.Transcript, false
+	h.T3Session, h.T3Transcript, h.T3Copied, h.T3LetGo = session.ID, session.Transcript, false, false
 	if !t3SaveTries(ways, func() error {
 		// It leaves its sandbox with its worktree (C6): untagged until Hand back resumes it in one.
 		return ways.Save(h.ID, func(r *Hire) {
-			r.T3Session, r.T3Transcript, r.T3Copied, r.Sandboxed = session.ID, session.Transcript, false, false
+			r.T3Session, r.T3Transcript, r.T3Copied, r.T3LetGo, r.Sandboxed = session.ID, session.Transcript, false, false, false
 		})
 	}) {
 		return "", "", t3Refused(http.StatusInternalServerError, t3UnsavedAfterStop(h))
@@ -553,6 +619,9 @@ func t3TakeOverSaid(h Hire, session t3Session, ways t3Handing) (thread, said str
 // when its fence couldn't be taken off, or a refusal. h has T3Session set.
 func t3HandBack(h Hire, ways t3Handing) (string, error) {
 	name := calledHire(h)
+	if t3LetGoUnresumed(h) {
+		return "", t3Refused(http.StatusConflict, t3LetGoWords(h))
+	}
 	// Its worktree as a start checks it, first, as Take over does: the fence is taken off and the session resumed at
 	// its path, so one moved or replaced since its hire is left as it is, and so is T3 Code's project for it, which
 	// you remove there. This also holds Take over's own undo (giveBack) when the tree turned during it.
@@ -567,6 +636,9 @@ func t3HandBack(h Hire, ways t3Handing) (string, error) {
 			" If T3 Code has a project \""+name+" · "+h.Branch+"\" for it, remove it there yourself.")
 	}
 	session := h.T3Session
+	// Nothing of T3 Code's on record already: an earlier Hand back may have resumed it, and Smolcorp restarted before
+	// that was saved. Its own Claude Code then holds the session, which the hard check below finds (O2's words).
+	resumedBefore := h.Engine == "" && h.T3Thread == ""
 	program := t3Program(ways.Machine)
 	if program == "" {
 		return "", t3Refused(http.StatusConflict, "Handing "+name+" back needs T3 Code's t3 command, to remove its project there, and it isn't there, so nothing was changed: in T3 Code, open Settings → About and install it, then hand back again.")
@@ -609,7 +681,12 @@ func t3HandBack(h Hire, ways t3Handing) (string, error) {
 	case !looked:
 		return "", t3Refused(http.StatusConflict, t3CantLook(name))
 	case len(still) > 0:
-		return "", t3Refused(http.StatusConflict, "A process still holds "+name+"'s session or works in its worktree ("+t3StillHeld(still, ways.Name)+"), so it wasn't resumed: two agents on one session lose turns silently. If that's yours, close it and hand back again.")
+		words := "A process still holds " + name + "'s session or works in its worktree (" + t3StillHeld(still, ways.Name) + "), so it wasn't resumed: two agents on one session lose turns silently. If that's yours, close it and hand back again."
+		if resumedBefore {
+			// RT126GMRES-AGENTMODER1 O2: its own fork can't be told from another holder once this run's note is gone.
+			words += " It may be " + name + " itself, resumed by an earlier Hand back whose last save was lost when Smolcorp restarted: then stop " + name + " (Open a window in Setup, type /exit there) and hand back again."
+		}
+		return "", t3Refused(http.StatusConflict, words)
 	case !t3Quiet(transcript, ways):
 		return "", t3Refused(http.StatusConflict, name+"'s session is still being written, or its file is gone, so it wasn't resumed.")
 	}
@@ -639,21 +716,43 @@ func t3HandBack(h Hire, ways t3Handing) (string, error) {
 	if ways.Save(h.ID, func(r *Hire) { r.Engine, r.T3Thread, r.T3Link, r.T3Floor, r.T3Desk = "", "", "", nil, nil }) != nil {
 		return "", t3Refused(http.StatusInternalServerError, joinNote("The registry couldn't be written, so "+name+" wasn't resumed.", said))
 	}
-	// 5. Its session resumed in its own tmux session, with its own settings file.
+	// 5. Its session resumed in its own tmux session, with its own settings file: from a checked copy, forked, so under
+	// a session of its own (t3ResumeInTmux), which a Hand back again finds as its own (t3AlreadyResumed).
 	resumed, err := ways.Resume(h, session)
+	if errors.Is(err, errT3NoOwnClaude) {
+		// Hired before SA-X8 and taken over before Take over refused such a desk: T3 Code has let go of it, and it is
+		// fired from here, its conversation left in ~/.claude. Its own mark says so (T3LetGo, t3LetGoUnresumed): handing
+		// it back again only says this again. Unsaved, the next Hand back comes here again. Its transcript is cleared,
+		// unless it is Take over's copy (a desk whose own folder went missing since), which stays on record in its own
+		// fields (T3Transcript, T3Copied) so it can still be taken away: by a Hand back once that folder is back, which
+		// then resumes it (RT126GMRES-AGENTMODER2 O3).
+		_ = t3SaveTries(ways, func() error {
+			return ways.Save(h.ID, func(r *Hire) {
+				r.T3LetGo = true
+				if !r.T3Copied {
+					r.T3Transcript = ""
+				}
+			})
+		})
+		return "", t3Refused(http.StatusConflict, joinNote(t3LetGoWords(h), note))
+	}
+	if errors.Is(err, errT3HeldCall) {
+		return "", t3Refused(http.StatusConflict, joinNote(name+"'s session is free, but it wasn't resumed: "+err.Error(), said))
+	}
 	if err != nil {
 		return "", t3Refused(http.StatusInternalServerError, joinNote(name+"'s session is free, but it couldn't be resumed: "+err.Error()+" Hand it back again to retry.", said))
 	}
+	t3HandedBack.note(h.ID, session)
 	// Its socket as tmux spells it, as the engine keeps it, in the same checked save.
 	if !t3SaveTries(ways, func() error {
 		return ways.Save(h.ID, func(r *Hire) {
-			r.T3Session, r.T3Transcript, r.T3Copied, r.State = "", "", false, "working"
+			r.T3Session, r.T3Transcript, r.T3Copied, r.T3LetGo, r.State = "", "", false, false, "working"
 			if resumed.Socket != "" {
 				// A new server, started by the tmux this system picks now (a sandboxed desk's, the bundled one, with its
 				// server's pid as the core checked it: SA-M6): its row says so.
 				r.TmuxSocket, r.TmuxProgram, r.TmuxServer, r.Sandboxed = resumed.Socket, resumed.Program, resumed.Server, resumed.Sandboxed
 				// Its new pane's process, the one this start made: what a respawn is told from (SA-M7).
-				r.TmuxPane, r.TmuxPaneStarted, r.Unguarded = resumed.Pane, resumed.PaneStarted, ""
+				r.TmuxPane, r.TmuxPaneStarted, r.TmuxPaneID, r.Unguarded = resumed.Pane, resumed.PaneStarted, resumed.PaneID, ""
 			}
 		})
 	}) {
@@ -661,9 +760,37 @@ func t3HandBack(h Hire, ways t3Handing) (string, error) {
 		// (handBackFromT3), as nothing else would: Fire waits for Hand back (RM5c N2). Take over's copy stays till then.
 		note = strings.TrimSpace(note + " " + t3ResumedUnsaved(name))
 	} else {
+		t3HandedBack.note(h.ID, "")
 		t3DropCopy(h, ways.Machine.Home)
 	}
 	return note, nil
+}
+
+// t3HandedBack are the hires Hand back resumed in this run whose registry still names the session handed over, by
+// hire: that session, which their fork goes on from under an id of its own (t3AlreadyResumed).
+var t3HandedBack = &t3Resumes{by: map[string]string{}}
+
+type t3Resumes struct {
+	mu sync.Mutex
+	by map[string]string
+}
+
+// note keeps session as the one hire id was resumed from; "" lets it go.
+func (r *t3Resumes) note(id, session string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if session == "" {
+		delete(r.by, id)
+	} else {
+		r.by[id] = session
+	}
+}
+
+// of is the session hire id was resumed from in this run, "" for none.
+func (r *t3Resumes) of(id string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.by[id]
 }
 
 // t3BeingTakenOver is a fire of hire h refused while it's being taken over in T3 Code.
@@ -676,9 +803,11 @@ func t3BeingTakenOver(h Hire) string {
 type t3Resumed struct {
 	Socket, Program string
 	Server          int
-	// Pane is the pid of the process tmux started for it, and PaneStarted when that started (processStartedAt).
+	// Pane is the pid of the process tmux started for it, and PaneStarted when that started (processStartedAt); PaneID
+	// its pane, as tmux named it.
 	Pane        int
 	PaneStarted int64
+	PaneID      string
 	// Sandboxed: resumed in its sandbox, as the engine's start would tag it (SA-X13).
 	Sandboxed bool
 }
@@ -885,17 +1014,29 @@ func (d *Deck) handBackFromT3(id string) (int, any) {
 		// its own tmux, so only the registry is behind. Nothing is stopped, removed or resumed.
 		// Its server came from the pick of that Hand back, so its row says today's, not the old stopped server's.
 		if ways.Save(hire.ID, func(r *Hire) {
-			r.T3Session, r.T3Transcript, r.T3Copied, r.State = "", "", false, "working"
+			r.T3Session, r.T3Transcript, r.T3Copied, r.T3LetGo, r.State = "", "", false, false, "working"
 			if deskSocketID(r.TmuxSocket, testCopyPort()) == "" { // a sandboxed desk keeps its bundled tmux (SA-M6)
 				r.TmuxProgram = recordableTmux(tmuxPath())
 			}
-			r.TmuxPane, r.TmuxPaneStarted = 0, 0 // that start's pane wasn't kept: none from before is compared with it
+			r.TmuxPane, r.TmuxPaneStarted, r.TmuxPaneID = 0, 0, "" // that start's pane wasn't kept: none from before is compared with it
 		}) != nil {
 			err = t3Refused(http.StatusInternalServerError, "The registry couldn't be written, so "+calledHire(hire)+" still shows as handed over.")
 		} else {
+			t3HandedBack.note(hire.ID, "")
 			t3DropCopy(hire, ways.Machine.Home) // the copy that Hand back kept, its last save not written (RT126SAX9 N5)
 		}
 	default:
+		// It goes on from its session only on a Claude Code that keeps a held call from running again (FXREALROWS):
+		// asked before T3 Code is told anything, so an older one leaves T3 Code holding the session, nothing stopped
+		// (RT126REALROWS O1). Here and not in t3HandBack, whose other caller, Take over's own undo, must still take
+		// T3 Code's project and fence away on any version: its resume then meets the same check (t3ResumeInTmux).
+		// When to hand it back again is the refusal's own: a Claude Code update, a Smolcorp one, or a version that can
+		// be read (RT126REALROWSR1 N1).
+		if refusal := claudeResumeVersionRefusal(); refusal != nil {
+			err = t3Refused(http.StatusConflict, refusal.Message+t3StartFresh+" Nothing was changed, so T3 Code still has "+
+				calledHire(hire)+"'s session: hand it back again once "+refusal.once+".")
+			break
+		}
 		note, err = t3HandBack(hire, ways)
 	}
 	t3Desk.Unlock()
@@ -913,9 +1054,11 @@ func (d *Deck) handBackFromT3(id string) (int, any) {
 
 // t3AlreadyResumed is whether hire h, on record as waiting for Hand back, was in fact resumed: nothing of T3 Code's
 // is on record (no engine, no thread), and the one session at its own tmux socket, as its hooks say, is the one
-// handed over. Then it's its own Claude Code that holds it, and Hand back has only the registry left to do.
+// handed over, or the fork a Hand back of this run resumed it as (t3HandedBack: a fork's id is its own, FXGMRES-
+// AGENTMODER1 N2). Then it's its own Claude Code that holds it, and Hand back has only the registry left to do.
 func t3AlreadyResumed(h Hire, live t3Session) bool {
-	return h.T3Session != "" && h.Engine == "" && h.T3Thread == "" && live.ID == h.T3Session
+	return h.T3Session != "" && h.Engine == "" && h.T3Thread == "" && live.ID != "" &&
+		(live.ID == h.T3Session || sameSession(h.T3Session)(t3HandedBack.of(h.ID)))
 }
 
 // t3Answer is a refusal as a route says it.

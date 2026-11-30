@@ -398,10 +398,11 @@ func t3FireTurnedWords(h Hire) string {
 
 // gmT3FireRefusal is the GM's fire of a hire in T3 Code, refused in the Mac's words (Deck.fire), or "" for any other hire.
 // A hire taken over whose worktree turned since its hire isn't refused: Hand back refuses it, so the fire is the way
-// out (fireEngineHireSaid, FXGMHIRENOGIT126R8).
+// out (fireEngineHireSaid, FXGMHIRENOGIT126R8). Nor is one Hand back let go from T3 Code but couldn't resume
+// (t3LetGoUnresumed): Hand back says to fire it.
 func gmT3FireRefusal(h Hire) string {
 	switch {
-	case h.T3Session != "" && hireTreeTurned(h):
+	case h.T3Session != "" && (hireTreeTurned(h) || t3LetGoUnresumed(h)):
 		return ""
 	case h.T3Session != "":
 		return t3FireTakenOver(h)

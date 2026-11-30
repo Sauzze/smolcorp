@@ -82,7 +82,7 @@ What Smolcorp sends and never sends, how it keeps strangers out, and using setup
   and every hire of Codex, Gemini CLI, OpenCode or Grok, gets no fence: see
   [who gets it, platform by platform](team.md#the-fence-and-who-gets-it). On
   a Mac with the sandbox on, 1.26.0 refuses those four agents' hires: they
-  come back in 1.26.1. Only
+  come back in a later release. Only
   you answer a permission prompt. A script an employee writes and runs can get
   past the fence, and everyone still runs as you.
 - **Use a network you trust.** The connection is plain HTTP on your local

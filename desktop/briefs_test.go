@@ -336,7 +336,7 @@ func TestAWaitingRoleHiredByTheGMHearsItsAnswersAsPartOfItsBrief(t *testing.T) {
 	library := briefLibrary{files: bundledBriefs()}
 	waits := map[string]string{"docs": "(ask in your terminal and wait)", "test-writer": "Ask the user in your terminal and wait",
 		"translator": "ask the user in your terminal and wait", "dependency-updater": "Ask the user in your terminal and wait",
-		"firefighter": "ask the user in your terminal, and wait"}
+		"firefighter": "ask the user in your terminal, and wait", "writer": "ask the user in your terminal and wait for their OK"}
 	for id, wait := range waits {
 		role := Role{ID: id, Name: id, Agent: "claude", Brief: &RoleBrief{Kind: "library", ID: id}}
 		made, err := makeBrief(briefRequest{role: role, library: library, folder: t.TempDir(), task: "Do the job.",

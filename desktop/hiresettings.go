@@ -103,6 +103,9 @@ type hireRefusal struct {
 	// keyTaken: a fire refused while the records' key can't be read, once the hire's session was ended and its send
 	// key taken away for the run (heldFire).
 	keyTaken bool
+	// once: for a refusal of the installed Claude Code (claudeResumeVersionRefusal), what has to happen before asking
+	// again will work, as the end of « …again once Claude Code is updated ».
+	once string
 }
 
 func (r *hireRefusal) Error() string { return r.Message }

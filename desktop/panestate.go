@@ -114,6 +114,23 @@ func paneIsRule(line string) bool {
 	return true
 }
 
+// paneIsAgentRule: the top rule of the box of a Claude Code that runs as an
+// agent (--agent), which draws the agent's name in it near the right:
+// "──…── smolcorp-gm:general-manager ─" (2.1.332, FXGMPANE). Only a hired
+// GM's own agent, gmAgentSetting, is known; a rule naming anything else is no
+// rule. A run of at least 20 ─, one space, the name, one space, then ─ alone.
+// The head's 20 ─ is the floor a plain rule has (paneIsRule), so a named rule
+// is never taken from less of a rule than a desk's: with the 27-rune name, a
+// GM's pane under 50 columns reads as one that can't be told (the fire
+// refuses, the drop sees no box). That is the safe side; no capture shows what
+// Claude Code draws there.
+func paneIsAgentRule(line string) bool {
+	head, tail, ok := strings.Cut(paneTrim(line), " "+gmAgentSetting+" ")
+	// tail != "" is a guard: the line is trimmed, so a tail found is never
+	// empty, but a rule with nothing after the name would then pass for one.
+	return ok && len([]rune(head)) >= 20 && strings.Trim(head, "─") == "" && tail != "" && strings.Trim(tail, "─") == ""
+}
+
 // paneAfterSelector: what follows Claude Code's "❯" selector, and whether
 // the line starts with one.
 func paneAfterSelector(line string) (string, bool) {
@@ -145,11 +162,18 @@ func paneBottomOf(capture string) paneBottom {
 	for len(lines) > 0 && paneBlank(lines[len(lines)-1]) {
 		lines = lines[:len(lines)-1]
 	}
+	// The box's top rule may carry a hired GM's agent name (paneIsAgentRule);
+	// its bottom rule never does. So the bottom rule is the last plain one, and
+	// the top the last rule above it, plain or named: a window with no named
+	// rule reads as it always did.
 	var rules []int
 	for i, l := range lines {
-		if paneIsRule(l) {
+		if paneIsRule(l) || paneIsAgentRule(l) {
 			rules = append(rules, i)
 		}
+	}
+	for len(rules) > 0 && !paneIsRule(lines[rules[len(rules)-1]]) {
+		rules = rules[:len(rules)-1]
 	}
 	if len(rules) >= 2 {
 		upper, lower := rules[len(rules)-2], rules[len(rules)-1]

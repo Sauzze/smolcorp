@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -117,6 +118,30 @@ func officeByHand(base string) string {
 	return "To open it by hand, go to: " + base + "/office\nIt may ask you to pair this browser first."
 }
 
+// instanceNotAsked is what the second one says when it sent the Smolcorp on its port nothing, as this run may not send
+// there (sendRefusal): that Smolcorp didn't prove it is the office of this folder, or this folder's record says it is
+// another port's. Said with why, never the plain "already running", which would hide it (FXRAISEPROOF).
+const instanceNotAsked = "Smolcorp is already running, but this copy sent nothing to the Smolcorp on port %d, so it didn't ask it to show the office: %s"
+
+// notAskedMessage is instanceNotAsked for port, with why as a sentence.
+func notAskedMessage(port int, why string) string {
+	why = strings.TrimSpace(why)
+	if !strings.HasSuffix(why, ".") {
+		why += "."
+	}
+	return fmt.Sprintf(instanceNotAsked, port, why)
+}
+
+// keptElsewhereMessage is what the second one says, aimed at port, when its folder's record names the office on
+// another port (other): there is the Smolcorp that keeps this folder, which this copy sent nothing to either. Never
+// "the Smolcorp on port", nor "start Smolcorp on port" (one started so meets the same running office and says this
+// again): where that office is, and how to reach it (FXRAISEPROOFR1 N2).
+func keptElsewhereMessage(port, other int) string {
+	return fmt.Sprintf("Smolcorp is already running, but not on port %d: the Smolcorp that keeps this folder is the one on port %d, "+
+		"so this copy sent nothing and is closing. Look for its icon by the clock, or among the hidden icons, or set SMOLCORP_PORT=%d to reach it.",
+		port, other, other)
+}
+
 // stopHint says, on Linux, how to stop the running copy (see quit.go).
 var stopHint = func() string {
 	if runtime.GOOS == "linux" {
@@ -129,9 +154,24 @@ var stopHint = func() string {
 // office. Whatever happens it returns the exit code the second instance ends
 // with: 0 when the office is coming, 1 when no browser could open it (the
 // message and the plain address are printed all the same, and Smolcorp is
-// running either way) or, under the Mac app, its office window didn't open.
+// running either way), under the Mac app, its office window didn't open, or
+// this copy sent nothing because it may not send to that port (why is said;
+// when this folder's office is on another port, that port is).
 func handOverToRunning(quiet bool) int {
-	if answered, failure, window := askRunningToShowOffice(Port); answered {
+	answered, failure, window, refused := askRunningToShowOffice(Port)
+	if refused != nil {
+		message := notAskedMessage(Port, refused.Error())
+		var kept keptOnAnotherPort
+		if errors.As(refused, &kept) {
+			message = keptElsewhereMessage(Port, kept.port)
+		}
+		fmt.Fprintln(os.Stderr, message+stopHint)
+		if !quiet {
+			notifyUser(message)
+		}
+		return 1
+	}
+	if answered {
 		if failure == "" {
 			fmt.Fprintln(os.Stderr, instanceRaised+stopHint)
 			return 0
@@ -153,29 +193,42 @@ func handOverToRunning(quiet bool) int {
 	return 0
 }
 
+// raiseTransport is what the raise goes over where no proof is asked (the office's own port, a test copy's): nil, Go's
+// own. A variable, so a row sees every address the second start reaches, and lets it reach no other.
+var raiseTransport http.RoundTripper
+
 // askRunningToShowOffice reports whether the running Smolcorp answered, and, if
 // it couldn't open the office, why, and whether it was the Mac app's office
 // window that didn't open (window) rather than a browser. A Smolcorp from before
-// this route existed answers 404 or 401, which is no answer.
-func askRunningToShowOffice(port int) (answered bool, failure string, window bool) {
-	key, err := os.ReadFile(hookKeyFile)
-	if err != nil {
-		return false, "", false
+// this route existed answers 404 or 401, which is no answer, as is a port where
+// nothing listens. When this run may not send to port at all (sendRefusal: no
+// proof, another port's record, a key that isn't the folder's own file),
+// nothing is sent, answered is false and refused is why.
+func askRunningToShowOffice(port int) (answered bool, failure string, window bool, refused error) {
+	var refusal sendRefusal
+	key, err := officeKey(hookKeyFile, port)
+	if errors.As(err, &refusal) {
+		return false, "", false, refusal
+	} else if err != nil {
+		return false, "", false, nil
 	}
 	request, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d%s", port, raisePath), nil)
 	if err != nil {
-		return false, "", false
+		return false, "", false, nil
 	}
-	request.Header.Set(hookKeyHeader, strings.TrimSpace(string(key)))
-	client := http.Client{Timeout: 3 * time.Second}
+	request.Header.Set(hookKeyHeader, key)
+	// Over a connection that proves itself first, to an office on a port of its own (officeClient).
+	client := officeClient(port, &http.Client{Timeout: 3 * time.Second, Transport: raiseTransport})
 	response, err := client.Do(request)
-	if err != nil {
-		return false, "", false
+	if errors.As(err, &refusal) {
+		return false, "", false, refusal
+	} else if err != nil {
+		return false, "", false, nil
 	}
 	defer response.Body.Close()
 	switch response.StatusCode {
 	case http.StatusNoContent:
-		return true, "", false
+		return true, "", false, nil
 	case http.StatusBadGateway:
 		text, _ := io.ReadAll(io.LimitReader(response.Body, 512))
 		said := strings.TrimSpace(string(text))
@@ -184,13 +237,13 @@ func askRunningToShowOffice(port int) (answered bool, failure string, window boo
 			if failure == "" {
 				failure = "the office window could not be opened"
 			}
-			return true, failure, true
+			return true, failure, true, nil
 		}
 		failure = strings.TrimSpace(strings.TrimPrefix(said, raiseBrowserFailed))
 		if failure == "" {
 			failure = "the browser could not be started"
 		}
-		return true, failure, false
+		return true, failure, false, nil
 	}
-	return false, "", false
+	return false, "", false, nil
 }

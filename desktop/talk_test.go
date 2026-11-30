@@ -108,6 +108,8 @@ func TestOnlyTheOfficesOwnWindowReadsTheTalkCard(t *testing.T) {
 			"a phone":                           {target: "&t=" + phone, from: aPhone, host: deckOnWiFi},
 			"a phone on this computer":          {target: "&t=" + phone, host: "localhost:7710"},
 			"a device named as Windows' window": {target: "&t=" + namedLikeIt, host: "localhost:7710"},
+			// Signed with it, as a phone on the Wi-Fi signs: refused as a phone is, before its body (FXSIGNEDBODY).
+			"the window's key, from another computer": {target: "&t=" + window, from: aPhone, host: deckOnWiFi},
 		} {
 			got := ask(c)
 			if got.Code != http.StatusForbidden || strings.TrimSpace(got.Body.String()) != "The talk bubble shows only in the office's window on your computer." {
@@ -124,17 +126,16 @@ func TestOnlyTheOfficesOwnWindowReadsTheTalkCard(t *testing.T) {
 			}
 		}
 		for name, c := range map[string]call{
-			"no key":                                  {},
-			"the GM's token":                          {headers: map[string]string{gmTokenHeader: gmToken}},
-			"a hire's key":                            {headers: map[string]string{hireKeyHeader: hireKey}},
-			"the setup key":                           {headers: map[string]string{setupKeyHeader: setupKey}},
-			"the setup cookie":                        {headers: map[string]string{"Cookie": setupCookie() + "=" + cookie}},
-			"the hook's key":                          {headers: map[string]string{hookKeyHeader: hookKey}},
-			"the GM's token + t=":                     {target: "&t=" + gmToken, headers: map[string]string{gmTokenHeader: gmToken}},
-			"a hire's key as t=":                      {target: "&t=" + hireKey},
-			"the setup key as t=":                     {target: "&t=" + setupKey},
-			"the window's key, proxied":               {target: "&t=" + window, headers: map[string]string{"X-Forwarded-For": "100.64.0.7"}},
-			"the window's key, from another computer": {target: "&t=" + window, from: aPhone, host: deckOnWiFi},
+			"no key":                    {},
+			"the GM's token":            {headers: map[string]string{gmTokenHeader: gmToken}},
+			"a hire's key":              {headers: map[string]string{hireKeyHeader: hireKey}},
+			"the setup key":             {headers: map[string]string{setupKeyHeader: setupKey}},
+			"the setup cookie":          {headers: map[string]string{"Cookie": setupCookie() + "=" + cookie}},
+			"the hook's key":            {headers: map[string]string{hookKeyHeader: hookKey}},
+			"the GM's token + t=":       {target: "&t=" + gmToken, headers: map[string]string{gmTokenHeader: gmToken}},
+			"a hire's key as t=":        {target: "&t=" + hireKey},
+			"the setup key as t=":       {target: "&t=" + setupKey},
+			"the window's key, proxied": {target: "&t=" + window, headers: map[string]string{"X-Forwarded-For": "100.64.0.7"}},
 			"the window's key, by a name that isn't this computer's": {target: "&t=" + window, host: "my-mac.tail1234.ts.net"},
 		} {
 			if got := ask(c); got.Code != http.StatusUnauthorized {

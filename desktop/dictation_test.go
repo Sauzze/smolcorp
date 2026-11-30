@@ -415,8 +415,9 @@ func TestTalkListenIsTheWindowsAlone(t *testing.T) {
 	if got := listenAsk(t, d, start, phone, deckOnWiFi, aPhone); got.Code != http.StatusForbidden || got.Body.String() != talkRefusal(d) {
 		t.Errorf("a phone's key: %d %q", got.Code, got.Body)
 	}
-	if got := listenAsk(t, d, start, window, deckOnWiFi, aPhone); got.Code != http.StatusUnauthorized {
-		t.Errorf("the window's key from another device: %d", got.Code)
+	// Signed with it, as a phone on the Wi-Fi signs: refused as a phone is, before its body (FXSIGNEDBODY).
+	if got := listenAsk(t, d, start, window, deckOnWiFi, aPhone); got.Code != http.StatusForbidden || got.Body.String() != talkRefusal(d) {
+		t.Errorf("the window's key from another device: %d %q", got.Code, got.Body)
 	}
 	proxied := serve(t, d, call{method: "POST", target: "/talk/listen?" + start + "&t=" + window, host: "localhost:7710", from: thisComputer,
 		headers: map[string]string{"X-Forwarded-For": "100.64.0.9"}})

@@ -3,6 +3,7 @@ package desktop
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -24,7 +25,8 @@ import (
 // and two quick notches arrive in the order they were turned.
 type Deck struct {
 	mu sync.Mutex
-	// Held through Start here's GM hire (server.go), never with mu: one at a time.
+	// Held through Start here's GM hire (server.go), never with mu: one at a time. Make this my hired General Manager
+	// holds it until "by hand" is off, and a GM login's Allow while it is held is refused (gmadopt.go).
 	gmHiring sync.Mutex
 	access   *Access
 	gmToken  string // the GM's token made in this run, in memory; a GM started by hand asks for it (terminalask.go)
@@ -34,6 +36,8 @@ type Deck struct {
 	grants     *grantStore    // the owner's asks and grants (grants.go): its own lock, never mu
 	gmKept     *gmTokenKeeper // where the token is kept between runs: the Keychain, a secret store or a file (gmtokenstore.go)
 	gmHand     gmByHandState
+	// gmAdopt is what Make this my hired General Manager's last click left (gmadopt.go).
+	gmAdopt gmAdoptState
 	// What terminals ask for, waiting for the owner's answer in Smolcorp's window (terminalask.go): its own lock.
 	asks terminalAsks
 	// setupAsks are the setup pages' asks for the owner's tap on the phone, off a Mac (setupask.go).
@@ -54,6 +58,12 @@ type Deck struct {
 	cloud     *cloudDesks
 	streams   map[*eventStream]string // each open stream, with the phone that opened it
 	launchers map[string]*launcherTab
+	// runTemps is what the core knows of the temp folders of sessions started with `smolcorp run` (runtemp.go).
+	runTemps runTempBook
+	// hookDrops is each desk's hook's dropped events, by reason, as its notes said (hookdrop.go): in memory, under mu.
+	hookDrops map[string]map[string]*hookDropCount
+	// hookDropSeq counts the notes counted, under mu: which desk was heard from longest ago (makeHookDropRoom).
+	hookDropSeq uint64
 	// ACP desks (acpdesk.go), by their own acp: tab name: their Tabs are found here (acptab.go).
 	acpDesks map[string]*acpDesk
 	// Each other Mac's open feed, with that Mac's id (peers_mac_events.go): apart from streams, as it's sent the feed,
@@ -67,6 +77,8 @@ type Deck struct {
 	// What a launcher said of the phone's text it was asked to paste, by the same key, only while that paste
 	// waits for it: see pasteIntoLauncher.
 	lookPasted map[string]string
+	// lookBoxes: what each of those answers said of the agent's box (launcherBox).
+	lookBoxes map[string]boxRead
 	// The key each session was given, so it keeps it.
 	keyOf map[string]int
 	// The sessions hired at a desk the owner chose: with Auto they keep it,
@@ -98,9 +110,24 @@ type Deck struct {
 	lastPeek, lastChoiceLook map[string]time.Time
 	// The hire queue and the plan it hires from (hirequeue.go, hireplan.go).
 	hq *hireQueue
-	// The desks with a photo kept for them (photo.go), by session id: each one's photo folder, a random name that only
-	// the deck knows, so their photos go as they end.
-	photoDesks map[string]string
+	// The images staged for desks (photostage.go), by their id, and those given to desks, kept on record until they
+	// go: each in a folder whose random name only the deck knows, or in a desk's inbox.
+	staged    map[string]*stagedPhoto
+	photoSent []sentPhoto
+	// The sessions whose Claude Code didn't keep their last image in their own folder, sent no more (phototakers.go).
+	photoElsewhere map[string]bool
+	// Each desk's own `photo` for the phone's entry, by session id, as last worked out with the lock let go, and the
+	// kick that asks for a round of it (photoentry.go).
+	photoEntries map[string]deskPhoto
+	photoKick    chan struct{}
+	// The desks a message with images is being sent to, by their tab (photosend.go): nothing else types into them
+	// meanwhile.
+	sending map[string]*sendingMark
+	// The hires mail is being typed into, or a fire is ending, each claim its own with the words a send is refused
+	// with (claimDesk): no send with images starts at their desks.
+	deskClaims map[*Hire]string
+	// The desks a send with images left their box held, by their tab (photolate.go): every way in reads it first.
+	boxHeld map[string]*lateMark
 	// The hires whose launcher hasn't connected yet, by their token, and
 	// when the last hire was made: see hire.go.
 	hires    map[string]*pendingHire
@@ -117,6 +144,9 @@ type Deck struct {
 	// the owner's or Setup's (FXCOREWORKTREES126, item 5): one GM hire at a time, each within gmHireDeadline.
 	gmAskedHiring bool
 	gmLastHire    time.Time
+	// gmResumeReadAt is when the GM's hire last read one of the owner's conversations to ask about it (gmHireResume):
+	// one read per resumeReadSpacing, before any is made (RT126GMRES-R6A O4).
+	gmResumeReadAt time.Time
 	// The engine's stand-ins, for the tests, and the hires it is still watching: see hireengine.go.
 	engine engineOptions
 	// The same for the launcher's way (hirelauncher.go).
@@ -134,6 +164,8 @@ type Deck struct {
 	// The sessions on tabs only the Mac app drives whose agent it last said had left them, by id, to that tab: gone
 	// at a second look in a row.
 	agentLeft map[string]string
+	// The tmux tabs whose pane its tmux last said had gone: dropped at a second look in a row (FXDESKPRUNE).
+	paneLeft map[string]bool
 	// Whether music is playing, for the office's jukebox, when it can be told.
 	playing *bool
 	// This computer's output volume, for the jukebox's volume bar, nil where
@@ -231,7 +263,7 @@ func NewDeck() *Deck {
 		streams: map[*eventStream]string{}, launchers: map[string]*launcherTab{}, acpDesks: map[string]*acpDesk{},
 		keyOf: map[string]int{}, floorOf: map[string]int{}, seatOf: map[string]Seat{}, lastReturn: map[string]time.Time{}, voiceNotes: map[string]voiceNote{}, lastPeek: map[string]time.Time{}, lastChoiceLook: map[string]time.Time{}, hires: map[string]*pendingHire{}, sessionsFile: sessionsFile, work: make(chan func(), 64), OnChange: func() {},
 		webhookSends: make(chan func(), webhookQueue), events: newEventLog(supportDir, eventsFileMost),
-		rounds: deckRounds{stopped: make(chan struct{})},
+		rounds: deckRounds{stopped: make(chan struct{})}, photoKick: make(chan struct{}, 1),
 		// The Mac app it runs under, or none, taken now: the deck reads only its own (hostsetup.go).
 		mac: macState{host: host},
 	}
@@ -340,6 +372,15 @@ func NewDeck() *Deck {
 	// past their time as they come.
 	// While photos are off (dormant.go), only the first: what an earlier run left is still deleted, and no sweep starts.
 	clearPhotos(supportDir)
+	// The own temp folders of desks that are gone (desktemp.go), now, before any desk can start.
+	if deskTempsSwept {
+		sweepDeskTemps(supportDir)
+	}
+	// The temp folders of sessions started with `smolcorp run` (runtemp.go) whose launcher is gone, as they come.
+	d.runTemps.started = time.Now()
+	if runTempsSwept {
+		d.rounds.every(runTempSweepEvery, func() { d.sweepRunTempsAt(time.Now()) })
+	}
 	if photoOn {
 		d.rounds.every(photoSweepEvery, d.sweepPhotos)
 	}
@@ -376,6 +417,10 @@ func NewDeck() *Deck {
 	// Not while the night shift is off (dormant.go).
 	if nightShiftStarts && nightShiftOn {
 		d.startNight()
+	}
+	// Each desk's `photo` for the phone's entry, worked out off the deck's lock (photoentry.go): not while photos are off.
+	if photoOn && photoEntriesFollowed {
+		d.rounds.run(d.followPhotoEntries)
 	}
 	return d
 }
@@ -557,6 +602,25 @@ func (d *Deck) ingestAs(desks hookDesks, desk string, event map[string]any, repo
 	if id, _ := canonical["session_id"].(string); strings.HasPrefix(id, acpDeskPrefix) || strings.HasPrefix(tab, acpDeskPrefix) {
 		return true
 	}
+	// What a desk's own key says of its conversations goes in its row once the lock is let go, and so does what is
+	// heard on an office hire's window, whichever key sent it (hiresessions.go).
+	var note *deskSessionNote
+	var heard *heardNote
+	defer func() {
+		if note != nil {
+			noteDeskSession(*note)
+		}
+		if heard != nil {
+			noteHeardSession(*heard)
+		}
+	}()
+	// A resumed start's folder, as the desk names it, is resolved before the lock is taken (hiresessions.go).
+	kind, _ := canonical["hook_event_name"].(string)
+	cwd, _ := canonical["cwd"].(string)
+	place := ""
+	if desk != "" {
+		place = resumeStarts.placeFor(desk, kind, cwd)
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	desks.launchers, desks.ownLaunchers = d.launcherHires(), d.launcherHookHashes()
@@ -577,26 +641,45 @@ func (d *Deck) ingestAs(desks hookDesks, desk string, event map[string]any, repo
 	}
 	// A hire in T3 Code's own Claude Code, heard through your hooks: never a desk, nor anyone else's. Its events
 	// are kept in the event log, as any session's the deck has no desk for.
-	if d.isT3HiresOwn(canonical, startedIn) {
+	// Its conversation is kept in that hire's row all the same.
+	if hire := d.t3HireOwning(canonical, startedIn); hire != "" {
+		path, _ := canonical["transcript_path"].(string)
+		heard = &heardNote{Row: hire, By: "t3:" + hire, ID: id, Account: path != "" && d.transcriptKnown(desk, path), Path: path}
 		d.logEvent(canonical, agent, at)
 		return true
 	}
+	byFolder := false
 	if tab == "" {
 		// A launcher found by folder is a tab like any other: a desk's is its own key's alone.
 		if tab = d.launcherFor(canonical, agent); tab != "" && !desks.allows(desk, tab, nil) {
 			return false
 		}
+		byFolder = tab != ""
 	}
 	// A transcript is taken by its place only (N2, hirefile.go): one named anywhere else is never read.
 	// A desk with its own Claude folder (SA-X8) is taken there alone, by the key it speaks with. The owner's own
 	// session on a Claude folder setup hasn't confirmed is still refused, and its card says so (PLAINENV1).
-	named, unconfirmed := "", false
+	named, unconfirmed, known := "", false, false
 	if path, _ := canonical["transcript_path"].(string); path != "" {
 		named = path
-		if !d.transcriptKnown(desk, path) {
+		if known = d.transcriptKnown(desk, path); !known {
 			unconfirmed = desk == "" && unconfirmedClaudeFolder(path)
 			delete(canonical, "transcript_path")
 		}
+	}
+	// A desk's own key: a resumed start's first SessionStart is checked before its session is taken in, and the ids it
+	// names are kept in its row, its last session from its own Claude folder alone (a launcher's key names no row).
+	hasOwn := false
+	if desk != "" {
+		_, hasOwn = deskOwnClaude(desk)
+		resumeStarts.heardAt(desk, kind, id, cwd, place, known && hasOwn)
+		note = &deskSessionNote{Desk: desk, ID: id, Own: known && hasOwn, Account: known && !hasOwn, Start: kind == "SessionStart", Path: named}
+	}
+	// On an office hire's window, its launcher's key (sandboxed) or your hooks (the sandbox off): no row of the key's.
+	// Never a Claude Code session put on a window by its folder alone: Claude Code's hooks name their tab, so one
+	// that doesn't is likely yours (RT126GMRES-R1BR1 O2′); only Codex's and Gemini CLI's can't.
+	if !byFolder || agent != Claude {
+		heard = d.heardOnHiresWindow(desk, tab, id, known && !hasOwn, named)
 	}
 	changed := d.sessions.Apply(canonical, agent, tab, startedIn, at)
 	// A launcher's own key (a sandboxed plain hire's relay) isn't kept as the desk that reported: it has no row in the
@@ -610,8 +693,6 @@ func (d *Deck) ingestAs(desks hookDesks, desk string, event map[string]any, repo
 	d.logEvent(canonical, agent, at)
 	// A prompt of the GM's session: the owner's words where the core didn't type them (ownerwords.go). Never logged.
 	d.heardInTerminal(canonical)
-	// A photo its desk has just read goes at once (photo.go).
-	d.notePhotoRead(canonical)
 	if pid > 0 || parent != "" {
 		if session := d.sessions.Get(id); session != nil {
 			if pid > 0 {
@@ -696,6 +777,7 @@ func (d *Deck) launcherFor(event map[string]any, agent Agent) string {
 func (d *Deck) changed() {
 	d.applyQueuedEffort()
 	d.forgetEndedPhotos()
+	d.photoDesksMoved()
 	d.keepT3Seats()
 	state := d.snapshot()
 	for stream := range d.streams {
@@ -1056,6 +1138,8 @@ func (d *Deck) sessionEntry(s *Session) map[string]any {
 		// How its last dictation went, for a moment (hostdictation.go): none where nothing dictates.
 		"voiceNote": d.voiceNoteOf(s.ID),
 	}
+	// Whether it takes images, for the phone's 📷: as last worked out off the lock, never asked here (photoentry.go).
+	d.addPhotoEntry(entry, s.ID)
 	d.addMacControls(entry, s)
 	return entry
 }
@@ -1411,6 +1495,10 @@ func (d *Deck) launcherConnected(id string, agent Agent, folder, role, hire stri
 		tab.desk, tab.floor, tab.hireID, tab.hired = d.hiredPending(hire)
 		// Made while the sandbox was off: tagged No sandbox for as long as it runs, whatever the switch says later.
 		tab.sandboxOff = tab.hired && pending != nil && pending.sandboxOff
+		// Its own desk's folder, from its hire alone (photostage.go): never from the folder it runs in.
+		if tab.hired && pending != nil {
+			tab.ownDesk, tab.ownConfig = pending.ownDesk, pending.ownConfig
+		}
 	}
 	// A plain hire's launcher (plainhireend.go): by its token, or, connected again without it, by its worktree.
 	if tab.hired && plainDesk != "" {
@@ -1436,6 +1524,10 @@ func (d *Deck) launcherGone(id string, tab *launcherTab) {
 	close(tab.gone) // a look still waiting on it stops waiting
 	if tab.plainDesk != "" {
 		d.plainHireLeft(tab.plainDesk) // its hire is ended once no window of it connects again
+	}
+	// A session's own temp folder goes once its launcher hasn't come back within runTempGrace (runtemp.go).
+	if d.runTemps.noteEnded(id, time.Now()) {
+		d.rounds.after(runTempGrace+time.Second, func() { d.sweepRunTempsAt(time.Now()) })
 	}
 	if d.sessions.Prune(func(name string) bool { return name != "launcher:"+id }, nowMillis()) {
 		d.changed()
@@ -1486,18 +1578,32 @@ func (d *Deck) pruneClosedTabs() {
 	d.mu.Unlock()
 	d.pruneAgentsLeft(h, ids, appTabs, agents)
 
-	gone := map[string]bool{}
+	// A pane is gone when its tmux says so at two looks in a row, as the Mac tabs need, and, for a desk's start pane,
+	// once its own agent has ended too (deskPaneRuns): a tmux that fails once under heavy load drops nothing
+	// (FXDESKPRUNE). A guard's refusal says nothing of the pane: only a desk's agent can tell then (R1 O2).
+	left, said := map[string]bool{}, map[string]string{}
 	for name, pane := range panes {
-		if !pane.alive() {
-			gone[name] = true
+		var why string
+		up := pane.alive(&why)
+		if up && why == "" {
+			continue
 		}
-	}
-	if len(gone) == 0 {
-		return
+		if runs, known := deskPaneRuns(pane.socket, pane.id); runs || up && !known {
+			continue
+		}
+		left[name], said[name] = true, why
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.sessions.Prune(func(name string) bool { return !gone[name] }, nowMillis()) {
+	gone := map[string]bool{}
+	for name := range left {
+		if d.paneLeft[name] {
+			gone[name] = true
+			log.Printf("tmux: pane %s on %s is gone at two looks in a row (%s): its session is dropped.", panes[name].id, panes[name].socket, said[name])
+		}
+	}
+	d.paneLeft = left
+	if len(gone) > 0 && d.sessions.Prune(func(name string) bool { return !gone[name] }, nowMillis()) {
 		d.changed()
 	}
 }
@@ -1549,6 +1655,28 @@ func (d *Deck) pruneGoneAgents() {
 // inTab runs op on the session's tab, on the key worker, and waits for it.
 // A tab you have been shown counts as seen. Called without the lock.
 func (d *Deck) inTab(name string, op func(Tab) error) (int, string) {
+	return d.inTabAs(nil, name, op)
+}
+
+// inTabAs is inTab for the send that holds mark, nil for none: while a message with images is being sent to the tab,
+// only that send's own work goes into it, and everything else is refused (§5.4 step 1). Asked on the key worker, just
+// before op: a send takes its desk before its first job there, so no other job runs between its look and its paste.
+func (d *Deck) inTabAs(mark *sendingMark, name string, op func(Tab) error) (int, string) {
+	return d.inTabPast(mark, name, boxPass{}, op)
+}
+
+// inTabInto is inTab for a way that types or presses into the desk's box: past its late mark first, if it has one
+// (boxFirst, photolate.go), and refused on the key worker if a send left it one since.
+func (d *Deck) inTabInto(name string, op func(Tab) error) (int, string) {
+	late, status, why := d.boxFirst(nil, name)
+	if status != 0 {
+		return status, why
+	}
+	return d.inTabPast(nil, name, boxPass{minds: true, late: late}, op)
+}
+
+// inTabPast is inTabAs for a job let past as pass says.
+func (d *Deck) inTabPast(mark *sendingMark, name string, pass boxPass, op func(Tab) error) (int, string) {
 	// On a test copy, nothing in a tab that isn't its own (RWTC N1): each way in says so first, and this keeps any other out.
 	if why := testCopyKeepsTab(name); why != "" {
 		return http.StatusConflict, why
@@ -1560,9 +1688,23 @@ func (d *Deck) inTab(name string, op func(Tab) error) (int, string) {
 		return http.StatusNotFound, "Tab not found"
 	}
 	result := make(chan error, 1)
-	d.work <- func() { result <- op(tab) }
+	d.work <- func() {
+		if !d.typesInto(mark, name) {
+			result <- errStillSending
+			return
+		}
+		if pass.minds && d.lateHeld(name) != pass.late {
+			result <- errBoxLateHeld
+			return
+		}
+		result <- op(tab)
+	}
 	var refusal acpRefusal
 	switch err := <-result; {
+	case errors.Is(err, errStillSending):
+		return http.StatusConflict, photoStillSending
+	case errors.Is(err, errBoxLateHeld):
+		return http.StatusConflict, photoLateOpening
 	case errors.Is(err, errAgentGone):
 		d.mu.Lock()
 		if d.sessions.Prune(func(tab string) bool { return tab != name }, nowMillis()) {
@@ -1579,6 +1721,8 @@ func (d *Deck) inTab(name string, op func(Tab) error) (int, string) {
 		return http.StatusNotFound, "This terminal can't do that"
 	case errors.Is(err, errNotStopped):
 		return http.StatusConflict, "Couldn't stop the agent, so its tab is left open."
+	case errors.Is(err, errDeskBehind):
+		return http.StatusConflict, deskNotInFront
 	case errors.Is(err, errAgentBehind):
 		return http.StatusConflict, notFrontFg
 	case errors.As(err, &refusal):
@@ -1612,13 +1756,24 @@ var errAgentGone = errors.New("the agent no longer runs in its pane")
 // toAgent runs op on the session's tab once its agent is known to run there
 // still. An agent that ended without saying so, crashed or killed, leaves its
 // pane to the shell, where its keys would land and a button's text would run
-// as a command: its session goes instead. Launchers end with their agent,
-// so only panes are asked.
+// as a command: its session goes instead, unless it's a desk's start pane whose own process still runs (agentAway:
+// refused, and kept for the prune to tell). Launchers end with their agent,
+// so only panes are asked. It types or presses into the desk's box: past its
+// late mark (inTabInto), unless it is Interrupt or Reject (stopTo).
 func (d *Deck) toAgent(name string, agent Agent, op func(Tab) error) (int, string) {
-	return d.inTab(name, func(t Tab) error {
+	return d.toAgentPast(name, agent, true, op)
+}
+
+// toAgentPast is toAgent, past the desk's late mark if minds.
+func (d *Deck) toAgentPast(name string, agent Agent, minds bool, op func(Tab) error) (int, string) {
+	into := d.inTab
+	if minds {
+		into = d.inTabInto
+	}
+	return into(name, func(t Tab) error {
 		if pane, ok := paneOf(t); ok {
-			if running, known := pane.runs(agent); known && !running {
-				return errAgentGone
+			if err := pane.agentAway(agent); err != nil {
+				return err
 			}
 		}
 		return op(t)
@@ -1636,6 +1791,15 @@ func (d *Deck) typeInto(name string, t Tab, text string) error {
 // pressTo presses keystroke for agent, in its tab: see toAgent.
 func (d *Deck) pressTo(name string, agent Agent, keystroke Keystroke) (int, string) {
 	return d.toAgent(name, agent, func(t Tab) error { return t.Press(keystroke) })
+}
+
+// stopTo presses Interrupt or Reject for agent, in its tab: a send with images there is stopped first and waited for
+// (stopSending), and the key goes past the desk's late mark: no text and no Return go into its box (§5.4 steps 1, 7).
+func (d *Deck) stopTo(name string, agent Agent, keystroke Keystroke) (int, string) {
+	if !d.stopSending(name) {
+		return http.StatusConflict, photoStillSending
+	}
+	return d.toAgentPast(name, agent, false, func(t Tab) error { return t.Press(keystroke) })
 }
 
 // swapKeys swaps two keys' projects, for a person carried from one desk to
@@ -1871,7 +2035,7 @@ func (d *Deck) PerformFrom(phone, action, id string, query url.Values) (int, str
 		if action == "esc" {
 			key = agent.Interrupt()
 		}
-		status, message := d.pressTo(tab, agent, key)
+		status, message := d.stopTo(tab, agent, key)
 		if asking && status < http.StatusBadRequest {
 			d.mu.Lock()
 			if d.sessions.StoppedAsking(id, nowMillis()) {
@@ -2027,7 +2191,8 @@ func (d *Deck) pressMic(tab string) (int, string) {
 	}
 	d.micPress = &micPress{tab: tab, at: time.Now()}
 	d.mu.Unlock()
-	status, message := d.press(tab, press(Space))
+	// Its Space goes into the box: past its late mark. The release's always goes, to match it.
+	status, message := d.inTabInto(tab, func(t Tab) error { return t.Press(press(Space)) })
 	if status >= http.StatusBadRequest {
 		// Nothing started, so the release must not send a Space either.
 		d.mu.Lock()
@@ -2115,10 +2280,16 @@ func (d *Deck) macDrives(name string) bool {
 // applyQueuedEffort: typed into a running turn, /effort would be queued as a
 // message, so it waits for the session to be free. No hook reports a slash
 // command, so the new level is assumed; the next event's effort field
-// corrects it. The lock is held.
+// corrects it. It waits too, still pending, while a message with images is
+// being sent to the desk (photosend.go, RT126IMG3A N1), or its box is held by
+// one's late mark (photolate.go): asked here, and again on the key worker,
+// where a send that took the desk meanwhile puts it back to go once the desk
+// is given back (clearSending, or the mark dropped): asked and put back in
+// one lock take, so a send that gives the desk back in between always finds
+// it pending (RT126IMG3AR1 O1). The lock is held.
 func (d *Deck) applyQueuedEffort() {
 	for _, session := range d.sessions.All() {
-		if session.PendingEffort == "" || session.IsBusy() {
+		if session.PendingEffort == "" || session.IsBusy() || d.sending[session.Tab] != nil || d.lateOn(session.Tab) != nil {
 			continue
 		}
 		level, name, tab, agent := session.PendingEffort, session.Tab, d.tab(session.Tab), session.Agent
@@ -2136,6 +2307,16 @@ func (d *Deck) applyQueuedEffort() {
 			done := make(chan struct{})
 			d.work <- func() {
 				defer close(done)
+				d.mu.Lock()
+				if d.sending[name] != nil || d.lateOn(name) != nil {
+					defer d.mu.Unlock()
+					if session.PendingEffort == "" {
+						session.PendingEffort = level
+						d.changed()
+					}
+					return
+				}
+				d.mu.Unlock()
 				// Not into a pane its agent has left: see toAgent.
 				if pane, ok := paneOf(tab); ok {
 					if running, known := pane.runs(agent); known && !running {

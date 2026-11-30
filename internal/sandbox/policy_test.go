@@ -101,7 +101,10 @@ var rows = []row{
 	// The support folder, whole: every file in it, files added later, its sockets.
 	all("$S/phones.json", Read, D), all("$S/phones.json", Write, D), all("$S/hook-key", Read, D),
 	all("$S/a-secret-added-later", Read, D), all("$S/a-secret-added-later", Write, D), all("$S", Read, D),
-	all("$S/hires", Read, D), all("$S/hires/$ID", Read, D), all("$S/hires/$ID", Write, D), all("$S/selftest-key", Read, D),
+	all("$S/hires", Read, D), all("$S/hires/$ID", Write, D), all("$S/selftest-key", Read, D),
+	// Its own folder itself reads, as Claude Code opens it before it saves a file there (FXSTATUSWRITER1): only its own,
+	// by its id; another desk's doesn't, nor, for a test copy's hire, the owner's.
+	all("$S/hires/$ID", Read, A), all("$S/hires/h2", Read, D), {"$R/hires/$ID", Read, A, A, D},
 	// A test copy's hire reaches nothing of the owner's realSupport folder: no exception holds there.
 	{"$R/phones.json", Read, D, D, D}, {"$R/hire-guard.json", Read, A, A, D}, {"$R/hires/$ID/BRIEF.md", Read, A, A, D},
 	{"$R/hires/$ID/STATUS.md", Write, A, A, D}, {"$R/desk-start", Connect, A, A, D},

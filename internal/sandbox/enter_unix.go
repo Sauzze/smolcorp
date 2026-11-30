@@ -59,6 +59,12 @@ type system interface {
 
 type realSystem struct{}
 
+// saver is a system that saves a file beside a desk's status as Claude Code does (saveBeside, enter_save_darwin.go):
+// the real one on a Mac.
+type saver interface {
+	saveBeside(path string) (string, error)
+}
+
 func (realSystem) lstat(path string) (fs.FileInfo, error) { return os.Lstat(path) }
 func (realSystem) remove(path string) error               { return os.Remove(path) }
 
@@ -191,6 +197,14 @@ func check(goos string, sys system, e entering, r checkRow) string {
 		if absent {
 			if err := sys.remove(r.path); err != nil {
 				return failed("made, then not removed: " + errnoWord(err))
+			}
+		}
+		// On a Mac, also saved beside it as Claude Code's Write and Edit tools save it (FXSTATUSWRITER1): a profile
+		// that lets the start write it in place but not the tool its brief names would pass otherwise (a hire's report
+		// of 29 Nov). The tests' stand-in systems can't save a file, and skip it; the real one runs it.
+		if s, ok := sys.(saver); ok && goos == "darwin" {
+			if step, err := s.saveBeside(r.path); err != nil {
+				return failed("not saved as Claude Code saves it: " + step + ": " + errnoWord(err))
 			}
 		}
 	case rowSeccomp:

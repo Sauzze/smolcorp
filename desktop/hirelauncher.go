@@ -99,6 +99,10 @@ func (o launcherEngineOptions) withDefaults() launcherEngineOptions {
 // token is the hire's one-time token, for the watch to take away.
 func runLauncherHire(r engineRequest, o launcherEngineOptions) (hire Hire, token string, err error) {
 	o = o.withDefaults()
+	if r.Resume != nil {
+		r.Resume.Close()
+		return Hire{}, "", &hireRefusal{Status: http.StatusConflict, Message: "A hire through the launcher can't keep a conversation yet: start fresh."}
+	}
 	// Before anything is made.
 	if err := testCopyRefusal(r.TestPort, string(Claude), r.ConfigDir); err != nil {
 		return Hire{}, "", err
@@ -146,6 +150,11 @@ func runLauncherHire(r engineRequest, o launcherEngineOptions) (hire Hire, token
 	if err != nil {
 		undo()
 		return Hire{}, "", err
+	}
+	// Its own temp folder (FXCLAUDETMP), in its own folder (its settings are there), which the undo takes away whole.
+	temp, err := makeDeskTemp(supportDir, id)
+	if err != nil {
+		return fail(http.StatusInternalServerError, err.Error()+".")
 	}
 	// Its brief, as the Mac writes it. The launcher is handed the first message
 	// with the hire's environment, so it says to read the brief.
@@ -212,6 +221,7 @@ func runLauncherHire(r engineRequest, o launcherEngineOptions) (hire Hire, token
 	for _, change := range deskToolEnvironment { // as a tmux desk has them
 		env.Set[change.Name] = change.Value
 	}
+	env.Set[deskTempEnvironment] = temp // its own, as a tmux desk's (hireStart.plan)
 	if brief != "" {
 		env.Message = message
 		if r.StartTyped != nil {
@@ -543,6 +553,12 @@ func (d *Deck) fireLauncherHire(h Hire, o launcherEngineOptions, force bool) (ke
 	refuse := func(message string) (string, error) {
 		return "", &hireRefusal{Status: http.StatusConflict, Message: message}
 	}
+	// Never while a message with images is being sent to its window, nor one started meanwhile (claimDesk).
+	release, free := d.claimToFire(h)
+	defer release()
+	if !free {
+		return refuse(photoStillSending)
+	}
 	firing.Lock()
 	if firing.ids[h.ID] {
 		defer firing.Unlock()
@@ -610,6 +626,9 @@ func (d *Deck) fireLauncherHire(h Hire, o launcherEngineOptions, force bool) (ke
 	}
 	removed := storeKept == "" && hasTree && !o.KeepWorktree && removeLauncherHireWorktree(o.Git, o.Worktrees, d.launcherGoneFor)(h)
 	writeRecapMoved(h, "", removed, hasTree && !removed && hireTreeMoved(h), o.Now())
+	// Its own temp folder goes, as at an engine fire (FXCLAUDETMP, RT126CLAUDETMP O2), and its inbox (IMG2a).
+	removeDeskTemp(supportDir, h.ID)
+	removeDeskInbox(supportDir, h.ID)
 	// Its launcher is seen gone: what's in its place is listed once more, and it's on record (CLAUDEPLANT1).
 	if storeKept != "" {
 		markFired(h.ID, storeKept)

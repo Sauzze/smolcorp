@@ -66,7 +66,7 @@ func init() {
 	registerPhoneRoute(phoneRoute{method: http.MethodGet, path: "/approvals", access: accessPhoneSecure,
 		refusal: says("The approvals show only over Tailscale's HTTPS address."),
 		serve: func(d *Deck, w http.ResponseWriter, _ *request, _ string) {
-			writeJSON(w, http.StatusOK, d.approvalsWithAsks(nowMillis()))
+			writeJSON(w, http.StatusOK, d.approvalsWithAsks(nowMillis(), true))
 		}})
 }
 
@@ -159,14 +159,23 @@ func (rt *router) approvals(w http.ResponseWriter, r *request) {
 		writeStatus(w)(http.StatusMethodNotAllowed, "The approvals only show. A prompt is answered by your tap alone.")
 		return
 	}
-	writeJSON(w, http.StatusOK, rt.deck.approvalsWithAsks(float64(time.Now().UnixMilli())))
+	writeJSON(w, http.StatusOK, rt.deck.approvalsWithAsks(float64(time.Now().UnixMilli()), rt.deck.ownersPage(r)))
+}
+
+// ownersPage is whether a request is the owner's own Setup, which reads what the owner is asked: the page, and where
+// Smolcorp has its own Settings window, that window alone. A browser's Setup there, whose cookie other programs on
+// this computer can read, reads an ask's brief, as the GM does (RT126GMRES-R6A N2, as GET /setup/conversations is
+// window-only for the same text: windowOnlyReads).
+func (d *Deck) ownersPage(r *request) bool {
+	return r.caller == callerPage && !d.browserBesideTheWindow(r.Request)
 }
 
 // approvalsWithAsks is approvalsAnswer and, beside the sessions asking, "asks": what a GM, an MCP key, a night job or
-// a hire waits to be allowed, for the owner to answer (grants.go). The Mac's wire format has no such key, which its
+// a hire waits to be allowed, for the owner to answer (grants.go), as one of the owner's channels reads them (owner:
+// the paired phone, the setup page) or as the GM and a tool do. The Mac's wire format has no such key, which its
 // reader leaves alone.
-func (d *Deck) approvalsWithAsks(now float64) map[string]any {
+func (d *Deck) approvalsWithAsks(now float64, owner bool) map[string]any {
 	answer := approvalsAnswer(d.approvalItems(), now)
-	answer["asks"] = d.grants.asksAnswer(now)
+	answer["asks"] = d.grants.asksAnswer(now, owner)
 	return answer
 }

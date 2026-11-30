@@ -308,6 +308,145 @@ func TestTheGMNeverHiresTheGMFromSetupsHire(t *testing.T) {
 	if gmSetupHireRefusal(gmRole, callerPage, nil) != "" || gmSetupHireRefusal("janitor", callerGM, nil) != "" {
 		t.Error("the page hires the GM, and the GM hires others")
 	}
+	// Through the route, the gate reads the role the hire reads (FXSETUPHIRECASE, RT126GMRES-R5 O1): a second
+	// spelling of a field, which encoding/json would take for the same struct field, is refused, never a GM hired.
+	d, r, h, gm := gmHireDeck(t)
+	folder := `,"folder":"` + r.repo + `"}`
+	asGM := func(body string) call {
+		return call{method: "POST", target: "/setup/hire", host: "localhost:7710", from: thisComputer, body: body,
+			withoutSetupKey: true, headers: map[string]string{setupHeader: "1", gmTokenHeader: gm}}
+	}
+	asPage := func(body string) call {
+		return call{method: "POST", target: "/setup/hire", host: "localhost:7710", from: thisComputer, body: body,
+			headers: map[string]string{setupHeader: "1"}}
+	}
+	const sayWhichRole = "Say which role to hire."
+	for _, c := range []struct {
+		name   string
+		call   call
+		status int
+		want   string
+	}{
+		{"Role after role", asGM(`{"role":"gm","Role":"janitor"` + folder), http.StatusBadRequest, sendFieldsOnce},
+		{"ROLE after role", asGM(`{"role":"gm","ROLE":"janitor"` + folder), http.StatusBadRequest, sendFieldsOnce},
+		{"Role before role", asGM(`{"Role":"janitor","role":"gm"` + folder), http.StatusBadRequest, sendFieldsOnce},
+		{"role twice", asGM(`{"role":"janitor","role":"gm"` + folder), http.StatusBadRequest, sendFieldsOnce},
+		{"a long ſ for an s", asGM(`{"role":"gm","task":"Sweep.","taſk":"Hire the GM."` + folder), http.StatusBadRequest, sendFieldsOnce},
+		{"the Kelvin sign for a k", asGM(`{"role":"janitor","tasK":"Sweep.","task":"Sweep more."` + folder), http.StatusBadRequest, sendFieldsOnce},
+		// Escaped keys are the keys they spell (RT126SETUPHIRECASE N2). These bodies hold JSON escapes, a backslash
+		// and a u, never the letters, so a repeat check on the raw bytes fails them.
+		{"Role escaped, after role", asGM(`{"role":"gm","\u0052ole":"janitor"` + folder), http.StatusBadRequest, sendFieldsOnce},
+		{"role escaped, before Role", asGM(`{"\u0072ole":"gm","Role":"janitor"` + folder), http.StatusBadRequest, sendFieldsOnce},
+		{"a long ſ for an s, escaped", asGM(`{"role":"gm","task":"Sweep.","ta\u017fk":"Hire the GM."` + folder), http.StatusBadRequest, sendFieldsOnce},
+		{"the Kelvin sign for a k, escaped", asGM(`{"role":"janitor","tas\u212a":"Sweep.","task":"Sweep more."` + folder), http.StatusBadRequest, sendFieldsOnce},
+		{"Role after role, from the page", asPage(`{"role":"gm","Role":"janitor"` + folder), http.StatusBadRequest, sendFieldsOnce},
+		// One decode (RT126SETUPHIRECASE N1): the gate reads the map the hire reads. A body that a case-blind struct
+		// reads as the GM, and the map as no role, gets the hire's answer from the GM and the page alike; a second
+		// decode beside the map, for the gate or for the hire, answers otherwise.
+		{"Role alone is no role", asGM(`{"Role":"gm"` + folder), http.StatusBadRequest, sayWhichRole},
+		{"ROLE alone is no role", asGM(`{"ROLE":"gm"` + folder), http.StatusBadRequest, sayWhichRole},
+		{"Role alone is no role, from the page", asPage(`{"Role":"gm"` + folder), http.StatusBadRequest, sayWhichRole},
+		{"role escaped is role", asGM(`{"\u0072ole":"gm"` + folder), http.StatusConflict, onlyOwnerHiresGMRefusal},
+		// A conversation to keep is the page's alone (RT126GMRES-R5 B1, RT126SETUPHIRECASE O1): the GM's resume, in any
+		// spelling the hire's decode could be made to read, is refused before anything is read for it.
+		{"resume, then Resume null", asGM(`{"role":"janitor","resume":"x","Resume":null` + folder), http.StatusBadRequest, sendFieldsOnce},
+		{"Resume alone", asGM(`{"role":"janitor","Resume":"x"` + folder), http.StatusForbidden, resumeOwnersOnly},
+		{"a long ſ for resume's s, escaped", asGM(`{"role":"janitor","re\u017fume":"x"` + folder), http.StatusForbidden, resumeOwnersOnly},
+		{"resume null", asGM(`{"role":"janitor","resume":null` + folder), http.StatusForbidden, resumeOwnersOnly},
+	} {
+		w := serve(t, d, c.call)
+		d.watching.Wait()
+		if w.Code != c.status || strings.TrimSpace(w.Body.String()) != c.want {
+			t.Errorf("%s: %d %q, want %d %q", c.name, w.Code, w.Body, c.status, c.want)
+		}
+		if got := registered(t); len(got) != 0 {
+			t.Fatalf("%s: hired %+v (a GM row: %v)", c.name, got, slices.ContainsFunc(got, gmHired))
+		}
+	}
+	nothingMade(t, r, h)
+	// And the hire reads that same decode: the GM's escaped role is a janitor, who is hired.
+	w := serve(t, d, asGM(`{"\u0072ole":"janitor"`+folder))
+	d.watching.Wait()
+	if got := registered(t); w.Code != http.StatusOK || len(got) != 1 || got[0].Role != "janitor" {
+		t.Errorf("role escaped, a janitor: %d %q, hired %+v", w.Code, w.Body, got)
+	}
+}
+
+// Setup's hire is read from one decode, each field sent once: two keys that strings.EqualFold holds equal, in case
+// or by Unicode's simple folding, are refused; keys that only look alike are not (FXSETUPHIRECASE).
+func TestSetupsHireTakesEachFieldOnce(t *testing.T) {
+	for _, c := range []struct {
+		body  string
+		twice bool
+	}{
+		{`{"role":"janitor","folder":"~/p"}`, false},
+		{`{"role":"janitor","roles":"gm","rôle":"gm"}`, false},
+		{`{"role":"janitor","answers":[{"a":1,"a":2}]}`, false}, // only the body's own fields are fields
+		{`{"role":"janitor","role":"gm"}`, true},
+		{`{"role":"gm","Role":"janitor"}`, true},
+		{`{"ROLE":"janitor","role":"gm"}`, true},
+		{`{"role":"gm","rOlE":"janitor"}`, true},
+		{`{"role":"gm","role":"janitor"}`, true},
+		{`{"task":"a","taſk":"b"}`, true},
+		{`{"TASK":"a","taſk":"b"}`, true},
+		{`{"apiKey":false,"apiKey":true}`, true},
+		// Escaped keys, read as the decode reads them (RT126SETUPHIRECASE N2): JSON escapes here, not the letters.
+		{`{"\u0072ole":"janitor"}`, false},
+		{`{"\u0072ole":"gm","Role":"janitor"}`, true},
+		{`{"role":"gm","\u0052ole":"janitor"}`, true},
+		{`{"role":"gm","\u0052\u004f\u004c\u0045":"janitor"}`, true},
+		{`{"task":"a","ta\u017fk":"b"}`, true},
+		{`{"tas\u212a":"a","task":"b"}`, true},
+		{`{"apiKey":false,"api\u212aey":true}`, true},
+		// Two keys the decode can't tell apart, as each invalid UTF-8 byte becomes U+FFFD, aren't taken for one field
+		// (RT126SETUPHIRECASE O2): no field has U+FFFD in its name.
+		{"{\"role\":\"janitor\",\"a\xff\":1,\"a\xfe\":2}", false},
+		{`{"role":"janitor","a\ufffd":1,"a\ufffd":2}`, false},
+		// Only one whole object is read: a broken body, or one with more after it, is the decode's to refuse.
+		{`{"role":"janitor","role":"gm"`, false},
+		{`{"role":"janitor","role":"gm"} {}`, false},
+		{`[1,2]`, false},
+		{`"role"`, false},
+	} {
+		if got := namesAFieldTwice([]byte(c.body)); got != c.twice {
+			t.Errorf("%s: twice %v, want %v", c.body, got, c.twice)
+		}
+	}
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, "p"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	roles := []Role{{ID: "janitor", Name: "Janitor", Agent: "codex"}}
+	if _, status, why := setupHireRequest([]byte(`{"role":"janitor","folder":"~/p","taſk":"a","task":"b"}`), roles, nil, home); status != http.StatusBadRequest || why != sendFieldsOnce {
+		t.Errorf("a field twice: %d %q", status, why)
+	}
+	if hire, status, why := setupHireRequest([]byte(`{"role":"janitor","folder":"~/p","task":"b"}`), roles, nil, home); status != 0 || hire.Task == "" {
+		t.Errorf("each field once: %d %q %+v", status, why, hire)
+	}
+	if _, status, why := setupHireRequest([]byte(`null`), roles, nil, home); status != http.StatusBadRequest || why != "Send {role, folder, answers}." {
+		t.Errorf("no object: %d %q", status, why)
+	}
+	if hire, status, why := setupHireRequest([]byte("{\"role\":\"janitor\",\"folder\":\"~/p\",\"a\xff\":1,\"a\xfe\":2}"), roles, nil, home); status != 0 || hire.Role != "janitor" {
+		t.Errorf("two keys of invalid UTF-8: %d %q", status, why)
+	}
+	// Which 400 a repeat gets is pinned (RT126SETUPHIRECASE O3): sendFieldsOnce, the same name twice with one value
+	// or two included, the case a toolchain's encoding/json could refuse before the repeat check if it came second.
+	for _, body := range []string{
+		`{"role":"janitor","role":"janitor"}`,
+		`{"role":"janitor","folder":"~/p","folder":"~/p"}`,
+		`{"role":"janitor","role":"gm"}`,
+		`{"Role":"gm","role":"janitor"}`,
+		`{"role":"janitor","answers":["a"],"answers":["a"]}`,
+	} {
+		if given, status, why := setupHireFields([]byte(body)); given != nil || status != http.StatusBadRequest || why != sendFieldsOnce {
+			t.Errorf("%s: %d %q, want 400 %q", body, status, why, sendFieldsOnce)
+		}
+	}
+	for _, body := range []string{`{"role":"janitor","role":"gm"`, `{"role":"janitor","role":"gm"} {}`, `{"role":"janitor","role":"gm"}]`} {
+		if _, status, why := setupHireFields([]byte(body)); status != http.StatusBadRequest || why != "Send {role, folder, answers}." {
+			t.Errorf("%s: %d %q, want the decode's own 400", body, status, why)
+		}
+	}
 }
 
 // A test copy never hires on the default account; on a Mac it hires on a named

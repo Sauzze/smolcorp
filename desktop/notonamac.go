@@ -9,7 +9,7 @@ import "slices"
 // start (1.19.6 makes its data, settings, state, log, bin and repos folders with no error caught, then writes its log
 // and opens its database in its data folder). So their hires are refused, in words, before a window opens: on every
 // hire route (hireWith) and again in the launcher (launch), and never started outside the sandbox instead. A home of
-// their own in each desk lifts this in 1.26.1. Off a Mac, where no desk starts in a sandbox yet, or with the owner's
+// their own in each desk lifts this in a later release. Off a Mac, where no desk starts in a sandbox yet, or with the owner's
 // switch off, they start as before.
 var notOnAMacYetAgents = []Agent{Codex, Gemini, OpenCode, Grok}
 

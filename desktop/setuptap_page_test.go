@@ -215,7 +215,7 @@ func phoneSheetFor(t *testing.T, node string, status int, body string) *phoneShe
 	page := pageSource(t, "deck.html")
 	dir := t.TempDir()
 	script, answer := filepath.Join(dir, "sheet.js"), filepath.Join(dir, "answer")
-	source := pageLine(t, page, "const SETUP_ASK_NOT_HERE = ") + pageFunction(t, page, "setupAskSheetFor") + `
+	source := pageLine(t, page, "const SETUP_ASK_NOT_HERE = ") + pageFunction(t, page, "setupAskSheetFor") + pageFunction(t, page, "resumeAskSheetFor") + `
 console.log(JSON.stringify(setupAskSheetFor(Number(process.argv[2]), require('fs').readFileSync(process.argv[3], 'utf8'))));
 `
 	if os.WriteFile(script, []byte(source), 0o600) != nil || os.WriteFile(answer, []byte(body), 0o600) != nil {
@@ -673,7 +673,7 @@ const clearInterval = () => { stopped = true; };
 const showSetupAsk = (sheet) => { shown = sheet; };
 const get = async () => { asked++; return { status: Number(process.argv[2]), text: async () => require('fs').readFileSync(process.argv[3], 'utf8') }; };
 ` + pageLine(t, page, "const SETUP_ASK_NOT_HERE = ") + pageLine(t, page, "let setupAskTimer = null;") + pageLine(t, page, "let setupAskOn = null;") +
-			pageLine(t, page, "let setupAskClosed = '';") + pageLine(t, page, "let setupAsksOff = false;") + pageFunction(t, page, "setupAskSheetFor") +
+			pageLine(t, page, "let setupAskClosed = '';") + pageLine(t, page, "let setupAsksOff = false;") + pageFunction(t, page, "setupAskSheetFor") + pageFunction(t, page, "resumeAskSheetFor") +
 			pageFunction(t, page, "setupAsksHere") + pageFunction(t, page, "checkSetupAsks") + `
 checkSetupAsks().then(checkSetupAsks).then(() => console.log(JSON.stringify({ stopped, shown, asked })));
 `
@@ -692,14 +692,25 @@ checkSetupAsks().then(checkSetupAsks).then(() => console.log(JSON.stringify({ st
 		return said.Stopped, string(said.Shown), said.Asked
 	}
 
+	// On a Mac no setup page asks, but the General Manager's asks are made there (resumeAsks, RT126GMRES-R6A N3): the
+	// phone keeps looking for those. With them off, it stops at once.
 	t.Run("a Mac", func(t *testing.T) {
 		d, phoneKey := tapDeck(t)
 		hostedByTheMacApp(d)
 		w := probeAnswerWith(t, d, "GET", "/grants", "", phoneKey, callerNamed(t, "phone-wireguard"))
 		stopped, sheet, asked := look(w.Code, w.Body.String())
 		t.Logf("a Mac: GET /grants %d %s; the phone stopped looking %v, shows %s, asked %d times", w.Code, w.Body, stopped, sheet, asked)
-		if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "setupAsks") || !stopped || sheet != "null" || asked != 1 {
-			t.Errorf("on a Mac the phone keeps looking for asks to open Setup: %d %s, stopped %v, %s, asked %d times (once, and "+
+		if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "setupAsks") || stopped || sheet != "null" || asked != 2 {
+			t.Errorf("on a Mac the phone stops looking for the General Manager's asks: %d %s, stopped %v, %s, asked %d times (want 2)",
+				w.Code, w.Body, stopped, sheet, asked)
+		}
+		resumeAsksOn = false
+		t.Cleanup(func() { resumeAsksOn = true })
+		w = probeAnswerWith(t, d, "GET", "/grants", "", phoneKey, callerNamed(t, "phone-wireguard"))
+		stopped, sheet, asked = look(w.Code, w.Body.String())
+		if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "setupAsks") || strings.Contains(w.Body.String(), "resumeAsks") ||
+			!stopped || sheet != "null" || asked != 1 {
+			t.Errorf("on a Mac with no asks made the phone keeps looking: %d %s, stopped %v, %s, asked %d times (once, and "+
 				"never again on a return to the page)", w.Code, w.Body, stopped, sheet, asked)
 		}
 	})
@@ -795,7 +806,7 @@ const post = (path, params) => relay('POST', path, params);
 ` + pageLine(t, page, "const SETUP_ASK_NOT_HERE = ") + pageLine(t, page, "let setupAskTimer = null;") + pageLine(t, page, "let setupAskOn = null;") +
 		pageLine(t, page, "let setupAskClosed = '';") + pageLine(t, page, "let setupAsksOff = false;") +
 		pageLine(t, page, "const SETUP_ASK_SETTLE = ") + pageLine(t, page, "let setupAskSwappedAt = ") +
-		pageLine(t, page, "let setupAskLastID = ") + pageFunction(t, page, "setupAskSheetFor") +
+		pageLine(t, page, "let setupAskLastID = ") + pageFunction(t, page, "setupAskSheetFor") + pageFunction(t, page, "resumeAskSheetFor") +
 		pageFunction(t, page, "setupAsksHere") + pageFunction(t, page, "showSetupAsk") + pageFunction(t, page, "checkSetupAsks") +
 		pageFunction(t, page, "answerSetupAsk") + pageFunction(t, page, "problemText") + pageLine(t, page, "$('setup-ask-allow').onclick = ") +
 		pageLine(t, page, "$('setup-ask-deny').onclick = ") + pageLine(t, page, "$('setup-ask-close').onclick = ") + `

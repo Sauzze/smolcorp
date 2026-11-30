@@ -146,7 +146,9 @@ deploys, publishing and the rest): see
   `~/Library/Application Support` or its own container, aren't held, except
   your terminals' (see "Links deep in your agents' and apps' folders" in
   [What this doesn't stop](#what-this-doesnt-stop)). No hire works in the
-  projects folder as a whole. When you hire
+  projects folder as a whole. A desk hired into a folder below the top of its
+  project can't remove, rename or create that folder, or any folder between
+  it and the top of its worktree; inside them, it works freely. When you hire
   from the office, whatever the agent, it first asks you which project (the
   General Manager aside: it gets a workspace of its own). The list shows each
   repository there, each repository inside a plain folder (`clients/acme`, not
@@ -247,6 +249,63 @@ deploys, publishing and the rest): see
   HEAD (yours, or another worktree's) that points at a branch a desk can move.
   The message names it and says what to do. Git makes none of these unless you
   ask it to.
+
+## Smolcorp's own tmux
+
+The tmux that comes with Smolcorp (inside Smolcorp.app on a Mac, in
+`~/.local/lib/smolcorp` on Linux) is guarded. It talks only to the tmux server
+Smolcorp names, never starts one unless told to, sends a server none of your
+variables, and stops if a server asks it to run a program, open a file or lock
+your screen. Run by hand with nothing named, it stops before it connects:
+"smolcorp guard: no server pid given (SMOLCORP_TMUX_SERVER)".
+
+For your own sessions, use `smolcorp tmux` with tmux's usual words. It tells
+the guard what Smolcorp itself would:
+
+- **To start a server** (nothing is at its socket yet), the guard is off for
+  that one call. The new server reads no start file at first: the guard is
+  taken out of its environment, and only then are your start files read
+  (tmux's own, such as `~/.tmux.conf`, or the ones you name with `-f`), so no
+  window, and nothing they start through tmux (`run-shell`, `if-shell`, a
+  plugin), inherits it. One thing does: a `pipe-pane` command, which tmux
+  starts with the server's own environment (that of the call that started
+  it, with the guard off), so don't have one run Smolcorp's tmux by its path. Your start files are read
+  as `source-file` reads them, from the call that starts the server: a
+  `new-session` in them without `-d` opens in that terminal. A line tmux can't
+  read in one is reported, and the call ends with an error, but the start
+  goes on: your session is made all the same. A start file that isn't there,
+  one given with `-f` too, is skipped without a word. The server gets
+  your environment, without `TMUX` or Smolcorp's own variables. As in tmux,
+  `attach`, `list-keys` and `list-commands` start a server too when none is
+  running.
+- **Every other call** (an attach, a new session on a running server, `ls`)
+  keeps the guard on and names the desks' tmux servers to it, so it never talks
+  to one, even through a link.
+
+It only uses tmux's own folder, `/tmp/tmux-<your user id>`, the one Smolcorp
+keeps the desks out of: on a Mac, a desk in its sandbox can't put a socket, a
+link or tmux's start lock there. Name a server with `-L <name>`: `-S` only
+takes a socket in that folder.
+
+It refuses:
+
+- a socket anywhere else, given with `-S` or found in `$TMUX` ("smolcorp tmux
+  only uses tmux's own folder: use -L <name>"), or a link in that folder,
+  which could lead anywhere. A desk can write elsewhere, and could put its own
+  server where yours would start;
+- a `TMUX_TMPDIR` that puts tmux's own folder anywhere but `/tmp`: Smolcorp
+  can't tell whether its desks are kept out of that one;
+- a socket in Smolcorp's own places: the desks' folder (`smolcorp-<your user
+  id>` in `/tmp`), the support folder, or a socket whose name starts with
+  `smolcorp-` (a hire's or the team grid's: `smolcorp attach` shows those);
+- to run inside a desk: with a hire's key, a desk's hook key or the General
+  Manager's token in its environment, or, on a Mac, in a sandbox;
+- `-c`, which makes tmux a login shell.
+
+`smolcorp gm login --tmux <name>` uses it to keep a General Manager started by
+hand running: see [the manager](manager/README.md#keep-a-general-manager-started-by-hand-running-in-tmux).
+A program of yours outside a sandbox can still write in tmux's own folder,
+but such a program can reach your tmux anyway (see [What this doesn't stop](#what-this-doesnt-stop)).
 
 ## Smolcorp's permissions stay with Smolcorp (Mac)
 
@@ -384,6 +443,14 @@ Said plainly, so you can judge for yourself:
   launchd's environment: set it with `launchctl setenv ZDOTDIR <folder>`,
   then quit and reopen Smolcorp. Set only in `~/.zshenv`, it doesn't reach
   Smolcorp, and a hire can change the files there.
+- **Claude Code's temp folder you moved, on a Mac.** Your own Claude Code
+  sessions keep their background commands' output, scratch files and pasted
+  images in `/tmp/claude-<uid>`, which hires in their sandbox can't open. If
+  you set `CLAUDE_CODE_TMPDIR`, they keep them in that folder instead, and
+  Smolcorp keeps hires out of it only if the variable is in launchd's
+  environment: set it with `launchctl setenv CLAUDE_CODE_TMPDIR <folder>`,
+  then quit and reopen Smolcorp. Set only in your shell's start files, it
+  doesn't reach Smolcorp, and a hire can read what your sessions keep there.
 - **What your shell's start files load, on a Mac.** Smolcorp holds zsh's and
   bash's own start files, oh-my-zsh in `~/.oh-my-zsh` or your `ZDOTDIR`, and
   `~/.p10k.zsh`, not the other files and programs they load from your home

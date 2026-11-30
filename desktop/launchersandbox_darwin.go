@@ -46,6 +46,7 @@ type launcherSandbox struct {
 	desk    *deskSandbox
 	socket  string // its own socket: the hook relay's
 	own     string // its own folder in the support folder, made by its start
+	temp    string // its Claude Code's own temp folder in it (FXCLAUDETMP), "" for another agent
 	profile string
 	relay   *hookRelay
 	start   *sandbox.Start
@@ -118,6 +119,12 @@ func newLauncherSandboxPlaced(desk, place, placeID, folder string, gm bool, laun
 	s.own = own
 	if err := writeLauncherRecord(own); err != nil {
 		return refuse(sandboxNotMade, "its launcher's record: "+err.Error())
+	}
+	// Its Claude Code's own temp folder (FXCLAUDETMP), in its own folder, taken away with it: the shared one is denied.
+	if agent == Claude {
+		if s.temp, err = makeDeskTemp(supportDir, id); err != nil {
+			return refuse(sandboxNotMade, "its own temp folder: "+err.Error())
+		}
 	}
 	at := deskAt{ID: id, GM: gm, Root: folder, Socket: s.socket, Accounts: claudeDenyProfiles(savedConfig().ClaudeProfiles),
 		Git: runGit, Programs: []sandbox.Program{{Name: string(agent), Path: program}}, Worktrees: savedConfig().HireWorktrees}
@@ -216,9 +223,13 @@ func (s *launcherSandbox) noteConnected() {
 	}
 }
 
-// environment is env for the agent in its sandbox: its hooks' relay, and set (its own sandbox switched off).
+// environment is env for the agent in its sandbox: its hooks' relay, its Claude Code's own temp folder, and set (its
+// own sandbox switched off).
 func (s *launcherSandbox) environment(env []string, set map[string]string) []string {
 	change := hireStartEnv{Set: map[string]string{hookRelayEnvironment: s.socket}, Unset: []string{hookKeyEnvironment}}
+	if s.temp != "" {
+		change.Set[deskTempEnvironment] = s.temp
+	}
 	for name, value := range set {
 		change.Set[name] = value
 	}

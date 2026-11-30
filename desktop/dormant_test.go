@@ -11,9 +11,11 @@ import (
 	"testing"
 )
 
-// What this version leaves off (dormant.go): spend asks, the night shift, company templates, floors from other Macs
-// and photos. Each is off as it ships, every way in is unknown or refused, and nothing an owner reads names it. Each
+// What this version leaves off (dormant.go): spend asks, the night shift, company templates and floors from other
+// Macs. Each is off as it ships, every way in is unknown or refused, and nothing an owner reads names it. Each
 // feature's own rows turn its switch on (turnOn) and run as before, so the code keeps working for a later version.
+// Images to a desk were the fifth until 1.26.2, which turns them on: the rows that pin what their switch gates turn it
+// off for that (turnOff).
 
 // turnOn turns features this version leaves off on for one test, and off again after it.
 func turnOn(t *testing.T, switches ...*bool) {
@@ -25,11 +27,43 @@ func turnOn(t *testing.T, switches ...*bool) {
 	}
 }
 
+// turnOff turns a feature that's on off for one test, and on again after it: a row that pins what its switch gates.
+func turnOff(t *testing.T, switches ...*bool) {
+	t.Helper()
+	for _, s := range switches {
+		was := *s
+		*s = false
+		t.Cleanup(func() { *s = was })
+	}
+}
+
 func TestTheDormantFeaturesAreOffInThisVersion(t *testing.T) {
 	for name, on := range map[string]bool{"spend asks": spendAsksOn, "the night shift": nightShiftOn,
-		"company templates": templatesOn, "floors from other Macs": peersOn, "photos": photoOn} {
+		"company templates": templatesOn, "floors from other Macs": peersOn} {
 		if on {
 			t.Errorf("%s is on", name)
+		}
+	}
+	// The GM's asks to carry one of the owner's conversations into a hire are on (gmhireresume.go), and with them the
+	// owner's answer routes: an answer to no such ask is told so, never that it isn't in this version.
+	if !resumeAsksOn || !ownerAsksOn() || dormantRoute("/grants/answer") || dormantRoute("/setup/grants/answer") {
+		t.Error("resume asks, or the answer routes, are off")
+	}
+	m := newMailDeck(t)
+	if got := m.call(t, asPage, "POST", "/setup/grants/answer?id=g0000000000000000&answer=yes", ""); got.Code != http.StatusNotFound ||
+		strings.TrimSpace(got.Body.String()) != errNoAsk.Error() {
+		t.Errorf("the page's answer to no such ask: %d %s", got.Code, got.Body)
+	}
+}
+
+// IMG6: images to a desk are on in this version (1.26.2), and their routes are no feature that isn't here.
+func TestImagesAreOnInThisVersion(t *testing.T) {
+	if !photoOn {
+		t.Error("images are off")
+	}
+	for _, path := range []string{"/photo", "/talk/photo"} {
+		if dormantRoute(path) {
+			t.Errorf("%s is answered as a feature that isn't in this version", path)
 		}
 	}
 }
@@ -37,6 +71,7 @@ func TestTheDormantFeaturesAreOffInThisVersion(t *testing.T) {
 // Every setup route of a feature that's off is unknown to each caller the route table lets in, says so in plain
 // words, and makes nothing. A caller the table keeps out is refused as before.
 func TestADormantFeaturesSetupRoutesAreUnknown(t *testing.T) {
+	turnOff(t, &resumeAsksOn) // the answer routes are off only while no ask is made
 	m := newMailDeck(t)
 	for _, c := range []struct {
 		as           who
@@ -75,9 +110,12 @@ func TestADormantFeaturesSetupRoutesAreUnknown(t *testing.T) {
 	}
 }
 
-// A photo from the window or a phone, and an answer to an ask, are unknown: before the refusals that would name them.
-// The window's card says no photo, with no words.
+// An answer to an ask is unknown, from the window or a phone: before the refusals that would name it. A photo from
+// either isn't, since images are on (1.26.2): it's refused by the desk's own checks, which say why, and nothing is typed
+// or kept. The window's card says why that desk takes none. With the switch off, a photo is unknown as before, and the
+// card says no, with no words.
 func TestADormantFeaturesPhoneRoutesAreUnknown(t *testing.T) {
+	turnOff(t, &resumeAsksOn) // the answer routes are off only while no ask is made
 	saved := tailscaleAddresses
 	tailscaleAddresses = func() []string { return []string{"100.64.1.2"} }
 	t.Cleanup(func() { tailscaleAddresses = saved })
@@ -100,29 +138,53 @@ func TestADormantFeaturesPhoneRoutesAreUnknown(t *testing.T) {
 		return w
 	}
 	picture := testPNG(t)
-	for _, c := range []struct{ method, path, key, host, from string }{
+	type route struct{ method, path, key, host, from string }
+	photos := []route{
 		{"POST", "/talk/photo?session=s1", window, "localhost:7710", thisComputer},
 		{"POST", "/photo?session=s1", phone, "100.64.1.2:7710", "100.101.102.103:50000"},
 		{"POST", "/talk/photo?session=s1", phone, "100.64.1.2:7710", "100.101.102.103:50000"},
+	}
+	unknown := func(c route) bool {
+		got := ask(c.method, c.path, c.key, c.host, c.from, picture)
+		return got.Code == http.StatusNotFound && strings.TrimSpace(got.Body.String()) == notInThisVersion
+	}
+	for _, c := range []route{
 		{"POST", "/grants/answer?id=x&answer=yes", phone, "100.64.1.2:7710", "100.101.102.103:50000"},
 		{"POST", "/grants/answer?id=x&answer=yes", window, "localhost:7710", thisComputer},
 	} {
-		if got := ask(c.method, c.path, c.key, c.host, c.from, picture); got.Code != http.StatusNotFound ||
-			strings.TrimSpace(got.Body.String()) != notInThisVersion {
-			t.Errorf("%s %s from %s: %d %s", c.method, c.path, c.from, got.Code, got.Body)
+		if !unknown(c) {
+			t.Errorf("%s %s from %s: known", c.method, c.path, c.from)
 		}
 	}
-	if got := offBy(f); len(got) != 0 || len(photosOf(t, d, "s1")) != 0 {
-		t.Errorf("typed %q, kept %v", got, photosOf(t, d, "s1"))
+	kept := func(when string) {
+		t.Helper()
+		if got := offBy(f); len(got) != 0 || len(photosOf(t, d, "s1")) != 0 {
+			t.Errorf("%s: typed %q, kept %v", when, got, photosOf(t, d, "s1"))
+		}
 	}
+	// On, as in this version: known, refused for this desk (it takes no images), and the card says why.
+	for _, c := range photos {
+		if unknown(c) {
+			t.Errorf("%s %s from %s: unknown with images on", c.method, c.path, c.from)
+		}
+	}
+	kept("on")
+	if photo, _ := talkCardOf(t, d, "s1")["photo"].(map[string]any); photo["ok"] != false || photo["why"] == "" {
+		t.Errorf("the card's photo, for a desk that takes none: %v", photo)
+	}
+	// Off: unknown, and the card says no with no words.
+	turnOff(t, &photoOn)
+	for _, c := range photos {
+		if !unknown(c) {
+			t.Errorf("%s %s from %s: known with images off", c.method, c.path, c.from)
+		}
+	}
+	kept("off")
 	card := talkCardOf(t, d, "s1")
 	if photo, _ := card["photo"].(map[string]any); photo["ok"] != false || photo["why"] != "" || photo["note"] != nil {
-		t.Errorf("the card's photo: %v", card["photo"])
+		t.Errorf("the card's photo with images off: %v", card["photo"])
 	}
-	turnOn(t, &photoOn)
-	if photo, _ := talkCardOf(t, d, "s1")["photo"].(map[string]any); photo["ok"] != true {
-		t.Errorf("the card's photo with photos on: %v", photo)
-	}
+	// On, for a desk that takes images: TestADormantFeaturesCardSaysYesForADeskThatTakesImages, off Windows (FXCIPORT).
 }
 
 // Another Mac's routes, with a key or without, and a peer's key sent anywhere else, are unknown, whatever
@@ -156,7 +218,7 @@ func TestASpendLineIsRefusedAndNeverAsks(t *testing.T) {
 	if waiting := d.grants.waiting(); len(waiting) != 0 {
 		t.Errorf("asks kept: %v", waiting)
 	}
-	if asks, ok := d.approvalsWithAsks(nowMillis())["asks"].([]map[string]any); !ok || len(asks) != 0 {
+	if asks, ok := d.approvalsWithAsks(nowMillis(), true)["asks"].([]map[string]any); !ok || len(asks) != 0 {
 		t.Errorf("asks listed: %v", asks)
 	}
 	turnOn(t, &spendAsksOn)
@@ -202,8 +264,8 @@ func TestNoDormantFeatureIsNamedWhereTheOwnerReads(t *testing.T) {
 		"company template", "pick your company", "hire plan", "hiring plan",
 		// floors from other Macs
 		"paired mac", "phone and mac", "phone or mac", "phones and macs", "floors from other", "shared floors", "a phone, a mac",
-		// photos
-		"send a photo", "a photo to", "pasting a picture", "photo's file",
+		// Photos left this list in 1.26.2, which turns images on: what the docs say of them is
+		// TestTheDocsSayWhereImagesGo's.
 	}
 	texts := map[string]string{}
 	for _, file := range []string{"RELEASE-NOTES.md", "Resources/web/setup.html", "README.md", "docs/keys-and-guard.md",

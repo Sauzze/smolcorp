@@ -737,7 +737,7 @@ func TestAGrantCoversNoMoreThanTheListShowed(t *testing.T) {
 	what := strings.Repeat("merge feat/x into main; ", grantWhatMost/30) + "and nothing else"
 	g.settle(actorGM, askOwnerFor(what, "12 dollars"))
 	g.settle(nightActor("nightly"), askOwner("run the tests"))
-	rows := g.asksAnswer(float64(g.at.UnixMilli()))
+	rows := g.asksAnswer(float64(g.at.UnixMilli()), true)
 	shown, _ := json.Marshal(rows)
 	if strings.Contains(string(shown), "…") || strings.Contains(string(shown), `\u003c`) {
 		t.Errorf("the list cuts or changes the text: %s", shown)
@@ -879,7 +879,7 @@ func TestAnMCPKeyIsNeverWrittenDown(t *testing.T) {
 	if strings.Contains(string(data), "SECRET") {
 		t.Errorf("the key is in the file:\n%s", data)
 	}
-	if rows, _ := json.Marshal(g.asksAnswer(float64(g.at.UnixMilli()))); strings.Contains(string(rows), "SECRET") {
+	if rows, _ := json.Marshal(g.asksAnswer(float64(g.at.UnixMilli()), true)); strings.Contains(string(rows), "SECRET") {
 		t.Errorf("the key is in the list: %s", rows)
 	}
 	records := g.records(t)

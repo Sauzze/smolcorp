@@ -57,6 +57,12 @@ func RunQuit() int {
 		fmt.Println("On Windows, quit Smolcorp from its tray icon.")
 		return 1
 	}
+	// Aimed at another port, it stops only the office there that proves it is this folder's, or a test copy named
+	// with its folder (clisupport.go): a pid in the record, live or not, proves nothing of what listens there.
+	if err := officeKeyRefusal(Port); err != nil {
+		fmt.Println("smolcorp quit:", err)
+		return 1
+	}
 	data, err := os.ReadFile(pidFile())
 	if err != nil {
 		fmt.Println("Smolcorp isn't running (no record of it for this user).")

@@ -232,6 +232,15 @@ struct Role: Codable, Equatable {
             and have a second agent review it before you call it done. Keep a board of the team, the proof and what needs \
             me. Never push, merge, publish or deploy, and never pass an approval on as if it came from me.
             """, badge: "flag"),
+        Role(id: "writer", name: "Writer", agent: "claude", model: "sonnet", effort: "medium", questions: [
+            "What should you write (captions, a newsletter, a course's texts, or something else), where will it appear, and how long may each piece be?",
+            "Who reads it, in which language and tone, and which texts of mine should you match?",
+            "Which texts are already published or sent, and where should your drafts go?",
+        ], instructions: """
+            Write the texts I ask for, in my language and my tone, in plain words. Keep notes on my style in your folder \
+            and follow them. Show me a first draft and wait for my OK before you write the rest. Ask me before changing any \
+            text that's already published, and never publish, post or send anything yourself.
+            """, badge: "speech", outfit: "waistcoat"),
     ]
 
     /// The shipped roles each version came with, by id, in order: a config

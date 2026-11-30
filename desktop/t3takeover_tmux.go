@@ -82,7 +82,8 @@ func (d *Deck) t3StopInTmux(h Hire) error {
 // t3NotSignedIn is a resume refused because the desk's own Claude folder isn't signed in (SA-X9), as Hand back says it.
 const t3NotSignedIn = "it isn't signed in: sign in your hires once in Setup (Claude sign-in)."
 
-// t3ResumeInTmux starts hire h's Claude Code again on session, in a tmux session of its own made as the engine
+// t3ResumeInTmux starts hire h's Claude Code again from a checked copy of session, forked (resumeOwnCopy), in a tmux
+// session of its own made as the engine
 // makes one: its own settings (its fence, made afresh, in its command line), its ports, a new send key, the default account
 // (the one T3 Code's agent worked on), in the folder it started in. No window is opened: Setup's Open a window
 // shows it. Its socket as tmux spells it, which Hand back's last save keeps, as the engine keeps it (checked there,
@@ -98,9 +99,21 @@ func (d *Deck) t3ResumeInTmux(h Hire, session string, profiles []claudeProfile) 
 	o.DatabaseOptIn = d.config.LocalDatabaseAsksPassword
 	roles := slices.Clone(d.config.Roles)
 	d.mu.Unlock()
+	// Its session goes on only from a checked copy in its own Claude folder (FXGMRES-AGENTMODER1 N2): one on ~/.claude
+	// would be copied there, which Smolcorp never writes. Asked first, so a desk that won't start gets no settings, send
+	// key or hook key (RT126GMRES-AGENTMODER2 O3).
+	own, ownClaude := deskOwnClaude(h.ID)
+	if !ownClaude {
+		return t3Resumed{}, errT3NoOwnClaude
+	}
 	// A Claude Code that can't make a stopped guard refuse gets no desk (SANDBOX-PLAN §3.4).
 	if refusal := claudeVersionRefusal(); refusal != nil {
 		return t3Resumed{}, errors.New(refusal.Message)
+	}
+	// It goes on from its session only on a Claude Code that keeps a held call from running again (FXREALROWS), as
+	// Bring back does: asked here, before anything is made, and again by the copy's own check.
+	if refusal := claudeResumeVersionRefusal(); refusal != nil {
+		return t3Resumed{}, errors.New(refusal.Message + t3StartFresh)
 	}
 	testPort := testCopyPort()
 	tmux, err := o.deskTmux(h.ID, testPort)
@@ -124,8 +137,7 @@ func (d *Deck) t3ResumeInTmux(h Hire, session string, profiles []claudeProfile) 
 	role.Model = cmpOr(h.Model, role.Model)
 	// Take over takes only a session on the default account (t3OnDefaultAccount), so it goes on there. A desk with its
 	// own Claude folder (SA-X8) goes on in it, where Hand back brought its session back (t3BringBack), with its plans
-	// kept outside it, as the engine starts it (RT126SAX8R2); one without, in ~/.claude, with Claude Code's own plans.
-	own, ownClaude := deskOwnClaude(h.ID)
+	// kept outside it, as the engine starts it (RT126SAX8R2); one without isn't resumed (above).
 	settings, err := writeHireSettings(hireSettingsOptions{HireID: h.ID, Auto: engineAutoMode, Profile: guardHire, CLI: o.CLI,
 		Support: supportDir, ReportPort: testPort, Profiles: profiles, Run: o.Guard, IsExec: o.IsExec, OwnClaude: ownClaude,
 		Kept: deskKeptFolder(runtime.GOOS, tmux.sandboxed, h.ID), ReadsOwnFolder: !engineAutoMode})
@@ -140,33 +152,50 @@ func (d *Deck) t3ResumeInTmux(h Hire, session string, profiles []claudeProfile) 
 	if err != nil {
 		return t3Resumed{}, errors.New("its hook key couldn't be made.")
 	}
-	start := hireStart{Role: role, Resume: session, DefaultAccount: true, Settings: settings, CLIDir: filepath.Dir(o.CLI),
+	start := hireStart{Role: role, DefaultAccount: true, Settings: settings, CLIDir: filepath.Dir(o.CLI),
 		Ports: h.Ports, SendKey: sendKey, HookKey: hookKey}
-	if ownClaude {
-		start.DeskClaude = own
-		// Its sign-in, as its own folder sees it, as at every start (SA-X9).
-		if deskSignInRefusal(own, "", false) != "" {
-			return t3Resumed{}, errors.New(t3NotSignedIn)
-		}
-		// Its place checked as its start checks it, before its plans are made there, and they go to the folder as
-		// checked, never its path resolved again (FXGMHIRENOGIT126R5).
-		// A resume outside the sandbox isn't held to its place, as its start below isn't.
-		// In its sandbox, the start's own check and words (deskStartFolder); outside it, the accessor's
-		// (FXCOREWORKTREES126).
-		folder, checked, words := "", false, ""
-		if tmux.sandboxed {
-			folder, checked, words = deskStartFolder(h, deskAtOf(h, tmux.socket, profiles, o))
-		} else if checkedFolder, err := h.checkedStart(); err != nil {
-			words = err.Error()
-		} else {
-			folder = checkedFolder
-		}
-		if words != "" {
-			return t3Resumed{}, errors.New(words)
-		}
-		if makeStartPlans(folder, checked, h.ID) != nil {
-			return t3Resumed{}, errors.New("its plans folder couldn't be made.")
-		}
+	start.DeskClaude = own
+	// Its sign-in, as its own folder sees it, as at every start (SA-X9).
+	if deskSignInRefusal(own, "", false) != "" {
+		return t3Resumed{}, errors.New(t3NotSignedIn)
+	}
+	// Its place checked as its start checks it, before its plans are made there, and they go to the folder as
+	// checked, never its path resolved again (FXGMHIRENOGIT126R5).
+	// A resume outside the sandbox isn't held to its place, as its start below isn't.
+	// In its sandbox, the start's own check and words (deskStartFolder); outside it, the accessor's
+	// (FXCOREWORKTREES126).
+	folder, checked, words := "", false, ""
+	if tmux.sandboxed {
+		folder, checked, words = deskStartFolder(h, deskAtOf(h, tmux.socket, profiles, o))
+	} else if checkedFolder, err := h.checkedStart(); err != nil {
+		words = err.Error()
+	} else {
+		folder = checkedFolder
+	}
+	if words != "" {
+		return t3Resumed{}, errors.New(words)
+	}
+	if makeStartPlans(folder, checked, h.ID) != nil {
+		return t3Resumed{}, errors.New("its plans folder couldn't be made.")
+	}
+	// The session T3 Code wrote, which may hold a mode or an agent its run set, checked and copied beside it under a
+	// fresh id, less what would set those, as a hire's conversation is; that copy is resumed, forked: the desk runs
+	// as its own start line and settings say. A forked start still re-arms what its rows carry (restoreOnMount → xOn
+	// has no fork gate, and a /goal is restored on every resume), so the copy empties those: its CronCreate and
+	// ScheduleWakeup results, and its carried crons, carried asks and live goal (resumeEmptyNote). Its sessions are
+	// its fork's from then on (t3AlreadyResumed).
+	copied, err := resumeOwnCopy(own, physical(folder), session, role.ID == gmRole)
+	var refused *hireRefusal
+	if errors.As(err, &refused) && refused.Message == resumeOwnHeld {
+		return t3Resumed{}, errT3HeldCall // Handing it back again finds the same call: its words say what to do
+	}
+	if err != nil {
+		return t3Resumed{}, err
+	}
+	start.Resume, start.Fork = copied, true
+	// Its own temp folder (FXCLAUDETMP), as at every start: the one its earlier start had, when it is the core's.
+	if start.DeskTemp, err = makeDeskTemp(supportDir, h.ID); err != nil {
+		return t3Resumed{}, errors.New("its own temp folder couldn't be made.")
 	}
 	if testPort != 0 {
 		start.TestPort, start.TestSupportDir = testPort, supportDir
@@ -202,7 +231,7 @@ func (d *Deck) t3ResumeInTmux(h Hire, session string, profiles []claudeProfile) 
 		deskStarts.forget(h.ID)
 		return t3Resumed{}, err
 	}
-	_, socket, started, err := tmux.start(startIn, command)
+	paneID, socket, started, err := tmux.start(startIn, command)
 	if err != nil {
 		deskStarts.forget(h.ID)
 		// What the refused start left running in its sandbox is ended first (FXFIREREAPR1): one that can't be says so.
@@ -221,5 +250,5 @@ func (d *Deck) t3ResumeInTmux(h Hire, session string, profiles []claudeProfile) 
 	if program == "" && !tmux.sandboxed {
 		program = recordableTmux(tmuxPath()) // a stand-in runner's: the tmux this system picks now, as before
 	}
-	return t3Resumed{Socket: socket, Program: program, Server: tmux.server, Pane: started, PaneStarted: paneStartedAt(started), Sandboxed: startedInSandbox(tmux)}, nil
+	return t3Resumed{Socket: socket, Program: program, Server: tmux.server, Pane: started, PaneStarted: paneStartedAt(started), PaneID: paneID, Sandboxed: startedInSandbox(tmux)}, nil
 }

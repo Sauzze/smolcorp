@@ -21,7 +21,8 @@
  *     added: PIXEL_TERMINAL.addPanel('diff', (box, desk) => TALK_DIFF.draw(box, desk)),
  *   };
  *
- * so it touches only buildoffice's module list and one //#include line.
+ * so it touches only buildoffice's module list and one //#include line. `TALK_BUBBLE.addInput(name, make)` adds
+ * something to the bubble's input and this one (images: talk/photo.js), with a box of its own over each.
  */
 const PIXEL_TERMINAL = {
   /** How much the room grows toward the desk behind the terminal, and how long it takes, in ms. */
@@ -197,7 +198,9 @@ const PIXEL_TERMINAL = {
       p.why = make('p', 'talk-why');
       p.problem = make('p', 'talk-problem');
       const main = make('div', 'pt-main');
-      main.append(p.body, p.ask, p.panels, p.form, p.why, p.problem);
+      p.strip = make('div', 'talk-extra');
+      p.strip.hidden = true;
+      main.append(p.body, p.ask, p.panels, p.strip, p.form, p.why, p.problem);
       p.picture = make('canvas', 'pt-picture');
       const office = key('pt-office', '', () => api.close());
       office.setAttribute('aria-label', 'Back to office');
@@ -220,6 +223,8 @@ const PIXEL_TERMINAL = {
         if (!e.repeat) say();
       });
       doc.addEventListener('keydown', keyed);
+      // What other files add to the input (images), over it, a drop taken anywhere on the terminal
+      p.extras = B.inputsOf({ win, page, zone: p.el, strip: p.strip, input: p.input });
       p.dim.hidden = p.el.hidden = true;
       doc.body.append(p.dim, p.el);
     }
@@ -291,6 +296,7 @@ const PIXEL_TERMINAL = {
       p.why.textContent = input.line;
       p.why.hidden = !input.line;
       p.more.hidden = !menu().length;
+      for (const extra of p.extras) extra.show(deskOf(term.id));
       // The form lost the focus all the same (hidden under it): back in the input (read-only now) or on the terminal,
       // never on a choice
       if (typed && !B.within(p.form, doc.activeElement)) (p.form.hidden ? p.el : p.input).focus({ preventScroll: true });
@@ -457,16 +463,21 @@ const PIXEL_TERMINAL = {
       const shown = term;
       if (!shown || sending || p.input.readOnly) return;
       const words = p.input.value, text = words.trim();
-      if (!text) return;
+      if (!text && !p.extras.length) return;
+      // What the added inputs bring (images), as in the bubble: they may go alone; one not ready yet says why
+      const extra = B.extraOf(p.extras);
+      if (extra.why) return problem(extra.why);
+      if (!text && !extra.has) return;
       page.tick?.();
       // Send clicked has the focus (in Chromium): into the input before it's greyed
       B.offSend(doc, p.send, p.input, { preventScroll: true });
       sending = p.send.disabled = true;
       let res;
       try {
-        res = await page.post('/talk/say', { session: shown.id }, B.limit(win), { text, send: true });
+        res = await page.post('/talk/say', { session: shown.id }, B.limit(win), { text, send: true, ...extra.fields });
       } finally {
         sending = false;
+        extra.done(!!(res && res.ok));
       }
       const sent = !!(res && res.ok), rest = (left) => (left.startsWith(words) ? left.slice(words.length).trimStart() : left);
       if (term !== shown) {
@@ -590,6 +601,7 @@ const PIXEL_TERMINAL = {
         p.dim.remove();
         p.el.remove();
         doc.removeEventListener('keydown', keyed);
+        for (const extra of p.extras) extra.gone();
         p = null;
       },
     };

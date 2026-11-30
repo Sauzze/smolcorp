@@ -388,6 +388,24 @@
     },
     {
       "callers" : [
+        "page"
+      ],
+      "kind" : "page",
+      "method" : "GET",
+      "path" : "\/setup\/hire-account",
+      "why" : "Hire on: the Claude account the office's hires go on with more than one, or none to ask each time"
+    },
+    {
+      "callers" : [
+        "page"
+      ],
+      "kind" : "page",
+      "method" : "POST",
+      "path" : "\/setup\/hire-account",
+      "why" : "Hire on, chosen in Hires and roles: only you choose it, never the GM, a tool, an MCP key, a hire or the phone (FXHIREACCOUNT)"
+    },
+    {
+      "callers" : [
         "gm",
         "page"
       ],

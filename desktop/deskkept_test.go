@@ -388,7 +388,7 @@ func TestT3TakeOversRouteSaysWhatWasPutBack(t *testing.T) {
 	t3Kept.Lock()
 	t3Kept.status, t3Kept.at = t3Status{}, time.Time{}
 	t3Kept.Unlock()
-	d := newTestDeckAfter(t, func() { k.ownersHome(t) })
+	d := newTestDeckAfter(t, func() { k.ownersHome(t); k.ownClaude() })
 	d.mu.Lock()
 	d.config.T3CodeEnabled = true
 	d.mu.Unlock()

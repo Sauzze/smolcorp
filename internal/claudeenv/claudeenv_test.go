@@ -129,3 +129,24 @@ func TestOnlyASessionsOwnMarkersAreDefinite(t *testing.T) {
 		}
 	}
 }
+
+// An inherited CLAUDE_CODE_TMPDIR names the owner's own sessions' folder (FXCLAUDETMPR2): it is dropped, in any case,
+// though a desk gets one of its own set over the scrubbed environment; and it never says Smolcorp was started inside a
+// session, since an owner may set one in a shell profile.
+func TestAnInheritedTempFolderIsDroppedAndNeverTakenForASession(t *testing.T) {
+	for _, name := range []string{"CLAUDE_CODE_TMPDIR", "claude_code_tmpdir", "Claude_Code_TmpDir"} {
+		if !Marker(name) || Definite(name) {
+			t.Errorf("%s: a marker %v, definite %v", name, Marker(name), Definite(name))
+		}
+	}
+	if slices.Contains(kept, "CLAUDE_CODE_TMPDIR") {
+		t.Error("CLAUDE_CODE_TMPDIR is kept: a desk would share the folder its terminal's sessions keep their files in")
+	}
+	env := []string{"PATH=/bin", "CLAUDE_CODE_TMPDIR=/fake/inherited", "claude_code_tmpdir=/fake/other", "CLAUDE_CODE_USE_BEDROCK=1"}
+	if got := Scrub(env); !slices.Equal(got, []string{"PATH=/bin", "CLAUDE_CODE_USE_BEDROCK=1"}) {
+		t.Errorf("Scrub: %q", got)
+	}
+	if got := Found(env); !slices.Equal(got, []string{"CLAUDE_CODE_TMPDIR", "claude_code_tmpdir"}) {
+		t.Errorf("Found: %q", got)
+	}
+}

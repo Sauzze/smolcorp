@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -61,6 +63,11 @@ type setupHire struct {
 	gmToken bool
 	// held: the GM route's hire by a GM held to one project, its scope (hireSpec.held); nil for any other.
 	held *gmScope
+	// Resume: the id of a conversation of the owner's the hire carries on, picked in setup's sheet ("" for a fresh
+	// start), and resume, that conversation checked and held open for the engine's copy (openResumeSource), set by
+	// the route for the owner's page alone (DSGMRESUME §2.1). Nothing but the engine carries it (hireWith).
+	Resume string
+	resume *resumeSource
 }
 
 // apply puts what setup asked for into an engine hire's request. Its worktree
@@ -73,6 +80,7 @@ func (h *setupHire) apply(r *engineRequest, managerOn bool) {
 	r.AccountName = h.Account
 	r.Scope, r.ScopeRoles = h.Scope, h.ScopeRoles
 	r.Held = h.held
+	r.Resume = h.resume
 	if h.Model != "" {
 		r.Role.Model = h.Model
 	}
@@ -114,13 +122,87 @@ func hireNicknameAllowed(nickname string) bool {
 	}) < 0
 }
 
+// sendFieldsOnce is setup's hire refused for a body that names a field twice, in one spelling or two.
+const sendFieldsOnce = "Send each field once."
+
+// setupHireFields is a setup hire's body, decoded once: every gate on /setup/hire and the hire itself read this one
+// map, by each key as spelled (FXSETUPHIRECASE). A field sent twice, as "role" beside "Role", "ROLE" or a spelling
+// with a long ſ for an s, is refused rather than one of them picked: encoding/json takes such keys for one struct
+// field, so a gate decoding a struct could check one spelling while the hire read another (RT126GMRES-R5 O1).
+func setupHireFields(body []byte) (map[string]any, int, string) {
+	// The repeat check reads the whole object on its own and comes first, so a repeat gets sendFieldsOnce whatever
+	// json.Unmarshal makes of a name sent twice: Go 1.27 runs encoding/json on v2, which can refuse one
+	// (RT126SETUPHIRECASE O3). TestSetupsHireTakesEachFieldOnce pins the sentence.
+	if namesAFieldTwice(body) {
+		return nil, http.StatusBadRequest, sendFieldsOnce
+	}
+	var given map[string]any
+	if json.Unmarshal(body, &given) != nil || given == nil {
+		return nil, http.StatusBadRequest, "Send {role, folder, answers}."
+	}
+	return given, 0, ""
+}
+
+// namesAFieldTwice is whether body, one JSON object and nothing after it, has two keys that are one name to
+// strings.EqualFold: the same key twice, or two that differ only in case or by Unicode's simple folding (ſ is s, the
+// Kelvin sign is k), as encoding/json matches a key to a field. Keys are read unescaped, as the decode reads them.
+// Anything else is false: the decode refuses it on its own, in its own words.
+//
+// A key holding U+FFFD is left out (RT126SETUPHIRECASE O2): the decode turns every invalid UTF-8 byte into U+FFFD,
+// so two different such keys would look like one, and no field of a hire has U+FFFD in its name.
+func namesAFieldTwice(body []byte) bool {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	if open, err := decoder.Token(); err != nil || open != json.Delim('{') {
+		return false
+	}
+	seen, twice := map[string]bool{}, false
+	for decoder.More() {
+		token, err := decoder.Token()
+		key, isKey := token.(string)
+		if err != nil || !isKey {
+			return false
+		}
+		if !strings.ContainsRune(key, utf8.RuneError) {
+			folded := foldedName(key)
+			twice = twice || seen[folded]
+			seen[folded] = true
+		}
+		var skipped json.RawMessage
+		if decoder.Decode(&skipped) != nil {
+			return false
+		}
+	}
+	if end, err := decoder.Token(); err != nil || end != json.Delim('}') {
+		return false
+	}
+	_, err := decoder.Token()
+	return twice && err == io.EOF
+}
+
+// foldedName is name with each letter replaced by the least of the letters Unicode's simple folding takes it to
+// (S for each of s, S and ſ), so two names strings.EqualFold holds equal have the same foldedName, and no others do.
+func foldedName(name string) string {
+	return strings.Map(func(r rune) rune {
+		least := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			least = min(least, f)
+		}
+		return least
+	}, name)
+}
+
 // setupHireRequest checks a request's body as the Mac's BriefRoutes.hireRequest:
 // the request, or a status and why not.
 func setupHireRequest(body []byte, roles []Role, accounts []claudeProfile, home string) (setupHire, int, string) {
-	var given map[string]any
-	if json.Unmarshal(body, &given) != nil || given == nil {
-		return setupHire{}, http.StatusBadRequest, "Send {role, folder, answers}."
+	given, status, why := setupHireFields(body)
+	if status != 0 {
+		return setupHire{}, status, why
 	}
+	return setupHireRequestOf(given, roles, accounts, home)
+}
+
+// setupHireRequestOf is setupHireRequest of a body decoded already (setupHireFields).
+func setupHireRequestOf(given map[string]any, roles []Role, accounts []claudeProfile, home string) (setupHire, int, string) {
 	id, _ := given["role"].(string)
 	if id == "" {
 		return setupHire{}, http.StatusBadRequest, "Say which role to hire."
@@ -173,6 +255,19 @@ func setupHireRequest(body []byte, roles []Role, accounts []claudeProfile, home 
 		}
 		hire.APIKey = true
 	}
+	// A conversation to keep (DSGMRESUME §2.1): its id, on a Claude Code hire in a terminal, on a Claude account.
+	switch resume := given["resume"].(type) {
+	case nil:
+	case string:
+		if hire.Resume = strings.TrimSpace(resume); hire.Resume == "" {
+			break
+		}
+		if why := resumeHireRefusal(role, t3, hire.APIKey); why != "" {
+			return setupHire{}, http.StatusConflict, why
+		}
+	default:
+		return setupHire{}, http.StatusBadRequest, "The conversation to keep is named by its id."
+	}
 	path, _ := given["folder"].(string)
 	if path == "" {
 		return setupHire{}, http.StatusBadRequest, "Say which folder to hire into."
@@ -222,6 +317,45 @@ func setupHireRequest(body []byte, roles []Role, accounts []claudeProfile, home 
 	}
 	return hire, 0, ""
 }
+
+// resumeHireRefusal is why a hire of role can't keep a conversation, or "": only a Claude Code hire in a terminal, on a
+// Claude account, ever does (the engine's own check says the same, startRefusal).
+func resumeHireRefusal(role Role, t3, apiKey bool) string {
+	switch {
+	case t3:
+		return "A hire in T3 Code can't keep a conversation yet: start fresh."
+	case agentOrClaude(role.Agent) != Claude || Agent(role.Agent).IsACP():
+		return "Only a Claude Code hire can keep a conversation."
+	case apiKey:
+		return "A hire on the API key can't keep a conversation yet: start fresh."
+	}
+	return ""
+}
+
+// resumeOwnersOnly refuses a conversation named by anyone but the owner's own page (DSGMRESUME §1.5 step 1,
+// RT126GMRESUMED B1): the copy is a read of the owner's history no desk has, so the GM's token never makes it.
+// It answers Start here's /setup/hire/gm?resume= too, so it names Setup, not one sheet of it.
+const resumeOwnersOnly = "Only the owner brings a conversation into a desk, by picking it in Setup. Hire without one, or ask them to hire it there."
+
+// namesResume is whether a hire's body, decoded once (setupHireFields), names a conversation to keep in any spelling
+// encoding/json takes for "resume" (case, ſ for s), whatever its value, null included: what the owner-only gate asks.
+// The hire reads the key "resume" alone, so the gate asks of more than the hire can ever read, never less.
+func namesResume(given map[string]any) bool {
+	for key := range given {
+		if foldedName(key) == foldedName("resume") {
+			return true
+		}
+	}
+	return false
+}
+
+// resumeSpelledOtherwise refuses the page's conversation to keep sent under another spelling than resume.
+const resumeSpelledOtherwise = `Send the conversation to keep as "resume", in lower case.`
+
+// resumeNeedsEngine refuses a conversation to keep on a hire that wouldn't go through the engine: no other way copies
+// it, and the hire would start fresh unasked.
+const resumeNeedsEngine = "Only a hire Smolcorp starts in its own terminal keeps a conversation, and this one would open the old way " +
+	"(at a desk or on a floor with a folder of its own, or outside tmux): start fresh, or hire it elsewhere."
 
 // hireEngineRefusal is the Mac's answer to an engine but a terminal or T3 Code (HireDesk.HireOptions.checked).
 const hireEngineRefusal = `Where it works is "t3" (T3 Code), or left out for a terminal.`
@@ -386,11 +520,27 @@ func (d *Deck) setupHireRoute(w http.ResponseWriter, method, path string, body i
 		return false
 	}
 	data, _ := io.ReadAll(io.LimitReader(body, 1<<20))
-	var named struct {
-		Role string `json:"role"`
+	// Decoded once: the gates below and the hire read the same fields, each by its one spelling (FXSETUPHIRECASE).
+	given, status, why := setupHireFields(data)
+	if status != 0 {
+		writeStatus(w)(status, why)
+		return true
 	}
-	_ = json.Unmarshal(data, &named)
-	if why := gmSetupHireRefusal(named.Role, who, officeHires()); why != "" {
+	// A conversation is the owner's to bring, by their own click: never the GM's token's (DSGMRESUME §1.5 step 1).
+	// Asked of the map the hire reads, before anything is read for it: a body naming the field in any spelling
+	// encoding/json would take for it, "Resume" or "reſume" with a long s, is refused too (RT126GMRES-R5 B1).
+	if who != callerPage && namesResume(given) {
+		writeStatus(w)(http.StatusForbidden, resumeOwnersOnly)
+		return true
+	}
+	// The page's conversation under a spelling the hire doesn't read is refused, never a fresh start unasked
+	// (RT126GMRES-INT O3).
+	if _, exact := given["resume"]; !exact && namesResume(given) {
+		writeStatus(w)(http.StatusBadRequest, resumeSpelledOtherwise)
+		return true
+	}
+	role, _ := given["role"].(string)
+	if why := gmSetupHireRefusal(role, who, officeHires()); why != "" {
 		writeStatus(w)(http.StatusConflict, why)
 		return true
 	}
@@ -399,9 +549,14 @@ func (d *Deck) setupHireRoute(w http.ResponseWriter, method, path string, body i
 	roles, saved := slices.Clone(d.config.Roles), slices.Clone(d.config.ClaudeProfiles)
 	d.mu.Unlock()
 	// The account folders are looked in without the lock, as setup's own list is (claudeaccounts.go).
-	hire, status, why := setupHireRequest(data, roles, claudeAccountList(saved), homeDir)
+	hire, status, why := setupHireRequestOf(given, roles, claudeAccountList(saved), homeDir)
 	if status != 0 {
 		writeStatus(w)(status, why)
+		return true
+	}
+	// And of what the hire took from that map: a conversation to keep is still the page's alone (RT126GMRES-R5 B1).
+	if hire.Resume != "" && who != callerPage {
+		writeStatus(w)(http.StatusForbidden, resumeOwnersOnly)
 		return true
 	}
 	hire.byGM, hire.gmToken = who == callerGM, who == callerGM
@@ -424,6 +579,23 @@ func (d *Deck) setupHireRoute(w http.ResponseWriter, method, path string, body i
 			writeStatus(w)(http.StatusConflict, offer.Refusal)
 			return true
 		}
+	}
+	// The conversation to keep, checked and held open before anything is made (hireresume.go): of the hire's own account,
+	// had in the folder asked for, kept out by the core's records (taken under the lock, never held across the read),
+	// and since they began (recordsBegan), or older, the owner's own pick from the sheet's Older group (FXGMRES-OLDER).
+	if hire.Resume != "" {
+		source, err := openResumeSource(resumeAsk{ID: hire.Resume, Account: hire.configDir, Folder: hire.Folder, GM: hire.Role == gmRole,
+			Records: func(id string) string {
+				d.mu.Lock()
+				defer d.mu.Unlock()
+				return d.resumeRecordsRefusal(id)
+			}, Since: recordsBegan(), Older: who == callerPage, Now: time.Now})
+		if err != nil {
+			writeStatus(w)(refusalStatus(err), err.Error())
+			return true
+		}
+		defer source.Close() // the engine closes it once copied; this, on every other way out
+		hire.resume = source
 	}
 	hireInto := d.hireFromSetupSheet
 	if hire.T3 {

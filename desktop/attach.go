@@ -76,26 +76,23 @@ func parseAttach(args []string) (attachRequest, error) {
 func RunAttach(args []string) int { return runAttach(args, os.Stdin, os.Stdout, os.Stderr) }
 
 func runAttach(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	useTestCopySupport()
-	r, err := parseAttach(args)
+	// Its folder, as every command's (clisupport.go): a test copy's, when this runs in one's window (its port and
+	// folder, as windowScriptLines exports them).
+	err := useSupportFolderFor(Port, os.Getenv)
+	var r attachRequest
+	if err == nil {
+		r, err = parseAttach(args)
+	}
 	if err == nil {
 		var a attaching
 		if a, err = attachCommand(r); err == nil {
 			defer a.done()
 			a.cmd.Stdin, a.cmd.Stdout, a.cmd.Stderr = stdin, stdout, stderr
-			return runAttached(a.cmd, a.started)
+			return runAttached("smolcorp attach", a.cmd, a.started)
 		}
 	}
 	fmt.Fprintln(stderr, "smolcorp attach:", err)
 	return 1
-}
-
-// useTestCopySupport points the support folder at a test copy's, when this runs in one's window (its port and folder,
-// as windowScriptLines exports them).
-func useTestCopySupport() {
-	if dir := os.Getenv(testSupportVariable); testCopyPort() != 0 && filepath.IsAbs(dir) {
-		useSupportDir(filepath.Clean(dir))
-	}
 }
 
 // attaching is an attach to run: its command, not started; what to do once it has started, before it may go on (a
@@ -196,15 +193,16 @@ func attachEnvironment() []string {
 	return env
 }
 
-// runAttached starts cmd, then, once started, runs started (nil: nothing), waits for it and gives its exit status.
+// runAttached starts cmd, then, once started, runs started (nil: nothing), waits for it and gives its exit status. What
+// goes wrong is said on cmd's stderr after name, the command's own ("smolcorp attach", "smolcorp tmux").
 // While it runs, a signal this program gets (the window closed, an interrupt) goes on to it, and this program stays
 // until it has ended: whatever is left to do after it (an attach's canary is gone already) is done.
-func runAttached(cmd *exec.Cmd, started func() error) int {
+func runAttached(name string, cmd *exec.Cmd, started func() error) int {
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM)
 	defer signal.Stop(signals)
 	if err := cmd.Start(); err != nil {
-		fmt.Fprintln(cmd.Stderr, "smolcorp attach: tmux didn't start:", err)
+		fmt.Fprintln(cmd.Stderr, name+": tmux didn't start:", err)
 		return 1
 	}
 	ended := make(chan error, 1)
@@ -213,7 +211,7 @@ func runAttached(cmd *exec.Cmd, started func() error) int {
 		if err := started(); err != nil {
 			_ = cmd.Process.Kill()
 			<-ended
-			fmt.Fprintln(cmd.Stderr, "smolcorp attach:", err)
+			fmt.Fprintln(cmd.Stderr, name+":", err)
 			return 1
 		}
 	}

@@ -165,6 +165,9 @@ func (a Agent) isItself(commandLine string) bool {
 		return false
 	}
 	program := strings.Trim(strings.ToLower(baseName(first)), "-")
+	if a == Claude && claudeNativeInstall(first) {
+		return true
+	}
 	if program != "node" && program != "bun" {
 		return program == string(a) || program == a.foregroundName()
 	}
@@ -186,6 +189,17 @@ func (a Agent) isItself(commandLine string) bool {
 		}
 	}
 	return false
+}
+
+// claudeNativeInstall says whether program, a command line's first word, is Claude Code as Anthropic's installer puts
+// it: a file named for its version (claudeVersionWord) in claude/versions, exactly, as claudeVersionOfProgram reads
+// it. A desk's start runs the program its link resolves to (programNamed), so a native install's desk runs
+// ~/.local/share/claude/versions/2.1.332, not ~/.local/bin/claude, and ps names it so (FXSENDLOOK). A file named for a
+// version anywhere else is no Claude Code, nor is one in a versions folder that isn't claude's.
+func claudeNativeInstall(program string) bool {
+	parts := strings.FieldsFunc(program, func(r rune) bool { return r == '/' || r == '\\' })
+	n := len(parts)
+	return n >= 3 && claudeVersionWord.MatchString(parts[n-1]) && parts[n-2] == "versions" && parts[n-3] == "claude"
 }
 
 // packages are the npm packages the agent is installed as, run by Node or Bun.

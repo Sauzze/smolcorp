@@ -75,7 +75,7 @@ type talkCard struct {
 	Size   int64        `json:"size"`
 	// Whether the window can type into the desk now (talksay.go), so the bubble greys its input with the reason.
 	Typing deskTyping `json:"typing"`
-	// Whether the window can send it a picture now (photo.go): its typing, and an agent that takes pictures.
+	// Whether the window can send it a picture now (phototakers.go): its typing, then who takes images.
 	Photo deskPhoto `json:"photo"`
 }
 
@@ -274,7 +274,7 @@ func (d *Deck) talk(id string) (int, any) {
 	card.Typing = typing
 	// While photos are off (dormant.go), the card says no, with no words.
 	if photoOn {
-		card.Photo = photoTaking(typing, agent)
+		card.Photo = d.photoTaking(id, typing, agent)
 	}
 	card.Size, card.Last = talkLastOf(path)
 	return http.StatusOK, card

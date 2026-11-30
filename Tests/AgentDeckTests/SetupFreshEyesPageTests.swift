@@ -96,6 +96,21 @@ final class SetupFreshEyesPageTests: XCTestCase {
         XCTAssertFalse(page.contains("Change where hires start"))
     }
 
+    func testHireOnHasARowBesideTheHiresFolder() throws {
+        let page = try page()
+        let row = try part(page, from: #"<div class="step" id="step-hire-account""#, to: #"<div class="step" id="step-hiring""#)
+        XCTAssertTrue(row.contains(#"<div class="title">Hire on</div>"#))
+        XCTAssertTrue(row.contains(#"<select id="hire-account" aria-label="The Claude account the office's hires go on">"#))
+        XCTAssertTrue(row.contains("Used when you hire from the office or a paired phone. Settings' own Hire asks every time."))
+        // Right after the hires folder's row: no other row between them.
+        let between = try part(page, from: #"<div class="step" id="step-hire-folder""#, to: #"<div class="step" id="step-hire-account""#)
+        XCTAssertEqual(between.components(separatedBy: #"<div class="step""#).count, 2)
+        // Ask each time first, then each account by name; shown with two accounts or more; saved through its route.
+        XCTAssertTrue(page.contains("new Option('Ask each time', ''), ...names.map((name) => new Option(name, name))"))
+        XCTAssertTrue(page.contains("$('step-hire-account').hidden = profiles.length < 2 ||"))
+        XCTAssertTrue(page.contains("post(`/setup/hire-account?account=${encodeURIComponent(chosen)}`)"))
+    }
+
     // MARK: B. Floors
 
     func testAFloorsProjectHasAnAddButtonAndItsWholePath() throws {
@@ -171,5 +186,35 @@ final class SetupFreshEyesPageTests: XCTestCase {
         XCTAssertTrue(page.contains(#"<li>Over Tailscale, you can type this code instead<span id="pair-tailnet" hidden>, from anywhere, with Tailscale on your phone: <span class="address" id="pair-tailnet-address"></span></span></li>"#))
         XCTAssertFalse(page.contains("with this code\""), "a QR code carries a key that works once, not the code")
         XCTAssertTrue(page.contains("$('pair-tailnet').hidden = !p.tailnet || !p.address;"))
+    }
+
+    // MARK: Older conversations (FXGMRES-OLDER)
+
+    /// Start here's box and the hire sheet's row list conversations from before Smolcorp's records under a heading of
+    /// their own, each with its warning, and say in one line how many are under Older or left out and the moment the
+    /// records began, even with only Start fresh left; what goes with a conversation is said only once one is picked
+    /// (the run of these is TestBothBoxesSayHowManyOlderConversationsThereAreAndShowThemApart, Go).
+    func testBothBoxesShowOlderConversationsApartAndSayHowManyWereLeftOut() throws {
+        let page = try page()
+        XCTAssertTrue(page.contains(#"  const OLDER_HEADING = "Older: Smolcorp can't tell who wrote these";"#))
+        XCTAssertTrue(page.contains(#"  const OLDER_MARK = "May be a desk's from before Smolcorp kept track: read it first";"#))
+        XCTAssertTrue(page.contains(#"  const OLDER_WARNING = 'This one may have been written by a Smolcorp desk from before Smolcorp kept track of its desks: read it in Terminal before you keep it.';"#))
+        let line = try part(page, from: "  function olderConversationsLine(count, shown, since, ahead) {", to: "  /** The Older group of a list")
+        XCTAssertTrue(line.contains("    const moment = undated ? '' : when.toLocaleString('en-GB', { day: 'numeric', month: 'short', ...(when.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}), hour: '2-digit', minute: '2-digit' });"), "the moment, day and time, in one locale")
+        XCTAssertTrue(line.contains("    const from = undated ? '' : ahead === 'clock' ? ` last written before ${moment}` : ` from before Smolcorp kept track (${moment})`;"))
+        XCTAssertTrue(line.contains(#"    const why = undated ? ": Smolcorp can't read when it began keeping track." : ahead === 'clock' ? ": your Mac's clock was ahead when Smolcorp first looked." : '.';"#), "a moment ahead is never named as the records' start")
+        XCTAssertTrue(line.contains("    if (s > 0 && left > 0) return `Of ${n} conversations${from}, ${are(s)} under Older and ${are(left)} left out${why}`;"))
+        XCTAssertTrue(line.contains("    return `${n === 1 ? '1 conversation' : `${n} conversations`}${from} ${n === 1 ? 'is' : 'are'} ${s > 0 ? 'under Older' : 'left out'}${why}`;"))
+        XCTAssertTrue(page.contains("        ahead = res.headers.get('Smolcorp-Records-Ahead');"), "the sheet reads why the moment is ahead")
+        XCTAssertTrue(page.contains("    const left = res && res.ok ? olderConversationsLine(res.headers.get('Smolcorp-Older'), older.length, res.headers.get('Smolcorp-Records-Since'),\n      res.headers.get('Smolcorp-Records-Ahead')) : '';"), "so does Start here")
+        XCTAssertTrue(page.contains(#"<p class="note" id="start-gm-keep-line" hidden>Everything in that conversation"#), "said only once one is picked")
+        XCTAssertTrue(page.contains("    $('start-gm-keep-line').hidden = !(picked && picked.value);"))
+        XCTAssertTrue(page.contains("    const said = $('hs-resume-row').hidden || !(picked && picked.value) ? '' : [`Everything in that conversation"))
+        XCTAssertTrue(page.contains(#"<p class="note" id="start-gm-keep-older" hidden></p>"#))
+        XCTAssertTrue(page.contains(#"<p class="hint" id="hs-resume-older" style="margin:4px 0 0" hidden></p>"#))
+        XCTAssertTrue(page.contains("    box.hidden = pick.options.length < 2 && !left;"), "Start here's box shows with only Start fresh and the line")
+        XCTAssertTrue(page.contains("    $('hs-resume-row').hidden = $('hs-resume').options.length < 2 && $('hs-resume-older').hidden;"), "so does the sheet's row")
+        XCTAssertTrue(page.contains("    const res = await fetch(`/setup/conversations?older=1${account ? `&account=${encodeURIComponent(account)}` : ''}`"))
+        XCTAssertTrue(page.contains("&folder=${encodeURIComponent(folder)}&older=1`"))
     }
 }

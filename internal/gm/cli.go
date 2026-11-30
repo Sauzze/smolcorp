@@ -19,6 +19,10 @@ Commands:
                                 against the one printed here; once you click
                                 Allow, the command (claude unless given) starts
                                 here as your GM, its token in its environment
+  login --tmux <session> [-- <command…>]
+                                the same in a new detached tmux session of
+                                yours: see its code with
+                                smolcorp tmux attach -t <session>
   team                          who is on the team and what each is doing
   approvals                     who is waiting on a permission prompt, for you
                                 to answer (it only lists; the GM can't answer)
@@ -28,13 +32,21 @@ Commands:
   accounts                      the Claude accounts the app knows
   hire --role R [--folder F] [--account A] [--model M] [--nickname N]
        [--floor K] [--worktree] [--api-key] [--task TEXT | --task-file F]
+       [--resume ID|last [--wait S]]
                                 hire an employee (the folder defaults to the
                                 one set up for new hires). It works in a
                                 worktree of its own (on a Mac in
                                 ~/.smolcorp/worktrees, elsewhere beside the
                                 folder), not in the folder itself: the answer
                                 says where. Not the gm role:
-                                the owner hires the GM from Setup
+                                the owner hires the GM from Setup.
+                                --resume: it carries on the owner's ended
+                                conversation ID (or their newest, last) had
+                                in that folder, once the owner says yes in
+                                Setup or on their phone; until then the hire
+                                answers with the ask's id, and the same
+                                command again goes through once (--wait S
+                                asks again for up to S seconds, 90 at most)
   brief <hire> (--text TEXT | --file F)
                                 send a later brief to a hire already working
                                 (it comes to the hire as mail)
