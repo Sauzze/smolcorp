@@ -316,7 +316,7 @@ func TestASandboxedHiredGMWritesToNoDeskWhileAGMStartedByHandIsAllowed(t *testin
 	}
 	d.mu.Lock()
 	d.config.GMByHand = true
-	d.noteGM("") // what server.go's callerAndGM does at each of the GM's requests: the hired GM's own, here
+	d.noteGM("", true, hookDesks{}) // what server.go's callerAndGM does at each of the GM's requests: the hired GM's own, here
 	d.mu.Unlock()
 	for _, dest := range []mailDest{toOld, toIn} {
 		r := d.mailSandboxRefusal(callerGM, nil, dest)
@@ -427,7 +427,7 @@ func TestOffAMacSetupSaysPlainlyThatHiresDontRunInASandboxYet(t *testing.T) {
 	}
 	row := page[start:end]
 	for system, said := range map[string]string{
-		"windows": "On Windows, hires don't run in a sandbox yet; they're held by the guard only. The Windows sandbox comes in 1.26.1.",
+		"windows": "On Windows, hires don't run in a sandbox yet; they're held by the guard only. The Windows sandbox comes in a later release.",
 		"linux":   "On Linux, hires don't run in a sandbox yet; they're held by the guard only. The Linux sandbox comes in a later release.",
 	} {
 		if line := `<p class="choice-line" id="no-sandbox-` + system + `" hidden>` + said + `</p>`; !strings.Contains(row, line) {

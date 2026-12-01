@@ -116,6 +116,9 @@ func (d *Deck) fireOwnWindowHire(h Hire, tab string, agent Agent, force, keep bo
 			return closing
 		})
 		switch {
+		case !tried && message == photoStillSending:
+			// A message with images is being sent to it (inTabAs): its window is there, not gone (RT126IMG3A N4).
+			return refuse(status, message)
 		case !tried, errors.Is(closing, errTabClosed):
 			// Its tab, or its agent, has gone already: nothing is left to close.
 		case closing == nil:

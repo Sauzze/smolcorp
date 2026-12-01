@@ -28,7 +28,9 @@
 //   MATRIX_LAN      the copy's address on the Wi-Fi, as a phone there opens it (http://192.168.1.4:7780):
 //                   the plain-LAN rows (I34) need it, and say SKIPPED without
 //   MATRIX_LAUNCHER Go engine only (I5): the command line that starts an agent in a launcher's window, as
-//                   on Windows and Linux ('SMOLCORP_PORT=7781 /path/to/smolcorp' run): a "launcher" desk
+//                   on Windows and Linux ('SMOLCORP_PORT=7781 SMOLCORP_TEST_SUPPORT_DIR=/the/copys/folder
+//                   /path/to/smolcorp' run: a test copy's port goes with its folder, so the launcher sends
+//                   the copy's own key): a "launcher" desk
 //                   then runs the stand-in through it, and every stand-in row runs there too
 //
 // The desks: gm (Claude, GM role), mgr (Claude, a manager started by hand in a shell),

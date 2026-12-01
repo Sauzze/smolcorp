@@ -104,6 +104,19 @@ func tmuxStartCall(path string) func(args []string) (string, int, bool) {
 	}
 }
 
+// tmuxOwnerStart is the start `smolcorp tmux` makes of a server of the owner's own, by hand (ownertmux.go), and nothing
+// else: the tmux at program with args (which begin with tmuxServerStart's, so "off" never reaches the server's panes),
+// env as given (the owner's, as hireEnvironment leaves it, with the guard "off" for this call alone: a guarded client
+// never starts a server), not started, with no time limit (it attaches to the terminal the caller hands it). Only for a
+// socket nothing is at yet: any other call goes through tmuxClient.
+func tmuxOwnerStart(program string, env []string, args ...string) (*exec.Cmd, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := disclaim.Cmd(exec.CommandContext(ctx, program, args...))
+	cmd.Env = env
+	cmd.WaitDelay = time.Second
+	return cmd, cancel
+}
+
 // tmuxServerStart is args, a call that may start a server, with the guard variable taken out of the server's own
 // environment first, so "off" never reaches its panes (RT126SAX3 nit 1).
 func tmuxServerStart(args ...string) []string {

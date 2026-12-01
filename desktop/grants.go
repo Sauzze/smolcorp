@@ -60,6 +60,8 @@ const (
 	grantWhatMost   = 2000
 	grantAmountMost = 100
 	grantActorMost  = 100
+	// grantBriefMost is the most bytes of what an ask's asker is told of it (a resume ask's brief), shown whole too.
+	grantBriefMost = 500
 )
 
 // An ask's state: open (waits), granted or refused (answered, not yet used or told), used (a grant spent), closed
@@ -122,8 +124,16 @@ type grantRecord struct {
 	Ended    int64  `json:"ended,omitempty"`
 	State    string `json:"state"`
 	// By is the owner's channel that answered: page, phone or window.
-	By  string `json:"by,omitempty"`
-	Sig string `json:"sig"`
+	By string `json:"by,omitempty"`
+	// An ask of a kind of its own (gates.go's askKind; "" for a spend's): Brief is what its asker is shown in place of
+	// What, Bound what a yes covers besides What (in Key, never shown), About what it is about (a conversation's id),
+	// Place where that lives (verdict.place): an owner's no cools its asker's asks of the kind about either.
+	Kind  string `json:"kind,omitempty"`
+	Brief string `json:"brief,omitempty"`
+	Bound string `json:"bound,omitempty"`
+	About string `json:"about,omitempty"`
+	Place string `json:"place,omitempty"`
+	Sig   string `json:"sig"`
 }
 
 var grantIDForm = regexp.MustCompile(`^g[0-9a-f]{16}$`)
@@ -133,6 +143,17 @@ var grantKeyForm = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // them: nothing is cut, so a grant covers no more than the owner was shown.
 func grantKey(identity, what, amount string) string {
 	sum := sha256.Sum256([]byte(strings.Join([]string{identity, what, amount}, "\x00")))
+	return hex.EncodeToString(sum[:])
+}
+
+// boundGrantKey is grantKey for an ask that covers more than its text: bound, the bytes it is about as they were
+// checked (RT126GMRESUMEDR1 N3). A yes then covers those bytes alone: an ask about the same text over other bytes is
+// another ask. With no bound, grantKey.
+func boundGrantKey(identity, what, amount, bound string) string {
+	if bound == "" {
+		return grantKey(identity, what, amount)
+	}
+	sum := sha256.Sum256([]byte(strings.Join([]string{identity, what, amount, bound}, "\x00")))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -277,11 +298,25 @@ var (
 	errGrantsFull = errors.New("Too many asks wait for the owner.")
 )
 
-// grantEnd is how an ask was done with, kept in memory: a used grant or a told refusal, and the ask's key, until it
-// would run out and its cool-down is over.
+// grantSaidNoNear starts what an asker is told of an ask cooled by the owner's no to another about the same conversation
+// or in the same folder (sameSubject).
+const grantSaidNoNear = "The owner said no a moment ago to an ask about this conversation or this folder; ask again later: "
+
+// grantEnd is how an ask was done with, kept in memory: a used grant or a told refusal, and the ask's key and what it
+// was about (sameSubject), until it would run out and its cool-down is over.
 type grantEnd struct {
-	state, key     string
-	ended, expires int64
+	state, key                string
+	actor, kind, about, place string
+	ended, expires            int64
+}
+
+// sameSubject is whether an ask of kind by actor about about, in place, is about what ask v by label is: the same
+// kind of its own, the same asker, and the same thing or the same place. An owner's no to one cools the other, so
+// an asker can't put the same conversation to the owner again at once under another nickname or role, nor the
+// next one in that folder, until they give in (RT126GMRES-R6B N1).
+func sameSubject(actor, kind, about, place, label string, v verdict) bool {
+	return v.askKind != "" && kind == v.askKind && actor == label &&
+		(v.about != "" && about == v.about || v.place != "" && place == v.place)
 }
 
 // grantStore keeps the record. One mutex orders every read and write of the file; it never takes the deck's lock,
@@ -429,7 +464,9 @@ func (s *grantStore) save(records []grantRecord) error {
 // end marks records[i] done with (used or told) and keeps that in memory too, then saves.
 func (s *grantStore) end(records []grantRecord, i int, state string, now int64) error {
 	records[i].State, records[i].Ended = state, now
-	s.ended[records[i].ID] = grantEnd{state: state, key: records[i].Key, ended: now, expires: records[i].Expires}
+	r := records[i]
+	s.ended[r.ID] = grantEnd{state: state, key: r.Key, actor: r.Actor, kind: r.Kind, about: r.About, place: r.Place, ended: now,
+		expires: r.Expires}
 	for id, end := range s.ended {
 		if end.expires <= now && now-end.ended >= grantCoolDown.Milliseconds() {
 			delete(s.ended, id) // its line, signed with its expiry, is run out anyway, and its cool-down is over
@@ -482,43 +519,88 @@ func (s *grantStore) settle(a actor, v verdict) verdict {
 		return v
 	}
 	label := a.label()
-	why := unshowable("text", v.what, grantWhatMost)
+	// What the owner reads is checked whole for its length, and otherwise as checked says: an ask's own part in
+	// quotes (a conversation's title) was checked by itself where the ask was made, as the ask shows it, so the
+	// owner's text in a script of its own is never read against the core's Latin words around it (RT126GMRES-R6A N1).
+	checked := v.what
+	if v.checked != "" {
+		checked = v.checked
+	}
+	why := unshowable("text", checked, grantWhatMost)
+	if why == "" && len(v.what) > grantWhatMost {
+		why = fmt.Sprintf("its text is longer than the %d bytes the owner is shown", grantWhatMost)
+	}
 	if why == "" {
 		why = unshowable("amount", v.amount, grantAmountMost)
 	}
 	if why == "" {
 		why = unshowable("asker's name", label, grantActorMost)
 	}
+	if why == "" && v.brief != "" {
+		why = unshowable("brief", v.brief, grantBriefMost)
+	}
 	if why == "" && v.what == "" {
 		why = "it doesn't say what it is"
 	}
 	if why != "" {
+		// An ask with a brief is told its brief alone: the reason could name a letter of the owner's own text, or the
+		// script it is written in (RT126GMRES-R6A N1).
+		if v.brief != "" {
+			return refuse(v.status, resumeCantBeShown+v.brief)
+		}
 		return refuse(v.status, "This can't be put to the owner, so it is a no: "+why+".")
+	}
+	// What the asker is told of its ask: its brief, when it has one (a resume ask's what is the owner's own text).
+	told := v.what
+	if v.brief != "" {
+		told = v.brief
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	unsaved := refuse(v.status, "Smolcorp couldn't keep your ask for the owner, so this stays a no: "+v.what)
+	unsaved := refuse(v.status, "Smolcorp couldn't keep your ask for the owner, so this stays a no: "+told)
 	records, err := s.load()
 	if err != nil {
 		return unsaved
 	}
 	now := s.now().UnixMilli()
 	records = tidy(records, now)
-	key := grantKey(a.identity(), v.what, v.amount)
-	granted, refused, open, waiting, cooling := -1, -1, -1, 0, false
+	key := boundGrantKey(a.identity(), v.what, v.amount, v.bound)
+	granted, refused, open, waiting, cooling, coolingNear := -1, -1, -1, 0, false, false
+	// The asker's older asks about the same thing, still waiting, which a new one replaces (RT126GMRESUMEDR1 N10):
+	// asked again about a conversation that changed, the owner answers the ask about it as it is now, never a stale one.
+	stale := map[string]bool{}
+	cool := grantCoolDown.Milliseconds()
 	for _, end := range s.ended {
-		if end.key == key && end.state == grantClosed && now-end.ended < grantCoolDown.Milliseconds() {
+		// A replaced ask is kept with no key: never the owner's no, so it cools nothing.
+		if end.state != grantClosed || end.key == "" || now-end.ended >= cool {
+			continue
+		}
+		if end.key == key {
 			cooling = true
+		} else if sameSubject(end.actor, end.kind, end.about, end.place, label, v) {
+			coolingNear = true
 		}
 	}
 	for i, r := range records {
 		if r.Actor == label && r.State == grantOpen && !r.over(now) {
-			waiting++
+			if v.about != "" && r.Kind == v.askKind && r.About == v.about {
+				stale[r.ID] = true
+			} else {
+				waiting++
+			}
+		}
+		// The owner's no to another ask about the same conversation, or in the same folder, cools this one too, told or
+		// not yet (RT126GMRES-R6B N1).
+		if r.Key != key && r.Answered != 0 && sameSubject(r.Actor, r.Kind, r.About, r.Place, label, v) &&
+			(r.State == grantRefused && now-r.Answered < cool || r.State == grantClosed && now-r.Ended < cool) {
+			coolingNear = true
 		}
 		if r.Key != key {
 			continue
 		}
-		if r.State == grantClosed && now-r.Ended < grantCoolDown.Milliseconds() {
+		// A no told cools; an ask closed unanswered, as a newer one replaced it, was never the owner's no (RT126GMRES-R6A
+		// O2), and its key is kept out of ended below.
+		if r.State == grantClosed && r.Answered != 0 && now-r.Ended < cool {
 			cooling = true
 		}
 		if r.over(now) {
@@ -543,20 +625,32 @@ func (s *grantStore) settle(a actor, v verdict) verdict {
 		if s.end(records, refused, grantClosed, now) != nil {
 			return unsaved
 		}
-		return refuse(v.status, "The owner said no to this: "+v.what)
+		return refuse(v.status, "The owner said no to this: "+told)
 	case open >= 0:
+		v.ask = records[open].ID
 		return v
 	case cooling:
-		return refuse(v.status, "The owner said no to this a moment ago; ask again later: "+v.what)
+		return refuse(v.status, "The owner said no to this a moment ago; ask again later: "+told)
+	case coolingNear:
+		return refuse(v.status, grantSaidNoNear+told)
 	case waiting >= grantMaxOpenEach:
-		return refuse(v.status, errGrantsFull.Error()+" Yours wait already: "+v.what)
+		return refuse(v.status, errGrantsFull.Error()+" Yours wait already: "+told)
 	}
 	records, fits := room(records, now)
 	if !fits {
-		return refuse(v.status, errGrantsFull.Error()+" "+v.what)
+		return refuse(v.status, errGrantsFull.Error()+" "+told)
 	}
-	records = append(records, grantRecord{ID: newGrantID(), Actor: label, What: v.what, Amount: v.amount, Key: key,
-		At: now, Expires: now + grantTTL.Milliseconds(), State: grantOpen})
+	for i, r := range records {
+		if stale[r.ID] {
+			// Kept closed against an old copy of the file, with no key: replaced, not refused, so nothing cools.
+			records[i].State, records[i].Ended = grantClosed, now
+			s.ended[r.ID] = grantEnd{state: grantClosed, ended: now, expires: r.Expires}
+		}
+	}
+	v.ask = newGrantID()
+	records = append(records, grantRecord{ID: v.ask, Actor: label, What: v.what, Amount: v.amount, Key: key,
+		At: now, Expires: now + grantTTL.Milliseconds(), State: grantOpen, Kind: v.askKind, Brief: v.brief, Bound: v.bound, About: v.about,
+		Place: v.place})
 	if s.save(records) != nil {
 		return unsaved
 	}
@@ -592,6 +686,18 @@ func (s *grantStore) answer(by actor, id string, yes bool) (grantRecord, error) 
 		records[i].State, records[i].Answered, records[i].By = grantRefused, now, string(by)
 		if yes {
 			records[i].State = grantGranted
+		} else {
+			// A no cools the asker's asks about the same conversation or in the same folder (settle), so the others of
+			// them still waiting are closed with it, unanswered: the owner isn't asked them one after the other
+			// (RT126GMRES-R6B N1). Kept closed against an old copy of the file, with no key: they cool nothing.
+			no := verdict{askKind: r.Kind, about: r.About, place: r.Place}
+			for j, other := range records {
+				if j != i && other.State == grantOpen && !other.over(now) &&
+					sameSubject(other.Actor, other.Kind, other.About, other.Place, r.Actor, no) {
+					records[j].State, records[j].Ended = grantClosed, now
+					s.ended[other.ID] = grantEnd{state: grantClosed, ended: now, expires: other.Expires}
+				}
+			}
 		}
 		if err := s.save(tidy(records, now)); err != nil {
 			return grantRecord{}, err
@@ -622,14 +728,20 @@ func (s *grantStore) waiting() []grantRecord {
 	return open
 }
 
-// asksAnswer is the asks as the approvals lists carry them, under "asks": the longest waiting first. Never a key.
-// by, what and amount are the asker's text, whole and as it was keyed: a page shows them as text (textContent),
-// never as markup.
-func (s *grantStore) asksAnswer(now float64) []map[string]any {
+// asksAnswer is the asks as the approvals lists carry them, under "asks": the longest waiting first. Never a key nor
+// what a yes is bound to. by, what and amount are the asker's text, whole and as it was keyed: a page shows them as
+// text (textContent), never as markup. To one of the owner's channels (owner), what is what the owner answers; to
+// anyone else (the GM, a tool), an ask of a kind of its own shows its brief in its place: a resume ask's what is the
+// owner's own text, a conversation's title or first prompt, which no GM reads (DSGMRESUME §2.3).
+func (s *grantStore) asksAnswer(now float64, owner bool) []map[string]any {
 	rows := []map[string]any{}
 	for _, r := range s.waiting() {
+		what := r.What
+		if !owner && r.Kind != "" {
+			what = r.Brief
+		}
 		rows = append(rows, map[string]any{
-			"id": r.ID, "by": r.Actor, "what": r.What, "amount": r.Amount,
+			"id": r.ID, "by": r.Actor, "what": what, "amount": r.Amount, "kind": r.Kind,
 			"since": r.At, "waitingSeconds": int64(max(0, now-float64(r.At)) / 1000), "expires": r.Expires,
 		})
 	}
@@ -647,9 +759,9 @@ func (s *grantStore) asksAnswer(now float64) []map[string]any {
 // have no way to it, and grantStore.answer refuses all of them again.
 func init() {
 	refusal := func(d *Deck) string {
-		// While spend asks are off (dormant.go), GET /grants carries only a setup page's asks, and says nothing of
-		// the owner's OK for a command. On a Mac, the office's window reads it too (accessOwnerTap).
-		if !spendAsksOn {
+		// While no ask is made (dormant.go), GET /grants carries only a setup page's asks, and says nothing of the
+		// owner's OK. On a Mac, the office's window reads it too (accessOwnerTap).
+		if !ownerAsksOn() {
 			if d.macHost() != nil {
 				return "Only your paired phone, over Tailscale's HTTPS address, and the office's window on your Mac read this."
 			}
@@ -673,9 +785,14 @@ func init() {
 			// setupAsks: a setup page's asks to be opened, off a Mac, for the phone to answer (setupask.go). On a Mac
 			// there's never one (POST /setup/tap is refused there), so the list leaves the key out, and the phone's
 			// page stops asking for them (deck.html's setupAsksHere).
-			answer := map[string]any{"at": int64(now), "asks": d.grants.asksAnswer(now)}
+			answer := map[string]any{"at": int64(now), "asks": d.grants.asksAnswer(now, true)}
 			if d.macHost() == nil {
 				answer["setupAsks"] = d.setupAsks.shown()
+			}
+			// resumeAsks: the General Manager's asks to carry a conversation into a hire are made here, so the phone's
+			// page and the office's window keep looking for them, on a Mac too (deck.html's setupAsksHere).
+			if resumeAsksOn {
+				answer["resumeAsks"] = true
 			}
 			writeJSON(w, http.StatusOK, answer)
 		}})

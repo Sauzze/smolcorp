@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -182,6 +183,19 @@ func driveEveryTmuxSite(t *testing.T, sandboxed, old Hire) {
 		{"--session", "smolcorp-0a1b2c3d", "--socket", filepath.Join(t.TempDir(), "default")}, {"--team-grid", "5252"}, {sandboxed.ID}} {
 		runAttach(words, nil, io.Discard, io.Discard)
 	}
+	// `smolcorp tmux` (FXTMUXHAND): a start of the owner's own server ("off"), then an attach to it (unchecked).
+	own, err := os.MkdirTemp("", "ow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	savedBase := desksTmuxBase
+	t.Cleanup(func() { os.RemoveAll(own); desksTmuxBase = savedBase })
+	desksTmuxBase = own
+	t.Setenv("TMUX_TMPDIR", own)
+	t.Setenv("TMUX", "")
+	runOwnerTmux([]string{"-L", "own", "new-session", "-d"}, nil, io.Discard, io.Discard)
+	listenIn(t, filepath.Join(physical(own), "tmux-"+strconv.Itoa(os.Getuid()), "own"))
+	runOwnerTmux([]string{"-L", "own", "attach"}, nil, io.Discard, io.Discard)
 	// The team grid, under a Mac app that opens no window.
 	showTeamGrid(hostAnswering(func(bridgeRequest) (bridgeAnswer, error) { return bridgeAnswer{}, errUnsupported }),
 		[]string{sandboxed.ID, old.ID}, "terminal", 0)

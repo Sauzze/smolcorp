@@ -79,7 +79,8 @@ func restartDesk(h Hire, role Role, account string, profiles []claudeProfile, o 
 		return stopped("its hook key couldn't be made.")
 	}
 	start := hireStart{Role: role, Message: restartedMessage(h), ConfigDir: account, DefaultAccount: account == "", Settings: settings,
-		CLIDir: filepath.Dir(o.CLI), Ports: h.Ports, SendKey: sendKey, HookKey: hookKey, DeskClaude: deskClaudeFolder(supportDir, h.ID)}
+		CLIDir: filepath.Dir(o.CLI), Ports: h.Ports, SendKey: sendKey, HookKey: hookKey, DeskClaude: deskClaudeFolder(supportDir, h.ID),
+		DeskTemp: deskTempFolder(supportDir, h.ID)}
 	if testPort != 0 {
 		start.TestPort, start.TestSupportDir = testPort, supportDir
 	}
@@ -99,25 +100,9 @@ func restartDesk(h Hire, role Role, account string, profiles []claudeProfile, o 
 	}
 	// Its own Claude folder, made new (SA-X8): one from a start without the sandbox goes, transcripts and all, as at
 	// a fire. Trusted where it works, as its hire trusted it.
-	// Through the accessors (FXCOREWORKTREES126): a place moved or replaced since its hire is never trusted.
-	var trusted string
-	switch {
-	case checked && !h.Worktree.none():
-		tree, err := h.checkedTree() // as its row keeps it, resolved: just checked so
-		if err != nil {
-			return stopped(err.Error())
-		}
-		trusted = tree
-	case checked:
-		trusted = folder
-	case at.Projects != "":
-		trusted = physical(h.Folder.storedOnly()) // a GM with its workspace reads the folder it starts in (R15, as ruled)
-	default:
-		place, err := h.checkedPlace()
-		if err != nil {
-			return stopped(err.Error())
-		}
-		trusted = physical(place)
+	trusted, err := deskTrusted(h, folder, checked, at)
+	if err != nil {
+		return stopped(err.Error())
 	}
 	if removeDeskClaude(supportDir, h.ID) != nil {
 		return stopped("its Claude folder couldn't be made new.")
@@ -127,11 +112,20 @@ func restartDesk(h Hire, role Role, account string, profiles []claudeProfile, o 
 	if err := makeDeskClaude(start.DeskClaude, deskClaude{Account: account, Trusted: trusted}); err != nil {
 		return stopped(strings.TrimSuffix(err.Error(), ".") + ".")
 	}
+	// Its own temp folder, made new as its Claude folder is (FXCLAUDETMP): what it wrote there outside the sandbox goes.
+	removeDeskTemp(supportDir, h.ID)
+	// And its inbox: what it left there while outside its sandbox goes too (RT126IMG2A O4); a send makes it again.
+	removeDeskInbox(supportDir, h.ID)
+	if _, err := makeDeskTemp(supportDir, h.ID); err != nil {
+		_ = removeDeskClaude(supportDir, h.ID)
+		return stopped(err.Error() + ".")
+	}
 	// Its sign-in, as its new folder sees it, as at every start (SA-X9): one Claude Code says is missing refuses the
 	// restart with the engine start's words, before anything of it runs, and the folder made for it goes. An API-key
 	// desk never gets here (restartRefusal).
 	if why := deskSignInRefusal(start.DeskClaude, account, false); why != "" {
 		_ = removeDeskClaude(supportDir, h.ID)
+		removeDeskTemp(supportDir, h.ID)
 		return t3Resumed{}, t3Refused(http.StatusConflict, why+" "+name+" was stopped, and its worktree and branch are as it "+
 			"left them: once it's signed in, press Restart in the sandbox again, or fire it.")
 	}
@@ -150,7 +144,7 @@ func restartDesk(h Hire, role Role, account string, profiles []claudeProfile, o 
 		}
 		return stopped(err.Error())
 	}
-	_, socket, started, err := tmux.start(folder, command) // the folder it starts in, as deskStartFolder checked it
+	paneID, socket, started, err := tmux.start(folder, command) // the folder it starts in, as deskStartFolder checked it
 	if err != nil {
 		deskStarts.forget(h.ID)
 		// What the refused start left running in its sandbox is ended first (FXFIREREAPR1): one that can't be says so.
@@ -163,7 +157,28 @@ func restartDesk(h Hire, role Role, account string, profiles []claudeProfile, o 
 		return stopped(words)
 	}
 	deskStarts.pin(h.ID, started)
-	return t3Resumed{Socket: socket, Program: tmux.program, Server: tmux.server, Sandboxed: startedInSandbox(tmux)}, nil
+	// Its new pane's process and pane, as Hand back's resume says them: what a respawn and a closed tab are told by.
+	return t3Resumed{Socket: socket, Program: tmux.program, Server: tmux.server, Pane: started, PaneStarted: paneStartedAt(started),
+		PaneID: paneID, Sandboxed: startedInSandbox(tmux)}, nil
+}
+
+// deskTrusted is the folder desk h's own Claude folder trusts at a start in its place again, as its hire trusted it:
+// its worktree, or the folder it starts in (deskStartFolder's folder and checked), resolved. Through the accessors
+// (FXCOREWORKTREES126): a place moved or replaced since its hire is never trusted.
+func deskTrusted(h Hire, folder string, checked bool, at deskAt) (string, error) {
+	switch {
+	case checked && !h.Worktree.none():
+		return h.checkedTree() // as its row keeps it, resolved: just checked so
+	case checked:
+		return folder, nil
+	case at.Projects != "":
+		return physical(h.Folder.storedOnly()), nil // a GM with its workspace reads the folder it starts in (R15, as ruled)
+	}
+	place, err := h.checkedPlace()
+	if err != nil {
+		return "", err
+	}
+	return physical(place), nil
 }
 
 // onOwnTmux is whether desk h was started on a tmux server of its own by the engine: its recorded socket is its own
@@ -205,7 +220,7 @@ func (d *Deck) restartInSandbox(id string) (int, any) {
 	o.SandboxOff, o.DatabaseOptIn = off, d.config.LocalDatabaseAsksPassword
 	o.Worktrees = d.worktreesFolder(o.Worktrees)
 	d.mu.Unlock()
-	apply := toApply(o.DatabaseOptIn, true)[id] != ""
+	apply := toApply(o.DatabaseOptIn, true, []Hire{h}, roles)[id] != ""
 	role, account, why := restartRefusal(h, roles, saved, off, apply)
 	if why != "" {
 		return http.StatusConflict, why
@@ -249,6 +264,9 @@ func (d *Deck) restartInSandbox(id string) (int, any) {
 	}
 	if t3SaveOpen(id, func(r *Hire) {
 		r.TmuxSocket, r.TmuxProgram, r.TmuxServer, r.Sandboxed = resumed.Socket, resumed.Program, resumed.Server, resumed.Sandboxed
+		// The process its restart made, not the earlier start's: markRespawned and the prune round compare with this one.
+		// An earlier mark was about the earlier pane, so it goes, as at Hand back: the new pane is looked at again.
+		r.TmuxPane, r.TmuxPaneStarted, r.TmuxPaneID, r.Unguarded = resumed.Pane, resumed.PaneStarted, resumed.PaneID, ""
 	}) != nil {
 		return http.StatusInternalServerError, calledHire(h) + " runs in its sandbox again, but the registry couldn't be written, so it may still show without one."
 	}

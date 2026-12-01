@@ -46,17 +46,26 @@ func init() {
 				writeStatus(w)(http.StatusForbidden, typingOverWiFiOff)
 				return
 			}
-			body := decodeJSON(r.Body)
-			// The confirm box's choice, Send ⏎ or Type only; an older page's says nothing.
-			var send *bool
-			if value, ok := body["send"].(bool); ok {
-				send = &value
+			// One decode, which every gate and the typing read (photosend.go). The confirm box's choice, Send ⏎ or
+			// Type only; an older page's says nothing.
+			body, status, why := sayBodyOf(r.Body)
+			if why != "" {
+				writeStatus(w)(status, why)
+				return
 			}
-			text := stringValue(body["text"])
-			status, message := d.TypePhoneText(text, session, send)
+			if body.named && !photoOn {
+				answerDormant(w)
+				return
+			}
+			// Images, as their staging, over Tailscale only: never the Wi-Fi's plain http, Typing over Wi-Fi or not.
+			if body.named && !r.secure() {
+				writeStatus(w)(http.StatusForbidden, photoTailnetOnly)
+				return
+			}
+			status, message := d.typeMessage(textFromPhone, r.phoneID, body, session)
 			// The owner's words only from a phone the owner's tap lets in: over Tailscale, never the Wi-Fi's plain
 			// http nor the Windows window's device (ownerwords.go).
-			d.heardOwner(textFromPhone, accessOwnerTap.lets(r, r.phoneID), session, text, status, message)
+			d.heardOwner(textFromPhone, accessOwnerTap.lets(r, r.phoneID), session, body.text, status, message)
 			writeStatus(w)(status, message)
 		}})
 	registerPhoneRoute(phoneRoute{method: http.MethodPost, path: "/choose", access: accessPhone, refusal: says(phoneTextPhonesOnly),
@@ -111,6 +120,8 @@ const (
 	choiceTailnet       = "The details show only over Tailscale."
 	pickWithKeys        = "Pick an option with the deck's keys."
 	notFrontFg          = "That agent isn't in front in its terminal: bring it back with fg."
+	// A desk's own start pane runs no shell to bring it back with (agentAway): what's in front is the desk's own.
+	deskNotInFront = "Something is in front of that agent in its terminal, so nothing was sent."
 	// A failure once the words were on their way: never "Tab not found".
 	launcherLate = "The window didn't say in time whether it typed the text: it may have landed, but no Return went. Look at the desk before you try again."
 	pasteUnsaid  = "The terminal didn't say it took the text, so nothing more went. Look at the desk before you try again."
@@ -399,10 +410,11 @@ func (d *Deck) typeTextOr(gated bool, settled func(int, string), from textFrom, 
 		return status, why
 	}
 	if gated {
-		// Once the hold ends: tried again while the desk asks you something; refused otherwise, Setup says so.
+		// Once the hold ends: tried again while the desk asks you something, or a message with images is being sent
+		// to it (RT126IMG3AR1 O4, as a held send with images waits); refused otherwise, Setup says so.
 		again := func() (bool, string) {
 			status, message := d.typeTextOr(false, nil, from, text, id, send)
-			if status == http.StatusConflict && message == from.answerFirst() {
+			if status == http.StatusConflict && (message == from.answerFirst() || message == photoStillSending) {
 				return true, ""
 			}
 			if settled != nil {

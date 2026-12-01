@@ -119,17 +119,7 @@ func (p *mailPump) deliverToHire(m mailMessage, h Hire) {
 // under way, and may be called more than once. ended is closed once the pump's goroutine has returned: a test's
 // deck is checked by it, so no pump of a deck goes on reading the folders the next test puts in (FXCONTRACTRACE).
 func (d *Deck) startMailPump() (stop func(), ended <-chan struct{}) {
-	p := &mailPump{
-		outbox: d.mail,
-		hires:  func() []Hire { return readRegistry(registryPath(), false).hires },
-		bot:    d.mailDeliverBot,
-		typeIn: d.mailTypeIntoHire,
-		across: d.mailDeliveryRefusal,
-		look:   d.botMailboxLook,
-		now:    time.Now,
-		enter:  d.hold.enter,
-		leave:  d.hold.end,
-	}
+	p := d.mailPumpOf()
 	ctx, cancel := context.WithCancel(context.Background())
 	var once sync.Once
 	done := make(chan struct{})
@@ -150,6 +140,22 @@ func (d *Deck) startMailPump() (stop func(), ended <-chan struct{}) {
 		once.Do(cancel)
 		<-done
 	}, done
+}
+
+// mailPumpOf is the deck's own pump. A hire's message waits while a message with images is being sent to its desk,
+// and claims that desk while it is typed (mailTypeIn).
+func (d *Deck) mailPumpOf() *mailPump {
+	return &mailPump{
+		outbox: d.mail,
+		hires:  func() []Hire { return readRegistry(registryPath(), false).hires },
+		bot:    d.mailDeliverBot,
+		typeIn: d.mailTypeIn(d.mailTypeIntoHire),
+		across: d.mailDeliveryRefusal,
+		look:   d.botMailboxLook,
+		now:    time.Now,
+		enter:  d.hold.enter,
+		leave:  d.hold.end,
+	}
 }
 
 // mailDeckAsking says whether the app knows, from its hooks, that a session working where h does is at a

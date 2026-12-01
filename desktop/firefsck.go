@@ -22,7 +22,7 @@ import (
 )
 
 // The fire's look at the repo's stored objects (FXFIREFSCK, SIERRA's ruling #1c; in 1.26 the only guard against
-// objects rewritten in place, FXOBJSTORE being 1.26.1's). Git trusts its object store: it never hashes an object again
+// objects rewritten in place, FXOBJSTORE coming in a later release). Git trusts its object store: it never hashes an object again
 // when it reads it. A desk that may write the shared objects/ can so give a name other bytes (a loose object's file
 // rewritten, two offsets swapped in a pack's .idx, FXREPLACEREFS §5), and main then reads as the desk wants without
 // moving: a file's bytes, or a commit whose parent is the desk's, which makes the desk's branch look merged.

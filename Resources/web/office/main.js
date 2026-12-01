@@ -101,6 +101,8 @@
 
   //#include talk/tv.js
 
+  //#include talk/photo.js
+
   /* ------------------------------------------------------------ the floor */
 
   // The room is 16:9, like a screen. Desks fill the left in three rows of
@@ -36237,6 +36239,8 @@
       .map(([part, colours]) => [part, Object.fromEntries(Object.entries(colours).map(([id, hex]) => [id, css(hex)]))])),
     // The conversation's rows and pages as the talk bubble draws them, for the ▤ slate to draw them the same way
     conversation: { row: TALK_BUBBLE.row, byOrder: TALK_BUBBLE.byOrder, merge: TALK_BUBBLE.merge, older: PIXEL_TERMINAL.older },
+    // How an image is drawn again and kept by the computer (talk/photo.js), for a phone's 📷 to send its photos the same way
+    photo: TALK_PHOTO,
     // The badges a role can wear, in setup's order, and each one's icon on a canvas of its own for a role's card
     badges: BADGE_IDS, badgeIcon: (id, scale = 1) => (Object.hasOwn(BADGES, id) ? paintIcon(BADGES[id].icon, Math.max(1, Math.round(scale))) : null),
   };

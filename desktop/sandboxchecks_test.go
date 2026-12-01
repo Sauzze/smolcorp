@@ -505,12 +505,20 @@ func TestRemoteLoginAnswersOnlyWhileSomethingListens(t *testing.T) {
 	if remoteLoginAnswers(ownAddressesReached()) {
 		t.Error("a closed port answered")
 	}
-	try := checkTryWait
-	t.Cleanup(func() { checkTryWait = try })
+	// A dial that timed out: the real dial, begun once the check's time is up, so a timeout is all it can say. A
+	// nanosecond's wait alone isn't one on Windows: its clock moves in steps, so the dial may begin before the wait is
+	// seen to end, and a closed port's refusal comes first (FXCIPORT).
+	try, dial := checkTryWait, checkDial
+	t.Cleanup(func() { checkTryWait, checkDial = try, dial })
 	checkTryWait = time.Nanosecond
+	checkDial = func(ctx context.Context, network, address string) (net.Conn, error) {
+		<-ctx.Done()
+		return dial(ctx, network, address)
+	}
 	if !remoteLoginAnswers(ownAddressesReached()) {
 		t.Error("a dial that timed out counted as nothing there")
 	}
+	checkDial = dial
 	dialErr := func(network string, errno syscall.Errno) error {
 		return &net.OpError{Op: "dial", Net: network, Err: os.NewSyscallError("connect", errno)}
 	}

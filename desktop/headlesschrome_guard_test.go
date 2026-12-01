@@ -34,9 +34,9 @@ import (
 // browserHelperFiles are the files of the helper: only their helper functions may hand a browser on.
 var browserHelperFiles = []string{"headlesschrome_test.go", "headlesschrome_unix_test.go", "headlesschrome_windows_test.go"}
 
-// browserTestFiles are the files in which no string may be `open` or a path in a .app: the helper's, and the one test
-// that starts a real browser.
-var browserTestFiles = append(slices.Clone(browserHelperFiles), "setup_scroll_refresh_test.go")
+// browserTestFiles are the files in which no string may be `open` or a path in a .app: the helper's, and the tests
+// that start a real browser.
+var browserTestFiles = append(slices.Clone(browserHelperFiles), "setup_scroll_refresh_test.go", "setup_layout_test.go")
 
 // browserGuardFile is this file: its tables and the code it's tried on name every flag and driver.
 const browserGuardFile = "headlesschrome_guard_test.go"

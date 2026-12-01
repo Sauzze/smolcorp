@@ -18,6 +18,10 @@ var realAskTailnet = askTailnet
 // still can't touch the real app's files (on a Mac that folder is the Mac
 // app's own, Application Support/AgentDeck). It removes the folders after.
 func TestMain(m *testing.M) {
+	// The image send's stand-in tmux, one Claude Code pane kept in a file (photoattach_test.go).
+	if len(os.Args) > 2 && os.Args[1] == fakePaneArgument {
+		os.Exit(fakePaneMain(os.Args[2], os.Args[3:]))
+	}
 	// A desk's stand-in agent, started by the launcher stand-in below in its own terminal (voicewin_test.go): first,
 	// as it inherits the launcher's variables.
 	if len(os.Args) == 3 && os.Args[1] == voiceAgentArgument {
@@ -29,6 +33,10 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 		os.Exit(0)
+	}
+	// One command of smolcorp's, as cmd/smolcorp's main runs it, for the walk over every command (clisupport_unix_test.go).
+	if walk := os.Getenv(cliWalkVariable); walk != "" && cliWalk != nil {
+		os.Exit(cliWalk(walk))
 	}
 	// A row's stand-in for Smolcorp: this test program again, run as far as RunApp's first step (memory_test.go).
 	if part := os.Getenv(memoryStandInVariable); part != "" {
@@ -64,6 +72,13 @@ func TestMain(m *testing.M) {
 	os.Exit(runWithTempSupport(m.Run))
 }
 
+// cliWalkVariable makes this test program one command of smolcorp's, as cmd/smolcorp's main runs it (TestMain): its
+// support folder decided first, then its command. It holds as JSON the office's folder as the run finds it, and the
+// command's words. cliWalk runs it, where the walk runs (clisupport_unix_test.go).
+const cliWalkVariable = "SMOLCORP_TEST_CLI_WALK"
+
+var cliWalk func(encoded string) int
+
 // dictationCatArgument makes this test program a cat (TestMain), for the dictation rows' pane.
 const dictationCatArgument = "smolcorp-dictation-cat"
 
@@ -79,8 +94,8 @@ func runWithTempSupport(run func() int) int {
 		println("can't make a temp folder:", err.Error())
 		return 1
 	}
-	defer os.RemoveAll(root)
-	defer os.RemoveAll(realSupport)
+	defer removeTempTree(root)
+	defer removeTempTree(realSupport)
 
 	supportDir = filepath.Join(root, "support")
 	homeDir = filepath.Join(root, "home")
@@ -123,4 +138,17 @@ func runWithTempSupport(run func() int) int {
 	// stand-in of their own.
 	deskSignInFind = func() string { return "" }
 	return run()
+}
+
+// removeTempTree removes a test folder whole, its read-only folders made writable first: a `go build` a row runs
+// under the temp HOME (guardreal_test.go, talkpick_real_test.go) puts its module cache in <root>/home/go/pkg/mod,
+// which Go makes read-only, and os.RemoveAll alone left every such tree in TMPDIR (FXREALROWS2).
+func removeTempTree(root string) {
+	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && entry.IsDir() {
+			_ = os.Chmod(path, 0o700)
+		}
+		return nil
+	})
+	_ = os.RemoveAll(root)
 }

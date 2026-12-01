@@ -94,7 +94,12 @@ func (o *ownerWords) clock() time.Time {
 // terminal's trailing space and the like don't make words someone else's.
 func ownerPlain(text string) string { return strings.Join(strings.Fields(text), " ") }
 
-func ownerHash(text string) [32]byte { return sha256.Sum256([]byte(ownerPlain(text))) }
+// ownerPrompt is a prompt as the ledger compares it (ownerPlain) with Claude Code's image placeholders taken out:
+// the core types a message's images apart from its words, and Claude Code submits them together, "[Image #1] fix
+// this" (the image drop's design §5.4, « The GM ledger »). Both sides are hashed so.
+func ownerPrompt(text string) string { return ownerPlain(imagePlaceholder.ReplaceAllString(text, " ")) }
+
+func ownerHash(text string) [32]byte { return sha256.Sum256([]byte(ownerPrompt(text))) }
 
 // forget drops what is past its day, with o.mu held.
 func (o *ownerWords) forget(now time.Time) {
@@ -125,7 +130,7 @@ func (o *ownerWords) typedByCore(text string) { o.note(&o.typed, text) }
 
 // note adds text's hash to a set, the oldest going first past notOwnerMost.
 func (o *ownerWords) note(set *map[[32]byte]time.Time, text string) {
-	if ownerPlain(text) == "" {
+	if ownerPrompt(text) == "" {
 		return
 	}
 	o.mu.Lock()
@@ -174,8 +179,11 @@ func (o *ownerWords) heard(from textFrom, session, words string) {
 
 // submitted keeps a prompt of the GM's session as typed in its terminal, unless the core knows the words aren't
 // the owner's: it typed them itself (and kept them already when they were the owner's), or they are mail, a brief
-// or a bot's reply.
+// or a bot's reply. Images alone hold no words to keep.
 func (o *ownerWords) submitted(session, prompt string) {
+	if ownerPrompt(prompt) == "" {
+		return
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.forget(o.clock())
@@ -257,7 +265,8 @@ func (d *Deck) isGMSession(id string) bool {
 // coreTypes notes words the core is about to type into a tab as its own, where the tab holds the GM's session, so
 // the prompt they make is never kept as typed in its terminal. Every way the core types into a desk calls it
 // (TestEveryWayTheCoreTypesIntoADeskNotesIt): typeInto (a made button, a new conversation, /effort), typeText (the
-// phone's, the window's and a photo's words) and typeDictation (the office's mic, which Claude may have tidied).
+// phone's and the window's words), attachImages and sendAfterAttach (a message's images' paths, then its words) and
+// typeDictation (the office's mic, which Claude may have tidied).
 // heardOwner keeps the owner's words where they are. Without d.mu.
 func (d *Deck) coreTypes(tab, words string) {
 	d.mu.Lock()
@@ -271,9 +280,9 @@ func (d *Deck) coreTypes(tab, words string) {
 // heardOwner keeps the owner's words once typeText has put them into the GM's session: sent, or typed and not
 // sent. Only where ownerTap says the owner's tap lets the caller in (accessOwnerTap, decided by the route): any
 // other caller keeps nothing, and as typeText noted its words, nor does the prompt they make. Refused, or maybe
-// typed, nothing is kept.
+// typed, nothing is kept; words a send with images noted and the terminal didn't take are, so they land once.
 func (d *Deck) heardOwner(from textFrom, ownerTap bool, id, text string, status int, message string) {
-	if !ownerTap || status >= 400 && message != from.typedNotSent() {
+	if !ownerTap || status >= 400 && message != from.typedNotSent() && message != from.imagesNotSent() && message != photoWordsUntyped {
 		return
 	}
 	words, ok := preparedPhoneText(text)

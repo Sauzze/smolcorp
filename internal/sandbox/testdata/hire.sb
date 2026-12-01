@@ -1,3 +1,4 @@
+; smolcorp-profile 2
 ;; A desk's sandbox (Smolcorp, SANDBOX-PLAN Appendix A), made from its Policy at its start.
 (version 1)
 (allow default)
@@ -43,10 +44,13 @@
 (allow file-read-data file-read-xattr (literal "/Users/ada/Library/Application Support/AgentDeck/hire-guard.json")) ; the guard file: the guard reads it
 (allow file-read-data file-read-xattr (literal "/Users/ada/Library/Application Support/AgentDeck/nightshift.json")) ; a file only the core writes: read only, as the guard file
 (allow file-read-data file-read-xattr file-write* file-link (regex "^/Users/ada/Library/Application Support/AgentDeck/hires/h1/[^/]*\\.md$")) ; its status and report
+(allow file-write* file-link (regex "^/Users/ada/Library/Application Support/AgentDeck/hires/h1/[^/]*\\.md\\.tmp\\.[^/]*\\.[^/][^/][^/][^/][^/][^/][^/][^/][^/][^/][^/][^/]$")) ; its status and report: Claude Code's copy as it saves one
+(allow file-read-data file-read-xattr (literal "/Users/ada/Library/Application Support/AgentDeck/hires/h1")) ; its own folder itself: Claude Code opens it as it saves a file there
 (allow file-read-data file-read-xattr (regex "^/Users/ada/Library/Application Support/AgentDeck/hires/h1/BRIEF[^/]*\\.md$")) ; its brief and its fence
 (allow file-read-data file-read-xattr (regex "^/Users/ada/Library/Application Support/AgentDeck/hires/h1/settings\\.json$")) ; its brief and its fence
 (allow file-read-data file-read-xattr (regex "^/Users/ada/Library/Application Support/AgentDeck/hires/h1/sandbox\\.sb$")) ; its brief and its fence
 (allow file-read-data file-read-xattr (literal "/Users/ada/Library/Application Support/AgentDeck/hires/h1/reap.noindex/reap-0123456789abcdef0123456789abcdef")) ; its mark: only its sandbox reads it
+(allow file-read-data file-read-xattr (subpath "/Users/ada/Library/Application Support/AgentDeck/hires/h1/inbox")) ; its inbox: what the owner sent it, read only
 (allow file-read-data file-read-xattr file-write* file-link (subpath "/Users/ada/Library/Application Support/AgentDeck/hires/h1/claude")) ; its own Claude folder
 (allow file-read-data file-read-xattr (regex "^/Users/ada/Library/Application Support/AgentDeck/hires/h1/claude/settings[^/]*\\.json$")) ; its own Claude folder's fence
 (allow file-read-data file-read-xattr (regex "^/Users/ada/Library/Application Support/AgentDeck/hires/h1/claude/settings[^/]*\\.json[^/]*$")) ; its own Claude folder's fence
@@ -57,6 +61,7 @@
 (allow file-read-data file-read-xattr (subpath "/Users/ada/Library/Application Support/AgentDeck/hires/h1/claude/skills")) ; the links the core put in its Claude folder
 (allow file-read-data file-read-xattr (subpath "/Users/ada/Library/Application Support/AgentDeck/hires/h1/claude/plugins")) ; the links the core put in its Claude folder
 (allow file-read-data file-read-xattr (subpath "/Users/ada/Library/Application Support/AgentDeck/hires/h1/claude/output-styles")) ; the links the core put in its Claude folder
+(allow file-read-data file-read-xattr file-write* file-link (subpath "/Users/ada/Library/Application Support/AgentDeck/hires/h1/tmp")) ; its own temp folder
 (allow network-outbound (literal "/Users/ada/Library/Application Support/AgentDeck/desk-start")) ; the desk-start socket
 
 ;; Denied places nothing opens
@@ -676,10 +681,12 @@
 (deny file-link (subpath "/private/tmp/smolcorp-501")) ; no links anywhere in the socket folder
 (deny file-write-create (require-all (subpath "/private/tmp/smolcorp-501") (vnode-type SYMLINK))) ; no links anywhere in the socket folder
 (deny file-write* file-link (subpath "/private/tmp/tmux-501")) ; tmux's own folder
+(deny file-read-data file-read-xattr file-write* file-link network-outbound (subpath "/private/tmp/claude-501")) ; Claude Code's shared temp folder, whole
 (deny file-read-data file-read-xattr file-write* file-link network-outbound (subpath "/Users/ada/Library/Application Support/Smolcorp")) ; the support folder by its other name, whole
 (deny file-write* file-link (regex "^/Users/ada/Library/Application Support/AgentDeck/hires/h1/BRIEF[^/]*\\.md$")) ; its brief and its fence
 (deny file-write* file-link (regex "^/Users/ada/Library/Application Support/AgentDeck/hires/h1/settings\\.json$")) ; its brief and its fence
 (deny file-write* file-link (regex "^/Users/ada/Library/Application Support/AgentDeck/hires/h1/sandbox\\.sb$")) ; its brief and its fence
+(deny file-write* file-link (subpath "/Users/ada/Library/Application Support/AgentDeck/hires/h1/inbox")) ; its inbox: what the owner sent it, read only
 (deny file-write* file-link (regex "^/Users/ada/Library/Application Support/AgentDeck/hires/h1/claude/settings[^/]*\\.json$")) ; its own Claude folder's fence
 (deny file-write* file-link (regex "^/Users/ada/Library/Application Support/AgentDeck/hires/h1/claude/settings[^/]*\\.json[^/]*$")) ; its own Claude folder's fence
 (deny file-write* file-link (regex "^/Users/ada/Library/Application Support/AgentDeck/hires/h1/claude/\\.settings[^/]*\\.json\\.fresh-[^/]*$")) ; its own Claude folder's fence
@@ -689,6 +696,7 @@
 (deny file-write* file-link (subpath "/Users/ada/Library/Application Support/AgentDeck/hires/h1/claude/skills")) ; the links the core put in its Claude folder
 (deny file-write* file-link (subpath "/Users/ada/Library/Application Support/AgentDeck/hires/h1/claude/plugins")) ; the links the core put in its Claude folder
 (deny file-write* file-link (subpath "/Users/ada/Library/Application Support/AgentDeck/hires/h1/claude/output-styles")) ; the links the core put in its Claude folder
+(deny file-write* file-link (literal "/Users/ada/Library/Application Support/AgentDeck/hires/h1/tmp")) ; its own temp folder: the folder itself
 (deny file-read-data file-read-xattr file-write* file-link network-outbound (literal "/Users/ada/Library/Application Support/AgentDeck/serve.sock")) ; the owner's tap (serve.sock)
 (deny file-read-data file-read-xattr file-write* file-link network-outbound (subpath "/Users/ada/Library/Application Support/AgentDeck/gm-memory")) ; the GM's memory
 (deny file-read-data file-read-xattr file-write* file-link network-outbound (regex "^/Users/ada/Library/Application Support/AgentDeck/sandbox-canary-[^/]*(/.*)?$")) ; the sandbox's canary
@@ -1502,12 +1510,16 @@
 (deny file-write-create (require-all (literal "/private/tmp") (vnode-type SYMLINK))) ; the folders above a denied place can't be moved or removed
 (deny file-write-unlink file-write-mode file-write-flags file-write-acl file-write-owner file-link (literal "/private/tmp/tmux-501")) ; the folders above a denied place can't be moved or removed
 (deny file-write-create (require-all (literal "/private/tmp/tmux-501") (vnode-type SYMLINK))) ; the folders above a denied place can't be moved or removed
+(deny file-write-unlink file-write-mode file-write-flags file-write-acl file-write-owner file-link (literal "/private/tmp/claude-501")) ; the folders above a denied place can't be moved or removed
+(deny file-write-create (require-all (literal "/private/tmp/claude-501") (vnode-type SYMLINK))) ; the folders above a denied place can't be moved or removed
 (deny file-write-unlink file-write-mode file-write-flags file-write-acl file-write-owner file-link (literal "/Users/ada/Library/Application Support/Smolcorp")) ; the folders above a denied place can't be moved or removed
 (deny file-write-create (require-all (literal "/Users/ada/Library/Application Support/Smolcorp") (vnode-type SYMLINK))) ; the folders above a denied place can't be moved or removed
 (deny file-write-unlink file-write-mode file-write-flags file-write-acl file-write-owner file-link (literal "/Users/ada/Library/Application Support/AgentDeck/hires/h1")) ; the folders above a denied place can't be moved or removed
 (deny file-write-create (require-all (literal "/Users/ada/Library/Application Support/AgentDeck/hires/h1") (vnode-type SYMLINK))) ; the folders above a denied place can't be moved or removed
 (deny file-write-unlink file-write-mode file-write-flags file-write-acl file-write-owner file-link (literal "/Users/ada/Library/Application Support/AgentDeck/hires")) ; the folders above a denied place can't be moved or removed
 (deny file-write-create (require-all (literal "/Users/ada/Library/Application Support/AgentDeck/hires") (vnode-type SYMLINK))) ; the folders above a denied place can't be moved or removed
+(deny file-write-unlink file-write-mode file-write-flags file-write-acl file-write-owner file-link (literal "/Users/ada/Library/Application Support/AgentDeck/hires/h1/inbox")) ; the folders above a denied place can't be moved or removed
+(deny file-write-create (require-all (literal "/Users/ada/Library/Application Support/AgentDeck/hires/h1/inbox") (vnode-type SYMLINK))) ; the folders above a denied place can't be moved or removed
 (deny file-write-unlink file-write-mode file-write-flags file-write-acl file-write-owner file-link (literal "/Users/ada/Library/Application Support/AgentDeck/hires/h1/claude")) ; the folders above a denied place can't be moved or removed
 (deny file-write-create (require-all (literal "/Users/ada/Library/Application Support/AgentDeck/hires/h1/claude") (vnode-type SYMLINK))) ; the folders above a denied place can't be moved or removed
 (deny file-write-unlink file-write-mode file-write-flags file-write-acl file-write-owner file-link (literal "/Users/ada/Library/Application Support/AgentDeck/hires/h1/claude/CLAUDE.md")) ; the folders above a denied place can't be moved or removed
@@ -1522,6 +1534,8 @@
 (deny file-write-create (require-all (literal "/Users/ada/Library/Application Support/AgentDeck/hires/h1/claude/plugins") (vnode-type SYMLINK))) ; the folders above a denied place can't be moved or removed
 (deny file-write-unlink file-write-mode file-write-flags file-write-acl file-write-owner file-link (literal "/Users/ada/Library/Application Support/AgentDeck/hires/h1/claude/output-styles")) ; the folders above a denied place can't be moved or removed
 (deny file-write-create (require-all (literal "/Users/ada/Library/Application Support/AgentDeck/hires/h1/claude/output-styles") (vnode-type SYMLINK))) ; the folders above a denied place can't be moved or removed
+(deny file-write-unlink file-write-mode file-write-flags file-write-acl file-write-owner file-link (literal "/Users/ada/Library/Application Support/AgentDeck/hires/h1/tmp")) ; the folders above a denied place can't be moved or removed
+(deny file-write-create (require-all (literal "/Users/ada/Library/Application Support/AgentDeck/hires/h1/tmp") (vnode-type SYMLINK))) ; the folders above a denied place can't be moved or removed
 (deny file-write-unlink file-write-mode file-write-flags file-write-acl file-write-owner file-link (literal "/Users/ada/Library/Application Support/AgentDeck/serve.sock")) ; the folders above a denied place can't be moved or removed
 (deny file-write-create (require-all (literal "/Users/ada/Library/Application Support/AgentDeck/serve.sock") (vnode-type SYMLINK))) ; the folders above a denied place can't be moved or removed
 (deny file-write-unlink file-write-mode file-write-flags file-write-acl file-write-owner file-link (literal "/Users/ada/Library/Application Support/AgentDeck/gm-memory")) ; the folders above a denied place can't be moved or removed

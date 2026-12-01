@@ -93,6 +93,19 @@ import (
 //     unknown effect, healed only by ESC c, which sets them back): xterm
 //     moves the cursor, conhost moves it or writes blanks, which is the same
 //     over blanks.
+//   - SI only as the very next byte after ESC ( B, in the same write or the
+//     next: Claude Code 2.1.330's own reset of the character sets, sent
+//     after each reply. G0 is ASCII then, so SI (LS0, G0 into GL) leaves
+//     the ASCII the screen draws; xterm takes it as LS0. Windows 10's
+//     ConPTY (its conhost before mid-2020) paints it in its own buffer as
+//     a glyph (☼ on code page 437), so what reaches the screen is that
+//     character, off the list, never the SI. A re-rendering ConPTY from
+//     mid-2020 takes it as LS0 and sends nothing. A passthrough ConPTY
+//     (from 2024) takes it as LS0 and forwards it, to a conhost window or
+//     Windows Terminal, which take it as LS0 too. So no console that can
+//     send it here draws anything for it. Anything between the two (a CR,
+//     a character of several bytes), a second SI, SO, and SI after ESC ) B
+//     stay off the list.
 //
 // CSI sequences:
 //   - CUP and HVP (CSI r;c H, f), CUU CUD CUF CUB (A B C D), CHA (G) and VPA
@@ -119,6 +132,32 @@ import (
 //     never as CSI u (the cursor restored), and answer or ignore. No cell
 //     changes on either. Any other spelling (CSI 00c, CSI >1q, CSI ?0u) stays
 //     off the list, and a ?u with a number in it (?5u) is no question.
+//   - The kitty keyboard's modes popped (CSI <u, or CSI <Nu with one number,
+//     digits only), which Claude Code 2.1.330 sends each time it sets the
+//     keyboard up (before its push, CSI >5u) or gives it back (as the trust
+//     menu closes, as it leaves) once a terminal has answered its flags
+//     question. In kitty's own protocol it pops N entries off the keyboard
+//     mode stack, which changes only what keys send. xterm defines no CSI
+//     with a < marker, so it ignores it. conhost reads < as a private marker;
+//     since February 2026 its source pops its own stack (what keys send, and
+//     nothing at all inside a pseudo console), and before that it ignored it
+//     as a CSI it doesn't know. A ConPTY before February 2026 passes it on to
+//     the terminal as a CSI it doesn't know, and a passthrough one forwards
+//     it, so the launcher sees it either way. No cell changes on any of
+//     them. Two numbers, another final after <, and the flags set (CSI =…u)
+//     stay off the list.
+//   - The kitty keyboard pushed and the modifier keys set, each only in the
+//     exact form Claude Code 2.1.330 sends as it sets the keyboard up:
+//     CSI >5u, CSI >4;2m and CSI >4m. xterm (ctlseqs, xterm-412) defines no
+//     CSI > … u and ignores it, and reads the other two as XTMODKEYS
+//     (modifyOtherKeys set to 2, or reset), which changes only what keys
+//     send. Windows 10's conhost takes > as a marker none of its CSIs has
+//     and ignores all three, as does conhost up to 2026; a ConPTY passes them
+//     on. conhost now pushes its key flags for >5u (nothing at all in a
+//     pseudo console), and has no CSI > … m, which goes to its hook for
+//     sequences it doesn't know and draws nothing. No cell changes on any of
+//     them. Spelled otherwise (CSI >u, >1u, >4;1m, >5m), they stay off the
+//     list.
 //   - The private modes known to draw nothing, set or reset: the cursor
 //     shown (?25), bracketed paste (?2004), synchronized output (?2026),
 //     focus reports (?1004), the mouse reports (?9, ?1000, ?1002, ?1003,
@@ -226,6 +265,10 @@ type textScreen struct {
 	// bracketed: the agent asked for bracketed paste (mode 2004). Only said; it
 	// never changes how the screen reads.
 	bracketed bool
+
+	// afterASCIIG0: the byte just read was ESC ( B's B, which chose ASCII for
+	// G0, so an SI as the very next byte is on the list (see Write).
+	afterASCIIG0 bool
 }
 
 // screenPage is one screen's cells and cursor: the main screen or the alternate one.
@@ -537,6 +580,19 @@ func (s *textScreen) PaneState() PaneState {
 	return readPaneState(text, styles)
 }
 
+// box is the agent's input box as a send with images reads it (readBoxStyled), and the screen's state, from one
+// read; unknown as PaneState is, which reads no box.
+func (s *textScreen) box() (boxRead, PaneState, bool) {
+	if s.Unknown() {
+		return boxRead{kind: boxGone}, PaneUnknown, true
+	}
+	text, styles := s.styledText()
+	if s.styleUnsure {
+		styles = nil
+	}
+	return readBoxStyled(text, styles), readPaneState(text, styles), false
+}
+
 // Resize changes the window's size, of both pages. Fewer rows push the top
 // lines off when the cursor is at the bottom; more rows and columns add
 // blanks. Terminals differ on what a resize does to the lines (xterm and
@@ -608,6 +664,15 @@ func (s *textScreen) Write(p []byte) (int, error) {
 	}
 	for len(data) > 0 {
 		b := data[0]
+		// SI as the very next byte after ESC ( B is on the list (see above):
+		// read and cleared here for every byte, a character of several bytes
+		// included, so anything between the two breaks the page as before.
+		afterASCIIG0 := s.afterASCIIG0
+		s.afterASCIIG0 = false
+		if b == 0x0f && afterASCIIG0 && s.mode == modeGround {
+			data = data[1:]
+			continue
+		}
 		if b >= utf8.RuneSelf && s.mode == modeGround {
 			if !utf8.FullRune(data) {
 				s.pending = append([]byte(nil), data...)
@@ -703,6 +768,7 @@ func (s *textScreen) feed(b byte) {
 			return
 		}
 		s.oddMode(g, b != 'B', name+byteName(b))
+		s.afterASCIIG0 = g == modeCharsetG0 && b == 'B'
 	case modeCSI:
 		if b >= 0x20 && b <= 0x3f {
 			if len(s.params) < screenMaxCSI {
@@ -786,10 +852,16 @@ func (s *textScreen) control(b byte) {
 		s.endWrap()
 	case b < 0x20 || b == 0x7f:
 		// The other C0 controls are off the list. None moves anything a
-		// terminal keeps through a redraw: SO and SI shift to G1, which is
-		// ASCII unless ESC ) said otherwise (followed as a mode). A console
-		// may draw one (NUL, DEL) as a character, take VT and FF as line
-		// feeds, or ring the bell (BEL), which xterm ignores or does otherwise.
+		// terminal keeps through a redraw: SO shifts to G1, which is ASCII
+		// unless ESC ) said otherwise (followed as a mode), and SI back to G0
+		// (LS0). A console may draw one (NUL, DEL) as a character, take VT and
+		// FF as line feeds, or ring the bell (BEL), which xterm ignores or
+		// does otherwise. SI as the very next byte after ESC ( B is on the
+		// list and never gets here (Write): Windows 10's ConPTY paints it in
+		// its own buffer as a glyph, which comes as a character off the list;
+		// a re-rendering ConPTY takes it as LS0 and sends nothing; a
+		// passthrough one forwards it, to consoles that take it as LS0 with
+		// G0 just made ASCII. SI anywhere else still breaks the page.
 		s.breakCells("control byte " + byteName(b))
 	default:
 		s.put(rune(b))
@@ -1604,14 +1676,18 @@ var screenQuietModes = map[int]bool{
 
 // csiPrivate: CSI ? ... h/l (modes), and the private CSIs ConPTY and Claude
 // Code send as they start; any other is of unknown effect. The terminal's
-// version asked exactly as Claude Code asks it (XTVERSION >q, >0q) and the
+// version asked exactly as Claude Code asks it (XTVERSION >q, >0q), the
 // kitty keyboard's flags asked (?u with no number, which Claude Code sends
-// from 2.1.329 at least where it used to send >1u) are on the list (see
-// above). The others are off the list but known to draw nothing, so they
-// break the page until a full redraw: win32 input (?9001h, which conhost on
-// Windows 11 takes and xterm and Windows 10's conhost ignore), a mode's state
-// asked (DECRQM ?…$p), XTVERSION spelled otherwise (>00q, >1q), the kitty
-// keyboard (>…u) and modifier keys (XTMODKEYS >…m). A ?u with a number in it
+// from 2.1.329 at least where it used to send >1u), its modes popped (<u, or
+// <Nu with one number, which 2.1.330 sends each time it sets the keyboard up
+// or gives it back), and, exactly as 2.1.330 sends them, the kitty keyboard
+// pushed (>5u) and the modifier keys (XTMODKEYS >4;2m, >4m) are on the list
+// (see above). The others are off the list but known to draw nothing, so
+// they break the page until a full redraw: win32 input (?9001h, which
+// conhost on Windows 11 takes and xterm and Windows 10's conhost ignore), a
+// mode's state asked (DECRQM ?…$p), XTVERSION spelled otherwise (>00q,
+// >1q), the kitty keyboard pushed spelled otherwise (>u, >1u, >5;1u) and the
+// modifier keys spelled otherwise (>4;1m, >5m, >m). A ?u with a number in it
 // (?0u, ?5u) is no question and stays of unknown effect.
 func (s *textScreen) csiPrivate(prefix byte, params string, final byte) {
 	name := "CSI " + string(prefix) + params[:min(len(params), 24)] + byteName(final)
@@ -1620,6 +1696,11 @@ func (s *textScreen) csiPrivate(prefix byte, params string, final byte) {
 	case prefix == '>' && final == 'q' && (params == "" || params == "0"),
 		prefix == '?' && final == 'u' && params == "":
 		return // XTVERSION and the kitty keyboard's flags asked: on the list, see above
+	case prefix == '<' && final == 'u' && strings.Trim(params, "0123456789") == "":
+		return // the kitty keyboard's modes popped, one number at most: on the list, see above
+	case prefix == '>' && final == 'u' && params == "5",
+		prefix == '>' && final == 'm' && (params == "4;2" || params == "4"):
+		return // the kitty keyboard pushed and the modifier keys, as 2.1.330 sends them: on the list, see above
 	case prefix == '?' && (final == 'h' || final == 'l'):
 		// Numbers, as a terminal reads them: ?01049l is 1049.
 		on := final == 'h'

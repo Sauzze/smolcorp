@@ -57,6 +57,76 @@ final class ManagerPanelPageTests: XCTestCase {
         XCTAssertTrue(page.contains(#"id="gm-problem""#))
     }
 
+    /// FXGMFIRE: the GM's row has a Fire… like a team row's, with force and no worktree box, written once in the page so
+    /// the 1.5 s refresh can't close it, untick it or wake a button waiting for its answer; and its answer, a refusal or
+    /// what the fire said, is shown under that row, not with the token's.
+    func testTheGMFiresWithForceFromItsRowAndItsAnswerIsSaidThere() throws {
+        let page = try page()
+        let row = try XCTUnwrap(page.range(of: #"<div class="field pad" id="gm-row""#))
+        let rowEnd = try XCTUnwrap(page.range(of: #"<h3 class="sub">Team</h3>"#, range: row.upperBound..<page.endIndex))
+        let markup = page[row.lowerBound..<rowEnd.lowerBound]
+        XCTAssertTrue(markup.contains(#"<details class="menu" id="gm-fire-menu" hidden style="flex:0 1 auto;min-width:0">"#))
+        XCTAssertTrue(markup.contains(#"<summary class="btn">Fire…</summary>"#))
+        XCTAssertTrue(markup.contains(#"<input type="checkbox" id="gm-fire-force">"#))
+        XCTAssertTrue(markup.contains(#"<button class="btn" id="gm-fire">Fire the General Manager</button>"#))
+        XCTAssertTrue(markup.contains(#"<p class="note" id="gm-fire-said" hidden style="padding:0 14px 10px;border-top:0"></p>"#))
+        XCTAssertEqual(markup.components(separatedBy: #"type="checkbox""#).count - 1, 1, "force only: this fire never removes a worktree")
+        // Force's words, as the core does it on the GM's way of running (gmfire.go, FXGMFIRER1/R2). In tmux
+        // (fireEngineHireSaid, refusalOfState): nothing is typed unless idle, a worktree's uncommitted changes don't
+        // stop it, an idle GM is fired as without force, and a question or a window it can't look at still stops it.
+        XCTAssertTrue(markup.contains(#"<span id="gm-force-tmux">Fire even while it's working, has something typed and not sent, or shows a screen Smolcorp doesn't recognise: its session is then ended without typing anything, and that turn and anything typed are lost."#))
+        XCTAssertTrue(markup.contains("Force also gets past changes nobody committed in its worktree, or a worktree git can't check, and the worktree is kept."))
+        XCTAssertTrue(markup.contains("Otherwise an idle General Manager is fired just as it would be without this."))
+        XCTAssertTrue(markup.contains("A question waiting for your answer, or a window that can't be looked at, still stops the fire.</span>"))
+        XCTAssertFalse(markup.contains("(/exit)"))
+        // Elsewhere, by the computer: a launcher's window on Windows (fireLauncherHire), one of its own elsewhere
+        // (fireOwnWindowHire), and both ways named when the page doesn't know the computer. No promise about its
+        // conversation on any way.
+        XCTAssertTrue(markup.contains(#"<span id="gm-force-launcher" hidden>This General Manager is in a window Smolcorp runs for it, and nothing is ever typed into it. Force gets past a turn under way or something typed and not sent, and both are lost when it's stopped. A question, or a window Smolcorp can't read or doesn't recognise, still stops the fire.</span>"#))
+        XCTAssertTrue(markup.contains(#"<span id="gm-force-own" hidden>This General Manager is in a window of its own (one hired by 1.24). Force only marks it fired: nothing is looked at or closed, so close its window there yourself.</span>"#))
+        XCTAssertTrue(markup.contains(#"<span id="gm-force-window" hidden>This General Manager doesn't run in tmux, so force does less here, and nothing is ever typed into its window."#))
+        XCTAssertTrue(markup.contains("In a window Smolcorp runs for it (Windows), force gets past a turn under way or something typed and not sent, and both are lost when it's stopped; a question, or a window Smolcorp can't read or doesn't recognise, still stops the fire."))
+        XCTAssertTrue(markup.contains("In a window of its own (one hired by 1.24), force only marks it fired: nothing is looked at or closed, so close its window there yourself.</span>"))
+        // In Fire…'s words alone: the row's box also holds "Make this my hired General Manager, keeping its
+        // conversation" for a GM started by hand (gmadopt.go).
+        let menuEnd = try XCTUnwrap(markup.range(of: "</details>"))
+        XCTAssertFalse(markup[..<menuEnd.lowerBound].contains("conversation"))
+        // The refresh only shows or hides the menu and gives its button this GM: it never draws the menu again.
+        let start = try XCTUnwrap(page.range(of: "function renderManagerTools"))
+        let end = try XCTUnwrap(page.range(of: "const list = $('team-list');", range: start.upperBound..<page.endIndex))
+        let render = page[start.lowerBound..<end.lowerBound]
+        XCTAssertTrue(render.contains("$('gm-fire-menu').hidden = !gm;"))
+        XCTAssertTrue(render.contains("const inTmux = !!(gm && gm.tmuxSocket), platform = state.platform;"))
+        XCTAssertTrue(render.contains("$('gm-force-tmux').hidden = !inTmux;"))
+        XCTAssertTrue(render.contains("$('gm-force-launcher').hidden = inTmux || platform !== 'windows';"))
+        XCTAssertTrue(render.contains("$('gm-force-own').hidden = inTmux || !platform || platform === 'windows';"))
+        XCTAssertTrue(render.contains("$('gm-force-window').hidden = inTmux || !!platform;"))
+        // Another GM, or none, closes and unticks a menu left open, and a new GM starts without the last answer; while
+        // a fire waits, its answer does it, before the button wakes, and stays to be read.
+        XCTAssertTrue(render.contains("const shownFor = gm ? gm.id : '';"))
+        XCTAssertTrue(render.contains("if ($('gm-fire-menu').dataset.gm !== shownFor) {"))
+        XCTAssertTrue(render.contains("if (!$('gm-fire').disabled) {"))
+        XCTAssertTrue(render.contains("if (shownFor) tell('gm-fire-said', '');"))
+        XCTAssertTrue(render.contains("if ($('gm-fire-menu').dataset.gm !== gm.id) {"))
+        XCTAssertTrue(render.contains("const force = $('gm-fire-force').checked;"))
+        XCTAssertTrue(render.contains("body: JSON.stringify({ id: gm.id, ...(force ? { force: true } : {}) }) }).catch(() => null);"))
+        XCTAssertFalse(render.contains("removeWorktree"))
+        XCTAssertTrue(render.contains("tell('gm-fire-said', '');"), "cleared at the next try")
+        XCTAssertTrue(render.contains("const firedWords = await firedSaid(res);"))
+        XCTAssertTrue(render.contains("tell('gm-fire-said', firedWords || 'Your General Manager was fired.');"))
+        XCTAssertTrue(render.contains("tell('gm-fire-said', await refusal(res, \"The General Manager couldn't be fired.\"));"))
+        // A fire that went through with nothing more to say is in the ordinary hint; a 200 whose words ask something
+        // of you (close its window there), and a refusal, in the warning note.
+        XCTAssertTrue(render.contains("$('gm-fire-said').className = firedWords ? 'note' : 'hint';"))
+        XCTAssertTrue(render.contains("$('gm-fire-said').className = 'note';"))
+        XCTAssertFalse(render.contains("gm-problem"), "the token box's line keeps the token's and the manager's answers")
+        XCTAssertFalse(render.contains("replaceChildren") || render.contains("createElement"), "the menu is never drawn again")
+        let unticks = render.components(separatedBy: "$('gm-fire-force').checked = false;").count - 1
+        let enables = render.components(separatedBy: "$('gm-fire').disabled = false;").count - 1
+        XCTAssertEqual(unticks, 3, "unticked only after a fire that went through, and when its GM goes or another is hired (at a refresh, or at a waiting fire's answer)")
+        XCTAssertEqual(enables, 1, "woken only by its own answer")
+    }
+
     func testTheHireSheetOffersWorktreeModelNicknameAndTheKeyOnlyWhenThereIsOne() throws {
         let page = try page()
         for id in ["hs-worktree", "hs-model", "hs-nickname", "hs-apikey-row", "hs-apikey"] {
@@ -76,10 +146,28 @@ final class ManagerPanelPageTests: XCTestCase {
         XCTAssertTrue(page.contains(#"id="team-list""#))
         XCTAssertTrue(page.contains("{ force: true }"))
         XCTAssertTrue(page.contains("{ removeWorktree: true }"))
-        XCTAssertTrue(page.contains("Whatever it has not saved is lost"))
-        XCTAssertTrue(page.contains("It is kept if it holds changes."))
-        // Only a hire with a worktree is offered removing it.
-        XCTAssertTrue(page.contains("if (r.worktree) {"))
+        // Force's words are the way the hire runs (FXGMFIRER3): a question stops a fire even with force wherever a window
+        // is looked at, so no row promises force gets past one.
+        XCTAssertTrue(page.contains(#"    tmux: "Fire even with unsaved work: changes nobody committed are kept, but a turn under way, or something typed and not sent, is lost. Force also gets past a screen Smolcorp doesn't recognise. A question waiting for your answer, or a window that can't be looked at, still stops the fire.","#))
+        XCTAssertTrue(page.contains(#"    launcher: "Fire even with unsaved work: changes nobody committed are kept, but a turn under way, or something typed and not sent, is lost. A question waiting for your answer, or a window Smolcorp can't read or doesn't recognise, still stops the fire.","#))
+        XCTAssertTrue(page.contains(#"    own: 'It runs in a window of its own (one hired by 1.24), so force only marks it fired: nothing is looked at, closed or removed. Close its window there yourself.',"#))
+        XCTAssertTrue(page.contains(#"    unknown: "It doesn't run in tmux, so force does less. In a window Smolcorp runs for it (Windows), changes nobody committed are kept, but a turn under way, or something typed and not sent, is lost; a question, or a window Smolcorp can't read or doesn't recognise, still stops the fire. In a window of its own (one hired by 1.24), force only marks it fired: nothing is looked at, closed or removed, so close its window there yourself.","#))
+        XCTAssertTrue(page.contains("  const teamWay = (r) => r.tmuxSocket ? 'tmux' : state.platform === 'windows' ? 'launcher' : state.platform ? 'own' : 'unknown';"))
+        XCTAssertTrue(page.contains("  const teamForce = (r) => TEAM_FORCE[teamWay(r)];"))
+        XCTAssertTrue(page.contains("forceLabel.append(force, Object.assign(document.createElement('span'), { textContent: teamForce(r) }));"))
+        for gone in ["a question open", "a question nobody answered", "Whatever it has not saved is lost"] {
+            XCTAssertFalse(page.contains(gone), gone)
+        }
+        // Its worktree's line by the same way (FXGMFIRER4): a removal goes by git's status, so what git ignores goes with
+        // the tree; a hire in a window of its own always keeps it, so it gets a line and no box.
+        XCTAssertTrue(page.contains("  const TREE_GOES = 'Remove its worktree too. It is kept if it holds changes git sees; files git ignores, like a local .env, notes or build output, go with it.';"))
+        XCTAssertTrue(page.contains("    tmux: TREE_GOES,\n    launcher: TREE_GOES,\n"))
+        XCTAssertTrue(page.contains(#"    own: "Its worktree is kept: its window isn't closed from here, so it may still be at work in it.","#))
+        XCTAssertTrue(page.contains("    unknown: 'Remove its worktree too. In a window Smolcorp runs for it (Windows), it is kept if it holds changes git sees; files git ignores, like a local .env, notes or build output, go with it. In a window of its own (one hired by 1.24), it is always kept.',"))
+        XCTAssertFalse(page.contains("It is kept if it holds changes."), "only changes git sees keep it")
+        // Only a hire with a worktree is offered removing it, and one in a window of its own is told it's kept instead.
+        XCTAssertTrue(page.contains("    if (r.worktree && teamWay(r) === 'own') {\n      body.append(Object.assign(document.createElement('p'), { className: 'hint', textContent: TEAM_TREE.own }));\n    } else if (r.worktree) {"))
+        XCTAssertTrue(page.contains("removeLabel.append(remove, Object.assign(document.createElement('span'), { textContent: TEAM_TREE[teamWay(r)] }));"))
     }
 
     func testEachBotHasAMailboxFolderFieldThatCallsItsRoute() throws {
@@ -119,7 +207,7 @@ final class ManagerPanelPageTests: XCTestCase {
         XCTAssertTrue(render.contains("'Your General Manager is hired.'"))
         // The same words as the Manager card's line above it (fresh eyes, D).
         XCTAssertTrue(render.contains("'No General Manager yet: use Hire your General Manager on Easy setup.'"))
-        XCTAssertTrue(render.contains("$('gm-fire').hidden = !gm;"))
+        XCTAssertTrue(render.contains("$('gm-fire-menu').hidden = !gm;"))
     }
 
     /// A GM started by hand: the Manager card says so and does not count it, and Easy setup's hire button gives way to the same line.
@@ -133,12 +221,13 @@ final class ManagerPanelPageTests: XCTestCase {
         XCTAssertTrue(card.contains("const others = rows.filter((r) => r.role !== 'gm').length;"))
         XCTAssertTrue(card.contains("hired ? 'Your General Manager is hired.' : byHand ? 'Your General Manager was started by hand.' : 'No General Manager yet: use Hire your General Manager on Easy setup.'"))
         XCTAssertTrue(card.contains("showStartGM(byHand);"))
-        XCTAssertTrue(card.contains("$('start-gm').hidden = byHand;"))
+        // Bring back my General Manager stands in its place too, while offered or running (gmbringback.go).
+        XCTAssertTrue(card.contains("$('start-gm').hidden = byHand || bringBackShown();"))
         XCTAssertTrue(card.contains("$('start-gm-byhand').hidden = !byHand;"))
         XCTAssertTrue(page.contains(#"<span class="text" id="start-gm-byhand" hidden>Your General Manager was started by hand.</span>"#))
         // The account choice goes with the button.
         XCTAssertTrue(page.contains("|| $('start-gm').hidden;"))
         // No Fire button for a GM that was never hired.
-        XCTAssertTrue(page.contains("$('gm-fire').hidden = !gm;"))
+        XCTAssertTrue(page.contains("$('gm-fire-menu').hidden = !gm;"))
     }
 }

@@ -77,8 +77,13 @@ func TestEveryWayInAsksWhichClaudeAccountWithMoreThanOne(t *testing.T) {
 		"the GM's route": func() (int, string) { return postGMHire(t, d, asGMCaller, token, `{"role":"janitor"}`) },
 		"Start here's":   func() (int, string) { return pageCall(t, d, "POST", "/setup/hire/gm") },
 	} {
-		if code, text := hire(); code != http.StatusBadRequest || text != askWhichAccount {
-			t.Errorf("%s: %d %q, want 400 %q", name, code, text, askWhichAccount)
+		// The office's own hires can't name one: they also say where to choose the one they go on (FXHIREACCOUNT).
+		want := askWhichAccount
+		if name != "the GM's route" && name != "Start here's" {
+			want = hireOnAsk
+		}
+		if code, text := hire(); code != http.StatusBadRequest || text != want {
+			t.Errorf("%s: %d %q, want 400 %q", name, code, text, want)
 		}
 	}
 	nothingMade(t, r, h)
@@ -163,6 +168,32 @@ func TestAFireTypesExitIntoAnIdleHireAndWaitsForItsSessionToEnd(t *testing.T) {
 	}
 	if a := r.tmux.asked[slices.Index(got, "send-keys")]; !slices.Equal(a[3:], []string{"-t", hirePane, "Enter"}) {
 		t.Errorf("Return went to %q", a)
+	}
+}
+
+// RT126IMG3D O2: a desk a send with images left under its late mark, its box empty and « Pasting… » maybe hidden, is
+// fired with nothing typed: no « /exit », its server only ended.
+func TestAFireUnderALateMarkTypesNoExit(t *testing.T) {
+	d, r, hire := hiredForFire(t, "")
+	windowShows(r, pane(t, "idle-empty"), true)
+	pasted := exitingPane(r, "0", true)
+	d.mu.Lock()
+	d.engine = r.o
+	d.mu.Unlock()
+	tab := "tmux:%1@" + hire.TmuxSocket
+	d.mu.Lock()
+	d.sessions.Apply(map[string]any{"hook_event_name": "SessionStart", "source": "startup", "session_id": "s9", "cwd": "/work/api"},
+		Claude, tab, "", 20)
+	d.boxHeld = map[string]*lateMark{tab: {desk: sendingMark{session: "s9", hire: hire.ID}, agent: Claude}}
+	d.mu.Unlock()
+	if !d.lateMarkedHire(hire.ID) {
+		t.Fatal("not marked")
+	}
+	if status, said, _ := d.fireTab(tab, false); status >= http.StatusBadRequest || registered(t)[0].State != "fired" {
+		t.Fatalf("the fire: %d %q", status, said)
+	}
+	if len(*pasted) != 0 || r.tmux.ran("send-keys") || r.tmux.ran("paste-buffer") || !r.tmux.ran("kill-server") {
+		t.Errorf("pasted %q, tmux %q", *pasted, verbs(r))
 	}
 }
 

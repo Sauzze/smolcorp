@@ -328,6 +328,16 @@ func TestRefusedPrintsServerText(t *testing.T) {
 	}
 }
 
+// With the manager off, the app's 409 says where to turn it on: printed as it comes, whole.
+func TestManagerOffIsPrintedWithWhereToTurnItOn(t *testing.T) {
+	const said = "The manager is off. Turn on Let a General Manager run your team in Smolcorp's Settings, under Hires and roles."
+	app := newFakeApp(t, serve([]byte(said), 409))
+	code, _, errOut := runGM(app.env(t, withToken()), "team")
+	if code != 1 || !strings.Contains(errOut, "409") || !strings.Contains(errOut, said) {
+		t.Errorf("code %d %q", code, errOut)
+	}
+}
+
 func TestTokenNeverInMessages(t *testing.T) {
 	app := newFakeApp(t, serve([]byte("bad "+fakeToken), 500))
 	_, _, errOut := runGM(app.env(t, withToken()), "team")

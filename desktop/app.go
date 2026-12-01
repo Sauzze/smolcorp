@@ -38,13 +38,22 @@ func RunApp() int {
 	if restarted {
 		acquire = waitForInstance
 	}
-	if running, err := acquire(); running {
+	running, err := acquire()
+	if running {
 		return handOverToRunning(false)
 	} else if err != nil {
 		fmt.Fprintf(os.Stderr, "smolcorp: no instance lock (%v), going on without\n", err)
 	}
 	recordPid()
 	defer forgetPid()
+	// Every office says so in its folder, the one on a port of its own with a secret it proves itself with; a test copy
+	// never does (officeproof.go). Without the lock, another office's record is left as it is. One it can't write may
+	// stop the start (RT126CLISUPPORTR3 O1).
+	if err := recordOfficeProof(err == nil); err != nil {
+		fmt.Fprintln(os.Stderr, "smolcorp:", err)
+		return 1
+	}
+	defer forgetOfficeProof()
 	// This is the app, with a tray and windows: on Windows with WebView2, Setup opens in Smolcorp's own Settings
 	// window, and a browser's Setup only looks. Never under `smolcorp serve` (settingswindow.go). Said before the deck
 	// is made, which reads it for a General Manager started by hand (gmbyhand.go's loadByHandGM).
@@ -118,13 +127,22 @@ func RunServer() int {
 	if takeStartNotes() {
 		acquire = waitForInstance
 	}
-	if running, err := acquire(); running {
+	running, err := acquire()
+	if running {
 		return handOverToRunning(true)
 	} else if err != nil {
 		fmt.Fprintf(os.Stderr, "smolcorp: no instance lock (%v), going on without\n", err)
 	}
 	recordPid()
 	defer forgetPid()
+	// Every office says so in its folder, the one on a port of its own with a secret it proves itself with; a test copy
+	// never does (officeproof.go). Without the lock, another office's record is left as it is. One it can't write may
+	// stop the start (RT126CLISUPPORTR3 O1).
+	if err := recordOfficeProof(err == nil); err != nil {
+		fmt.Fprintln(os.Stderr, "smolcorp:", err)
+		return 1
+	}
+	defer forgetOfficeProof()
 	// Windows: an update installed over this copy asks it to make way, and
 	// what the last update set aside goes, now nothing runs it.
 	listenForMakeWay()
@@ -159,6 +177,7 @@ func stopPortableOnSignalNow(deck *Deck) {
 		// The GM's token's last change, kept for the next run (gmtokenstore.go).
 		deck.gmKept.flush(gmTokenFlushWait)
 		forgetPid()
+		forgetOfficeProof()
 		os.Exit(1)
 	}()
 }

@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -93,10 +94,9 @@ func RunSetup(args []string) int {
 		return 1
 	}
 	printChecklist(os.Stdout, report.Checks)
-	if open {
-		client.openSetup(os.Stdout)
-	}
-	if !report.Ready {
+	// Setup not asked for because this run may not send to that port is said, and isn't a success (FXRAISEPROOFR1 O2).
+	refused := open && client.openSetup(os.Stdout)
+	if !report.Ready || refused {
 		return 1
 	}
 	return 0
@@ -153,7 +153,7 @@ func (c setupClient) waitUntilItAnswers(wait time.Duration) bool {
 }
 
 func (c setupClient) send(method, path string) (*http.Response, error) {
-	key, err := readSelftestKey()
+	key, err := readSelftestKey(Port)
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +162,7 @@ func (c setupClient) send(method, path string) (*http.Response, error) {
 		return nil, err
 	}
 	request.Header.Set(selftestKeyHeader, key)
-	return c.http.Do(request)
+	return officeClient(Port, c.http).Do(request)
 }
 
 func (c setupClient) selfTest() (selfTestAnswer, error) {
@@ -184,52 +184,76 @@ func (c setupClient) selfTest() (selfTestAnswer, error) {
 // tray's Open Setup…), never from a program that only holds the check-only key.
 // On Windows it asks the running app to open Setup itself, as its tray does:
 // its own Settings window, or the browser where there's none; this program is
-// handed nothing.
-func (c setupClient) openSetup(out io.Writer) {
+// handed nothing. refused is whether it sent nothing because this run may not
+// send to that port: then why is said, never the tray's words, which would hide
+// it, and setup ends with 1.
+func (c setupClient) openSetup(out io.Writer) (refused bool) {
 	if setupSystem == "darwin" {
 		fmt.Fprintln(out, "\nTo open setup, choose Open Settings in Browser from Smolcorp's icon in the menu bar.")
-		return
+		return false
 	}
 	if setupSystem == "windows" { // the running app opens its own Settings window (settingswindow.go)
-		if said, opened := askRunningToShowSettings(c.base); opened {
+		said, opened, refusal := askRunningToShowSettings(c.base)
+		switch {
+		case refusal != nil:
+			fmt.Fprintln(out, "\n"+settingsNotAskedMessage(Port, refusal.Error()))
+			return true
+		case opened:
 			fmt.Fprintln(out, "\n"+said)
-			return
+			return false
 		}
 		fmt.Fprintln(out, "\nTo open setup, choose Open Setup… from the Smolcorp icon in the tray, or use the link smolcorp prints as it starts.")
-		return
+		return false
 	}
 	fmt.Fprintln(out, "\nTo open setup, choose Open Setup… from the Smolcorp icon in the tray. With no tray, use the link smolcorp prints as it starts; for a new one, "+noTrayNewLink+".")
 	if !setupHasDesktop() { // no browser to open anything: the office's address is what's left
 		fmt.Fprintln(out, "\nThis computer has no desktop to open a browser on. "+officeByHand(c.base))
 	}
+	return false
+}
+
+// settingsNotAskedMessage is what setup says when it sent the Smolcorp on port nothing, as this run may not send there
+// (sendRefusal): with why, as a second start says it (notAskedMessage, FXRAISEPROOFR1 O2).
+func settingsNotAskedMessage(port int, why string) string {
+	why = strings.TrimSpace(why)
+	if !strings.HasSuffix(why, ".") {
+		why += "."
+	}
+	return fmt.Sprintf("Smolcorp is running, but this command sent nothing to the Smolcorp on port %d, so it didn't ask it to open Setup: %s", port, why)
 }
 
 // askRunningToShowSettings asks the running Smolcorp at base to open Setup, as a second start asks it to show the
 // office (/raise, with the hook's key): in its own Settings window, or in the browser where it has none, which it says.
-// opened is false when it couldn't be asked, or couldn't open Setup: the tray's words are said then.
-func askRunningToShowSettings(base string) (said string, opened bool) {
-	key, err := os.ReadFile(hookKeyFile)
-	if err != nil {
-		return "", false
+// opened is false when it couldn't be asked, or couldn't open Setup: the tray's words are said then. When this run
+// may not send to Port at all (sendRefusal), nothing is sent and refused is why, as askRunningToShowOffice says it.
+func askRunningToShowSettings(base string) (said string, opened bool, refused error) {
+	var refusal sendRefusal
+	key, err := officeKey(hookKeyFile, Port)
+	if errors.As(err, &refusal) {
+		return "", false, refusal
+	} else if err != nil {
+		return "", false, nil
 	}
 	request, err := http.NewRequest(http.MethodPost, base+raisePath+"?show=settings", nil)
 	if err != nil {
-		return "", false
+		return "", false, nil
 	}
-	request.Header.Set(hookKeyHeader, strings.TrimSpace(string(key)))
-	response, err := (&http.Client{Timeout: 5 * time.Second}).Do(request)
-	if err != nil {
-		return "", false
+	request.Header.Set(hookKeyHeader, key)
+	response, err := officeClient(Port, &http.Client{Timeout: 5 * time.Second}).Do(request)
+	if errors.As(err, &refusal) {
+		return "", false, refusal
+	} else if err != nil {
+		return "", false, nil
 	}
 	defer response.Body.Close()
 	text, _ := io.ReadAll(io.LimitReader(response.Body, 1024))
 	switch response.StatusCode {
 	case http.StatusNoContent:
-		return "Setup is open in Smolcorp's own Settings window.", true
+		return "Setup is open in Smolcorp's own Settings window.", true, nil
 	case http.StatusOK:
-		return strings.TrimSpace(string(text)), true
+		return strings.TrimSpace(string(text)), true, nil
 	}
-	return "", false
+	return "", false, nil
 }
 
 // setupHasDesktop says if there is a desktop to open a browser on: a variable, for the tests.

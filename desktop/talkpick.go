@@ -230,8 +230,9 @@ func talkInputBoxAtEnd(text []string) (box, works bool) {
 		}
 		works = works || strings.Contains(text[lower], talkEscInterrupts)
 	}
+	// The upper rule may carry a hired GM's agent name, as paneBottomOf reads it (paneIsAgentRule); the lower never does.
 	upper := lower - 1
-	for ; upper >= 0 && lower-upper <= talkBoxMost && !talkRule(text[upper]); upper-- {
+	for ; upper >= 0 && lower-upper <= talkBoxMost && !talkRule(text[upper]) && !paneIsAgentRule(text[upper]); upper-- {
 	}
 	if lower < 0 || upper < 0 || lower-upper > talkBoxMost || !strings.HasPrefix(text[upper+1], "❯") {
 		return false, false

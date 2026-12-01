@@ -193,6 +193,7 @@ func TestATakenOverHireWhoseTreeTurnedCanBeFired(t *testing.T) {
 // resumed in its sandbox, as the engine's start would start it. The control: that folder for hires turned into a
 // link, the resume is refused with the start's words, nothing started.
 func TestHandBackResumesATreeMadeInTheConfiguredWorktreesFolder(t *testing.T) {
+	resumeClaude(t, "2.1.332 (Claude Code)") // Hand back goes on only on a Claude Code that keeps a held call from running (FXREALROWS)
 	d, r, _ := engineDeck(t)
 	deskSockets(t)
 	folder := physical(t.TempDir())
@@ -228,6 +229,7 @@ func TestHandBackResumesATreeMadeInTheConfiguredWorktreesFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	handBackSession(t, row, "")
 	resumed, err := d.t3ResumeInTmux(row, t3TakeOverSession, nil)
 	if err != nil || resumed.Socket != deskSocketPath(hire.ID, 0) || starts != 2 {
 		t.Fatalf("Hand back's resume: %+v %v, %d starts", resumed, err, starts)

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -99,8 +100,8 @@ func TestUnderTheMacAppAGMCanBeStartedByHand(t *testing.T) {
 	if !started || session != "gm-1" || !hasRole || role.ID != gmRole {
 		t.Errorf("started by hand %v, session %q, role %v %q", started, session, hasRole, role.ID)
 	}
-	if saved, _ := os.ReadFile(gmSessionPath()); strings.TrimSpace(string(saved)) != "gm-1" {
-		t.Errorf("gm-session holds %q", saved)
+	if _, err := os.Stat(gmSessionPath()); err == nil {
+		t.Error("gm-session was written: no file keeps the GM started by hand's session (RT126GMRES-FINAL O2)")
 	}
 	_, team, _ := fromPage(t, d, http.MethodGet, "/setup/gm/team", nil)
 	if !teamHasRole(team, "gm-1", gmRole) {
@@ -110,7 +111,11 @@ func TestUnderTheMacAppAGMCanBeStartedByHand(t *testing.T) {
 	// After a restart: the old token opens nothing (no file kept it), so the GM started by hand logs in again, and its
 	// session is the GM's from its first request with the new token.
 	d.gmKept.flush(time.Minute)
+	must(t, writePrivate(gmSessionPath(), []byte("gm-1\n"))) // as an earlier version left it
 	d2 := startDeck(t)
+	if _, err := os.Stat(gmSessionPath()); err == nil {
+		t.Error("an earlier version's gm-session is still there after the start")
+	}
 	d2.mu.Lock()
 	sameToken := d2.isGMToken(token)
 	d2.sessions.Apply(map[string]any{"hook_event_name": "SessionStart", "session_id": "gm-1", "cwd": "/work/gm"}, Claude, "tty:/dev/ttys009", "", 2)
@@ -223,4 +228,64 @@ func teamHasRole(team map[string]any, session, role string) bool {
 		}
 	}
 	return false
+}
+
+// RT126GMRES-FINAL O1: the GM's token names its session by a header, and a hired GM sees every live session's id. So
+// the header is weighed only while no General Manager is hired, and never for a session a desk reported or on a desk's
+// tab: none of those becomes the GM started by hand's (whose conversation Make this my hired General Manager offers).
+// With no GM hired, the owner's own session in Terminal still does.
+func TestTheGMsSessionHeaderNamesNoDesksSessionNorAnyWhileAGMIsHired(t *testing.T) {
+	isolate(t)
+	withMac(t)
+	d := startDeck(t)
+	managerOn(d)
+	if code, _, body := fromPage(t, d, http.MethodPost, "/setup/gm/by-hand?enabled=1", nil); code != http.StatusOK {
+		t.Fatalf("by hand on: %d %s", code, body)
+	}
+	token := tokenNow(t, d)
+	socket := filepath.Join(physical(t.TempDir()), hireSocketPrefix+"aaa111")
+	desk := Hire{ID: "aaa111", Name: "Ada", Role: "janitor", Folder: keptPath("/proj"), TmuxSocket: socket, State: "working"}
+	writeRegistryRows(t, desk)
+	if key, err := newHookKey(registryPath(), desk.ID); err != nil || key == "" {
+		t.Fatalf("its hook key: %v", err)
+	}
+	d.mu.Lock()
+	d.sessions.Apply(map[string]any{"hook_event_name": "SessionStart", "session_id": "own-1", "cwd": "/work/gm"}, Claude, "tty:/dev/ttys009", "", 1)
+	d.sessions.Apply(map[string]any{"hook_event_name": "SessionStart", "session_id": "on-tab", "cwd": "/proj"}, Claude, "tmux:%1@"+socket, "", 1)
+	d.sessions.Apply(map[string]any{"hook_event_name": "SessionStart", "session_id": "reported", "cwd": "/proj"}, Claude, "tty:/dev/ttys010", "", 1)
+	d.sessions.Get("reported").reportedBy = desk.ID
+	d.launchers["L1"] = &launcherTab{agent: Claude, folder: "/proj", hireID: desk.ID}
+	d.sessions.Apply(map[string]any{"hook_event_name": "SessionStart", "session_id": "in-launcher", "cwd": "/proj"}, Claude, "launcher:L1", "", 1)
+	d.mu.Unlock()
+	named := func(id string) (string, string) {
+		t.Helper()
+		if code, _, body := fromPage(t, d, http.MethodGet, "/setup/gm/version", map[string]string{gmTokenHeader: token, gmSessionHeader: id}); code != http.StatusOK {
+			t.Fatalf("the GM's version naming %s: %d %s", id, code, body)
+		}
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.gmHand.session, d.gmHand.remembered
+	}
+	for _, id := range []string{"on-tab", "in-launcher", "reported"} {
+		if session, remembered := named(id); session != "" || remembered != "" {
+			t.Errorf("a desk's session %s became the GM's: %q %q", id, session, remembered)
+		}
+	}
+	writeRegistryRows(t, desk, Hire{ID: "g1", Name: "Boss", Role: gmRole, State: "working"})
+	if session, remembered := named("own-1"); session != "" || remembered != "" {
+		t.Errorf("with a GM hired, the owner's session became the GM started by hand's: %q %q", session, remembered)
+	}
+	d.mu.Lock()
+	seen := d.gmHand.seen
+	d.mu.Unlock()
+	if !seen {
+		t.Error("the token's use with the setting on no longer counts (the header alone is ignored)")
+	}
+	writeRegistryRows(t, desk)
+	if session, remembered := named("own-1"); session != "own-1" || remembered != "own-1" {
+		t.Errorf("with no GM hired, the owner's own session: %q %q", session, remembered)
+	}
+	if _, err := os.Stat(gmSessionPath()); err == nil {
+		t.Error("gm-session was written (RT126GMRES-FINAL O2)")
+	}
 }

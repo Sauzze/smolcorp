@@ -19,6 +19,13 @@
 // Only the environment a start inherits is scrubbed: what Smolcorp sets on purpose (CLAUDE_CODE_DISABLE_AUTO_MEMORY
 // for the GM, CLAUDE_CONFIG_DIR, a desk's settings' CLAUDE_CODE_SHELL) goes over it afterwards. Smolcorp's own
 // process keeps its environment: `smolcorp gm`, run inside the GM's Claude Code, reads CLAUDE_CODE_SESSION_ID.
+//
+// CLAUDE_CODE_TMPDIR, the folder a Claude Code keeps its sessions' files in (pasted images, background commands'
+// output, scratchpads), is dropped as any other CLAUDE_CODE_* name: an inherited one names the owner's own sessions'
+// folder, or the terminal's, which no desk may share (FXCLAUDETMP). A desk Smolcorp gives a folder of its own
+// (<support>/hires/<id>/tmp, desktop's desktemp.go) gets it set over the scrubbed environment, as the rest of its
+// start; a start given none runs on Claude Code's default. So it is never kept, and never Definite: an owner may set
+// one in a shell profile.
 package claudeenv
 
 import (
@@ -36,6 +43,8 @@ var kept = []string{
 	"CLAUDE_CODE_SHELL", "CLAUDE_CODE_SHELL_PREFIX",
 	"CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
 	"CLAUDE_CODE_ENABLE_TELEMETRY", "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
+	// An off switch Smolcorp sets on every resumed desk (DSGMRESUME): a held tool call is never run again by itself.
+	"CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME",
 }
 
 // sessionNames are what a Claude Code session exports to everything it starts outside the CLAUDE_CODE_* namespace

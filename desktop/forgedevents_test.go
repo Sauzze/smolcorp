@@ -44,6 +44,15 @@ func hookThrough(t *testing.T, d *Deck, env map[string]string, event string) int
 	for name, value := range env {
 		t.Setenv(name, value)
 	}
+	// d answers on a port of its own: the owner's sessions' key a hook given none reads is in that copy's folder, as a
+	// test copy's hire names it (clisupport.go: the office's own folder never sends to another port).
+	if _, named := env[testSupportVariable]; !named {
+		copyFolder := t.TempDir()
+		if saved, err := os.ReadFile(hookKeyFile); err == nil {
+			writeFile(t, filepath.Join(copyFolder, "hook-key"), string(saved))
+		}
+		t.Setenv(testSupportVariable, copyFolder)
+	}
 	stdin := os.Stdin
 	defer func() { os.Stdin = stdin }()
 	read, write, err := os.Pipe()

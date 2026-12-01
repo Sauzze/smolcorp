@@ -3,6 +3,7 @@ package gm
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -215,5 +216,52 @@ func TestLoginStartsNoProgramTheCheckRefuses(t *testing.T) {
 	}
 	if len(unchecked.reqs) != 0 || start.calledTimes != 0 {
 		t.Errorf("unchecked: %d requests, %+v", len(unchecked.reqs), start)
+	}
+}
+
+// `smolcorp gm login --tmux <session>` (FXTMUXHAND): the login is handed to LoginInTmux (cmd/smolcorp's: `smolcorp
+// tmux`), with the session and the command (claude unless given); here nothing is asked, checked or started, and nothing
+// is allowed: the login in the session asks, and waits for the owner's Allow. A hire's or a GM's environment is refused
+// first; a session name that's missing, or an option, is a usage error.
+func TestLoginInTmuxHandsTheLoginToASessionOfYours(t *testing.T) {
+	start := stubStart(t)
+	type handed struct {
+		session string
+		command []string
+	}
+	var got []handed
+	saved := LoginInTmux
+	LoginInTmux = func(session string, command []string, stdout, stderr io.Writer) int {
+		got = append(got, handed{session, command})
+		return 0
+	}
+	t.Cleanup(func() { LoginInTmux = saved })
+	app := newFakeApp(t, allowing(fakeLoginToken, nil))
+	for words, want := range map[string]handed{
+		"login --tmux gm": {"gm", []string{"claude"}},
+		"login --tmux wonder -- claude --model opus": {"wonder", []string{"claude", "--model", "opus"}},
+	} {
+		got = nil
+		if code, _, errOut := runGM(app.env(t, nil), strings.Fields(words)...); code != exitOK || len(got) != 1 || got[0].session != want.session || !slices.Equal(got[0].command, want.command) {
+			t.Errorf("%s: %d %q, handed %+v", words, code, errOut, got)
+		}
+	}
+	got = nil
+	for name, vars := range map[string]map[string]string{"a hire": {hireKeyEnv: "fake-hire-key-89"}, "a GM": withToken()} {
+		if code, _, errOut := runGM(app.env(t, vars), "login", "--tmux", "gm"); code == exitOK || errOut == "" {
+			t.Errorf("%s: %d %q", name, code, errOut)
+		}
+	}
+	for _, words := range [][]string{{"login", "--tmux"}, {"login", "--tmux", "-t"}, {"login", "--tmux", "gm", "--model"}} {
+		if code, _, _ := runGM(app.env(t, nil), words...); code != exitUsage {
+			t.Errorf("%q: %d", words, code)
+		}
+	}
+	if len(got) != 0 || len(app.reqs) != 0 || start.calledTimes != 0 || len(start.checked) != 0 {
+		t.Errorf("handed %+v, %d requests, %+v", got, len(app.reqs), start)
+	}
+	LoginInTmux = nil
+	if code, _, errOut := runGM(app.env(t, nil), "login", "--tmux", "gm"); code != exitApp || !strings.Contains(errOut, "no tmux") {
+		t.Errorf("without tmux: %d %q", code, errOut)
 	}
 }

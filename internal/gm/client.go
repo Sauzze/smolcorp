@@ -75,6 +75,8 @@ type Error struct {
 	Msg    string
 	Reason string // the app's own words for a refusal, whole and unscrubbed of line ends
 	Cause  error
+	// Answer is the app's answer to a refusal as it was served (a hire waiting for the owner's OK says its ask there).
+	Answer []byte
 }
 
 func (e *Error) Error() string { return e.Msg }
@@ -373,7 +375,7 @@ func (c *Client) do(method, path string, query url.Values, body []byte, timeout 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return nil, &Error{Code: exitApp, Status: resp.StatusCode,
 			Msg:    c.scrub(fmt.Sprintf("%s answered %d: %s", appName, resp.StatusCode, errorText(resp.StatusCode, data))),
-			Reason: c.scrub(fullReason(resp.StatusCode, data))}
+			Reason: c.scrub(fullReason(resp.StatusCode, data)), Answer: data}
 	}
 	return data, nil
 }

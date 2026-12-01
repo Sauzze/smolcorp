@@ -70,6 +70,13 @@ func (d *Deck) selfTest() []check {
 	} else {
 		checks = append(checks, hooksCheck(foundAgents(), isConnected, hooksPointHere))
 	}
+	if drops := d.hookDropCheck(); drops != nil {
+		checks = append(checks, *drops)
+	}
+	// The records of hires' conversations, once they can't keep a new one (hiresessions.go).
+	if records := heardSessionsCheck(); records != nil {
+		checks = append(checks, *records)
+	}
 	d.mu.Lock()
 	scope := effectiveScope(d.config)
 	phones, waiting := phonesOnly(d.access.Phones), recordsText(recordsState(), recordsStale())

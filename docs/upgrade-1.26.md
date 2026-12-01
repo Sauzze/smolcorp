@@ -47,7 +47,7 @@ before the update stop working.
   Smolcorp never stops a desk by itself, so nothing is lost mid-task. On a
   Mac with the sandbox on, hire a Claude Code role in place of a Codex, Gemini
   CLI, OpenCode or Grok hire: 1.26.0 refuses those four there, and they come
-  back in 1.26.1.
+  back in a later release.
 - **A General Manager you start by hand** (Mac) needs a new token: run
   `smolcorp gm login` again.
 - **HTTPS through `tailscale serve`**, if you used it, has to be turned on

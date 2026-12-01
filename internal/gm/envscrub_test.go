@@ -41,6 +41,8 @@ func TestLoginStartsTheGMWithItsTokenAndNoClaudeSessionMarker(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_USE_BEDROCK", "1")
 	t.Setenv("AWS_BEARER_TOKEN_BEDROCK", "FAKEKEY-bedrock")
 	t.Setenv("CLAUDE_CONFIG_DIR", "/fake/config")
+	// The temp folder the terminal's sessions keep their files in (FXCLAUDETMPR2): the GM never shares it.
+	t.Setenv("CLAUDE_CODE_TMPDIR", "/fake/inherited/claude-temp")
 	app := newFakeApp(t, allowing(fakeLoginToken, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotFound) }))
 	if code, _, errOut := runGM(app.env(t, nil), "login", "--", standIn); code != 0 || start.calledTimes != 1 {
 		t.Fatalf("exit %d, started %d times: %q", code, start.calledTimes, errOut)
@@ -54,6 +56,9 @@ func TestLoginStartsTheGMWithItsTokenAndNoClaudeSessionMarker(t *testing.T) {
 		if slices.ContainsFunc(env, func(e string) bool { return strings.HasPrefix(e, name+"=") }) {
 			t.Errorf("the GM got %s", name)
 		}
+	}
+	if slices.Contains(env, "CLAUDE_CODE_TMPDIR=/fake/inherited/claude-temp") {
+		t.Error("the GM got the inherited CLAUDE_CODE_TMPDIR")
 	}
 	for _, kept := range []string{"CLAUDE_CODE_USE_BEDROCK=1", "AWS_BEARER_TOKEN_BEDROCK=FAKEKEY-bedrock", "SMOLCORP_ENVSCRUB1_PROBE=kept",
 		"CLAUDE_CONFIG_DIR=/fake/config"} {

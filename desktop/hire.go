@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"log"
@@ -70,6 +71,9 @@ type pendingHire struct {
 	// A plain hire's desk, with a worktree of its own (plainhireend.go): its launcher carries it, so the hire is ended
 	// once that launcher is gone.
 	plainDesk string
+	// The desk its launcher's sandbox is told (--desk), worktree or not: its own folder hires/<ownDesk>; and the Claude
+	// folder it's hired on (--claude-config), "" for ~/.claude.
+	ownDesk, ownConfig string
 }
 
 // hireToken is the only shape of token a launcher may hand back: newID's.
@@ -556,6 +560,16 @@ type hireSpec struct {
 	// placed, when set, is given where this hire works (d.lastPlace as hiredInto set it), read under the lock as the
 	// hire ends: the GM route's answer, which another hire made meanwhile can't change (FXCOREWORKTREES126).
 	placed *hiredPlace
+	// resume: Start here's conversation to keep (DSGMRESUME §1.5), or the GM route's (gmHireResume), checked and held
+	// open by its route before anything is made; the engine copies it, and hireWith lets it go whatever happens. nil
+	// for none.
+	resume *resumeSource
+	// grant: for the GM route's, the owner's yes it needs, asked of the grant record as asker (decideResume) once every
+	// refusal that needs no ask has passed, before the cooldown is spent or anything is made; what that came to is
+	// given to asked. nil for a conversation the owner picked, or none.
+	grant *resumeGrant
+	asker actor
+	asked *verdict
 }
 
 // claudeStartsHeld are the starts of your Claude Code waiting for the listings around their folder (Deck.startOnceChecked).
@@ -612,6 +626,7 @@ func fenceRefusal(program, pinned string, tmux, launcher, macApp bool) string {
 
 // hireWith is hireAs for a hireSpec.
 func (d *Deck) hireWith(s hireSpec) (int, string) {
+	defer s.resume.Close() // the engine has copied it by then, or nobody will
 	desk, roleID, floor, fromSetup, extra := s.desk, s.roleID, s.floor, s.fromSetup, s.extra
 	// The Claude accounts a hire may name: their folders are looked in without the lock, as setup's own list is.
 	d.mu.Lock()
@@ -731,11 +746,14 @@ func (d *Deck) hireWith(s hireSpec) (int, string) {
 	if Agent(program).IsACP() {
 		return http.StatusConflict, acpHireRefusal(program, s.fenced || extra != nil && extra.byGM)
 	}
-	// One GM per office, by whichever route it is hired.
+	// One GM per office, by whichever route it is hired, claimed until this hire is done: no bring back starts an
+	// old GM while this one is between its check and its row (claimGMHire).
 	if roleID == "gm" {
-		if err := d.gmRefusal(); err != nil {
+		release, err := d.claimGMHire()
+		if err != nil {
 			return refusalStatus(err), err.Error()
 		}
+		defer release()
 	}
 	// With more than one Claude account, every way in names one (the Mac's Deck.hire, C05): the office's
 	// hires, Anyone's, the GM route's and Start here's. Setup's sheet has asked already, in the same words,
@@ -744,6 +762,17 @@ func (d *Deck) hireWith(s hireSpec) (int, string) {
 	if extra != nil {
 		account, configDir = extra.Account, extra.configDir
 	} else if agentOrClaude(program) == Claude {
+		// The office's own hire (its /act, on the ground floor or upstairs) can't name one: it goes on the one chosen
+		// under Settings › Hires and roles › Hire on, or is refused in words that say where to choose it (FXHIREACCOUNT).
+		// One chosen that has gone is refused whatever the count, never swapped for the only one left. Start here's
+		// (fromSetup) and the GM route's (fenced) keep naming their own.
+		if strings.TrimSpace(account) == "" && !fromSetup && !s.fenced && (d.config.HireAccount != "" || len(accounts) > 1) {
+			var status int
+			var why string
+			if account, status, why = hireOnAccount(d.config.HireAccount, accounts); status != 0 {
+				return status, why
+			}
+		}
 		if status, why := claudeAccountRefusal(account, accounts); status != 0 {
 			return status, why
 		}
@@ -751,12 +780,22 @@ func (d *Deck) hireWith(s hireSpec) (int, string) {
 			configDir = named.Dir
 		}
 	}
+	// A conversation kept is the account's the hire is made on: one checked on another (the list of accounts changed
+	// since) isn't carried.
+	if s.resume != nil {
+		if agentOrClaude(program) != Claude {
+			return http.StatusConflict, "Only a Claude Code hire can keep a conversation."
+		}
+		if s.resume.projects != filepath.Join(cmp.Or(configDir, filepath.Join(homeDir, ".claude")), "projects") {
+			return http.StatusConflict, "Your Claude accounts changed while Smolcorp checked that conversation: try again."
+		}
+	}
 	// What the engine is told of an account, a worktree, a task, a model or a nickname that setup's sheet didn't send
 	// (Start here's, the GM route's).
 	engineExtra := extra
-	if extra == nil && (account != "" || s.worktree != nil || s.task != "" || s.model != "" || s.nickname != "" || s.held != nil) {
+	if extra == nil && (account != "" || s.worktree != nil || s.task != "" || s.model != "" || s.nickname != "" || s.held != nil || s.resume != nil) {
 		engineExtra = &setupHire{Account: account, configDir: configDir, Worktree: s.worktree == nil || *s.worktree, Task: s.task,
-			Model: s.model, Nickname: s.nickname, held: s.held}
+			Model: s.model, Nickname: s.nickname, held: s.held, resume: s.resume}
 	} else if s.held != nil {
 		// Only the GM route holds a hire to a scope, and it sends no setup sheet: one that did would drop the scope.
 		return http.StatusConflict, gmScopeNeedsEngine
@@ -797,6 +836,33 @@ func (d *Deck) hireWith(s hireSpec) (int, string) {
 	// sentence above: it hires only Claude roles anywhere.
 	if why := notOnAMacYet(agentNamed(program), d.deskSandboxInForce()); why != "" {
 		return http.StatusConflict, why
+	}
+	// A conversation of the owner's the GM asks to carry into this hire: the owner's yes, asked last of what needs no
+	// ask, so a retry while they haven't answered spends neither the cooldown nor a yes (RT126GMRESUMEDR1 N6). The
+	// grant record has a lock of its own, never the deck's.
+	if s.grant != nil {
+		// The agent and its hooks, which the hire checks below once the cooldown is spent, are checked first too, so a
+		// yes is never spent on a hire refused for them (RT126GMRES-R6A O3). Without the lock, as below; then the
+		// cooldown again, as another hire may have started meanwhile.
+		d.mu.Unlock()
+		why := agentMissing(program)
+		if why == "" && (testCopyPort() == 0 || agentOrClaude(program) != Claude) {
+			why = hooksNotConnected(Agent(program))
+		}
+		d.mu.Lock()
+		if why != "" {
+			return http.StatusConflict, why
+		}
+		if *hiring || time.Since(*lastHire) < hireCooldown {
+			return http.StatusTooManyRequests, "Hired a moment ago. Try again in a few seconds."
+		}
+		v := d.decide(s.asker, action{resume: s.grant})
+		if s.asked != nil {
+			*s.asked = v
+		}
+		if !v.allowed() {
+			return v.status, v.why
+		}
 	}
 	*lastHire = time.Now()
 	// A GM's hire's one deadline (gmHireDeadline): no git of it starts after. Any other's for its place's check and
@@ -877,6 +943,16 @@ func (d *Deck) hireWith(s hireSpec) (int, string) {
 				return status, message
 			}
 		}
+	}
+	// A conversation kept is copied by the engine alone: any other way would start the hire fresh while the owner asked
+	// to keep it. Start here's General Manager's (s.resume), then setup's sheet's (extra.resume), each in its own words.
+	if s.resume != nil {
+		*lastHire = time.Time{}
+		return http.StatusConflict, "Only a hire Smolcorp starts in its own tmux can keep a conversation: start fresh."
+	}
+	if extra != nil && extra.resume != nil {
+		*lastHire = time.Time{}
+		return http.StatusConflict, resumeNeedsEngine
 	}
 	// A General Manager held to one project (gmscope.go) keeps its scope only in the engine's registry row:
 	// any other way would drop it, so it is refused rather than hired unscoped.
@@ -1099,7 +1175,7 @@ func (d *Deck) hireWith(s hireSpec) (int, string) {
 		}
 	}
 	// Kept before its window opens, so a launcher quick to ask for its start finds it.
-	d.hires[token] = &pendingHire{desk: held, floor: floor, at: time.Now(), env: start, plainGM: start != nil, sandboxOff: sandboxOff, plainDesk: plain.ID}
+	d.hires[token] = &pendingHire{desk: held, floor: floor, at: time.Now(), env: start, plainGM: start != nil, sandboxOff: sandboxOff, plainDesk: plain.ID, ownDesk: plainDesk, ownConfig: configDir}
 	// Opened outside the lock: the terminal may take a moment to start.
 	d.mu.Unlock()
 	err := openHire(command, folder, terminal, hasTerminal, plainInTmux)
@@ -1239,6 +1315,7 @@ func showWindow(terminal hireOpener, folder string, command []string) (string, e
 // `smolcorp` finds the office without them. A test copy's keep them, as a
 // Mac test copy's do, so its hires never reach the real office. Nor the bundled tmux's guard variable,
 // SMOLCORP_TMUX_SERVER: the core gives it to each tmux call itself, never one it inherited (RT126SAL5, RT126SAM6 G1).
+// Nor SMOLCORP_TEST_SETUP, a test copy's core's flag alone (testsetup.go).
 // Nor a Claude Code session's markers, from a Smolcorp opened inside one (claudeenv, ENVSCRUB1): only those, never
 // a SMOLCORP_* variable.
 func hireEnvironment() []string { return hireEnvironmentOf(os.Environ()) }
@@ -1246,7 +1323,7 @@ func hireEnvironment() []string { return hireEnvironmentOf(os.Environ()) }
 // hireEnvironmentOf is env without what hireEnvironment leaves out.
 func hireEnvironmentOf(env []string) []string {
 	dropped := []string{"SMOLCORP_SESSION", "SAUZZEDECK_SESSION", "SMOLCORP_HEADLESS", "SMOLCORP_PARENT_FOLDER",
-		"SMOLCORP_GM_TOKEN", "SMOLCORP_TMUX_SERVER", hireKeyEnvironment, hookKeyEnvironment, "TMUX", "TMUX_PANE", "WEZTERM_PANE", "WEZTERM_UNIX_SOCKET", "KITTY_WINDOW_ID", "KITTY_LISTEN_ON"}
+		"SMOLCORP_GM_TOKEN", "SMOLCORP_TMUX_SERVER", testSetupVariable, hireKeyEnvironment, hookKeyEnvironment, "TMUX", "TMUX_PANE", "WEZTERM_PANE", "WEZTERM_UNIX_SOCKET", "KITTY_WINDOW_ID", "KITTY_LISTEN_ON"}
 	if testCopyPort() == 0 {
 		dropped = append(dropped, "SMOLCORP_PORT", testSupportVariable)
 	}

@@ -17,7 +17,7 @@ The app tells callers apart by what they send. Every request is local, and has t
 
 A caller who isn't allowed gets `403`. A route not in the table keeps 1.23's rule: the page or a tool. A `/setup/gm/` route not in the table is the GM's or the page's, so a new one starts closed.
 
-While the manager is off (see the [README](README.md)), every `/setup/gm/` route answers `409` ("The manager is off") except the version and the switch.
+While the manager is off (see the [README](README.md)), every `/setup/gm/` route answers `409` except the version and the switch, with where to turn it on: "The manager is off. Turn on Let a General Manager run your team in Smolcorp's Settings, under Hires and roles." `smolcorp gm` prints it as it comes.
 
 ## Getting a tool's key
 
@@ -56,7 +56,7 @@ curl -s "http://127.0.0.1:7710/terminal/ask?ticket=$(printf '%s' "$ask" | jq -r 
 curl -s -H 'x-agentdeck-setup: 1' -H "x-smolcorp-setup-key: $KEY" http://127.0.0.1:7710/setup/gm/team
 ```
 
-A General Manager you start yourself gets its token the same way, with `smolcorp gm login` (`kind=gm`), once **Allow a General Manager started by hand** is on in Settings.
+A General Manager you start yourself gets its token the same way, with `smolcorp gm login` (`kind=gm`), once **Allow a General Manager started by hand** is on in Settings. Its Allow also turns on **Let a General Manager run your team** if it was off, and the window says so on the ask ("This also turns on Let a General Manager run your team."): a General Manager given a token with the manager off would get `409` at every call. It leaves **Hire and fire from the office** as it is, so `gm hire`, `gm fire` and `gm project` still need that switch on. While the records' key can't be read, the Allow is refused (`409`) and nothing changes: no token, and the manager stays as it was.
 
 ## The front desk, `/setup/gm/`
 

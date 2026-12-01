@@ -80,9 +80,7 @@ func claudeFolderPath(given string) (string, bool) {
 // path (~ for the home folder) that isn't ~/.claude itself.
 func checkClaudeProfile(p claudeProfile) (claudeProfile, error) {
 	name := strings.TrimSpace(p.Name)
-	if name == "" || len([]rune(name)) > claudeNameLongest || strings.ContainsFunc(name, func(r rune) bool {
-		return !isNameRune(r) && r != '-' && r != '_'
-	}) {
+	if !claudeNameAllowed(name) {
 		return p, fmt.Errorf("A name is up to %d letters, digits, dashes or underscores.", claudeNameLongest)
 	}
 	dir, ok := claudeFolderPath(p.Dir)
@@ -97,6 +95,14 @@ func checkClaudeProfile(p claudeProfile) (claudeProfile, error) {
 		return p, fmt.Errorf("%s isn't inside your home folder: an account's folder is one of yours, such as ~/.claude-work.", dir)
 	}
 	return claudeProfile{Name: name, Dir: dir}, nil
+}
+
+// claudeNameAllowed is whether name, trimmed already, is an account's name as it is kept: up to claudeNameLongest
+// letters, digits, dashes and underscores.
+func claudeNameAllowed(name string) bool {
+	return name != "" && len([]rune(name)) <= claudeNameLongest && !strings.ContainsFunc(name, func(r rune) bool {
+		return !isNameRune(r) && r != '-' && r != '_'
+	})
 }
 
 // looksLikeClaudeAccount: a Claude Code config folder holds a settings.json, a .claude.json or a sessions folder.
@@ -315,6 +321,10 @@ func (rt *router) claudeAccounts(w http.ResponseWriter, r *request) {
 		}
 		d.mu.Lock()
 		d.config.ClaudeProfiles = profiles
+		// Hire on follows an account taken off here: the office's hires ask again, rather than name one that's gone.
+		if on := d.config.HireAccount; on != "" && on != claudeDefaultName && !slices.ContainsFunc(profiles, func(p claudeProfile) bool { return p.Name == on }) {
+			d.config.HireAccount = ""
+		}
 		d.config.save()
 		d.mu.Unlock()
 	}
@@ -322,4 +332,80 @@ func (rt *router) claudeAccounts(w http.ResponseWriter, r *request) {
 	saved := slices.Clone(d.config.ClaudeProfiles)
 	d.mu.Unlock()
 	writeJSON(w, http.StatusOK, claudeAccountsState(saved))
+}
+
+// hireOnSetting is where the office's hires get their account with more than one: Settings › Hires and roles.
+const hireOnSetting = "Settings › Hires and roles › Hire on"
+
+// hireOnAccount is the account the office's own hire goes on, as it names none: the one chosen under Hire on (saved)
+// while it's still among the accounts, whatever their count. With none chosen (asked only with more than one), the
+// question every way in asks, and where to choose one. With one chosen that has gone, refused, never swapped for
+// another: with more than one left, said with where to choose another; with one left, where Hire on is hidden, with
+// where to add it again. The value is named only when it's an account's name (a hand-edited config.json may hold
+// anything). The status is 0 when it goes ahead.
+func hireOnAccount(saved string, among []claudeProfile) (string, int, string) {
+	if saved == "" {
+		status, why := claudeAccountRefusal("", among)
+		return "", status, strings.TrimSuffix(why, ".") + ", or choose one under " + hireOnSetting + "."
+	}
+	if _, ok := claudeAccountNamed(saved, among); ok {
+		return saved, 0, ""
+	}
+	named := ""
+	if name := strings.TrimSpace(saved); claudeNameAllowed(name) {
+		named = " (" + name + ")"
+	}
+	if len(among) > 1 {
+		return "", http.StatusConflict, "The account set in " + hireOnSetting + named +
+			" isn't there any more. Choose another there, or hire from Settings."
+	}
+	return "", http.StatusConflict, "The account set in Hire on" + named +
+		" isn't there any more. Add it again under Settings › General › Claude accounts, or hire from Settings."
+}
+
+// hireOnAccountsChanged is what a choice of Hire on is told when the accounts changed while it was checked.
+const hireOnAccountsChanged = "Your Claude accounts just changed. Choose again."
+
+// hireAccount is GET and POST /setup/hire-account, Hire on: the account the office's hires go on ("" to ask each
+// time), and ?account= to keep another, one of the accounts setup lists. Only the page changes it (routes.go). A POST
+// answers 204: the page's post() reads a JSON answer as the setup state.
+func (rt *router) hireAccount(w http.ResponseWriter, r *request) {
+	d := rt.deck
+	if r.Method == http.MethodPost {
+		name := strings.TrimSpace(r.URL.Query().Get("account"))
+		// The accounts' folders are looked in without the lock, as setup's own list is; the name is checked against
+		// them, and kept, under it, only while the saved accounts are still those (a removal in General › Claude
+		// accounts meanwhile would otherwise leave Hire on naming one that's gone).
+		d.mu.Lock()
+		saved := slices.Clone(d.config.ClaudeProfiles)
+		d.mu.Unlock()
+		among := claudeAccountList(saved)
+		// A change while the records' key can't be read would come back at the restart: refused, as every setting is.
+		if d.refusedConfigWhileHeld(w, func(c *Config) { c.HireAccount = name }) {
+			return
+		}
+		d.mu.Lock()
+		if !slices.Equal(saved, d.config.ClaudeProfiles) {
+			d.mu.Unlock()
+			writeStatus(w)(http.StatusConflict, hireOnAccountsChanged)
+			return
+		}
+		if name != "" {
+			if status, why := claudeAccountRefusal(name, among); status != 0 {
+				d.mu.Unlock()
+				writeStatus(w)(status, why)
+				return
+			}
+		}
+		d.config.HireAccount = name
+		d.config.save()
+		d.changed()
+		d.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	d.mu.Lock()
+	account := d.config.HireAccount
+	d.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"account": account})
 }

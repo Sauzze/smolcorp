@@ -319,10 +319,14 @@ func engineDeck(t *testing.T) (*Deck, *engineRig, *hiring) {
 	// As newTestDeck starts one, but on the rig's own support folder and home, every stand-in in first (see startDeck).
 	d := startDeck(t)
 	d.summaryProviders.set(map[summaryProvider]providerState{})
-	d.config.HiringEnabled, d.config.HireInTmux, d.config.HireFolder = true, true, r.repo
 	r.o.Worktrees = ""
+	// The deck runs already: its rounds read the config and the engine with the lock held (under the Mac app, the
+	// first look at the Mac's facts re-sends the state, which reads both), so they are set with it held too.
+	d.mu.Lock()
+	d.config.HiringEnabled, d.config.HireInTmux, d.config.HireFolder = true, true, r.repo
 	d.engine = r.o
 	d.engine.Within, d.engine.Every = 20*time.Millisecond, 5*time.Millisecond
+	d.mu.Unlock()
 	return d, r, h
 }
 

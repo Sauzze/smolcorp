@@ -63,6 +63,10 @@ type Config struct {
 	// The folder new hires start in, and the agent they are.
 	HireFolder string `json:"hireFolder"`
 	HireAgent  string `json:"hireAgent"`
+	// HireAccount is the Claude account the office's hires go on with more than one (Settings › Hires and roles ›
+	// Hire on, POST /setup/hire-account, the page's alone): one of claudeAccountList's names, or "" to ask each time.
+	// Every other way in names its own (hireOnAccount). Not a security setting: it isn't in configSecurityPart.
+	HireAccount string `json:"hireAccount,omitempty"`
 	// The folders hires last started in, newest first, as the Mac app keeps
 	// them: setup's hire sheet offers those still there.
 	RecentHireFolders []string `json:"recentHireFolders,omitempty"`

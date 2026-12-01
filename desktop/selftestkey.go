@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"strings"
 )
 
 // The check-only key (SANDBOX-PLAN §3.1, SK2). The setup key lives in the core's memory alone, so a terminal has no
@@ -35,12 +34,15 @@ func (d *Deck) isSelftestOnly(r *http.Request) bool {
 	return d.access.IsSelftestKey(r.Header.Get(selftestKeyHeader))
 }
 
-// readSelftestKey is the check-only key from its file, for `smolcorp setup`.
-func readSelftestKey() (string, error) {
-	data, err := os.ReadFile(selftestKeyFile)
-	key := strings.TrimSpace(string(data))
-	if err != nil || key == "" {
+// readSelftestKey is the check-only key from its file, for `smolcorp setup` to send to the Smolcorp on port: only
+// that port's folder's (officeKey), whose refusal is said in its own words, once.
+func readSelftestKey(port int) (string, error) {
+	key, err := officeKey(selftestKeyFile, port)
+	switch {
+	case errors.Is(err, os.ErrNotExist) || err == nil && key == "":
 		return "", errors.New("no check key: is this the computer Smolcorp runs on, as you, and is Smolcorp up to date?")
+	case err != nil:
+		return "", err
 	}
 	return key, nil
 }

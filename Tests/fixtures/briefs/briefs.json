@@ -207,6 +207,16 @@
       "summary" : "Runs one project: settles the goal with you, plans it in pieces, writes each piece's brief and asks for its hire, checks the proof and a second review, and keeps a board. Writes no code and hires no one itself."
     },
     {
+      "id" : "writer",
+      "name" : "Writer",
+      "questions" : [
+        "What should you write (captions, a newsletter, a course's texts, or something else), where will it appear, and how long may each piece be?",
+        "Who reads it, in which language and tone, and which texts of mine should you match?",
+        "Which texts are already published or sent, and where should your drafts go?"
+      ],
+      "summary" : "Writes captions, newsletters, a course's texts and the like in your language and your tone, from style notes it keeps. Publishes and sends nothing."
+    },
+    {
       "id" : "security-auditor",
       "name" : "Security auditor",
       "questions" : [
@@ -3398,6 +3408,31 @@
         ]
       },
       "template" : "9ce940c5add133dbd4f094cc0d9d38b69db78805290b149b78fa5c5424e706f5"
+    },
+    {
+      "firstMessage" : "Read `~/Support/briefs/1-writer-20270115-0800.md` and follow it: it's your brief, as my Writer. As it says, your first reply must only ask me its questions, all together; wait for my answers before you read code or run commands.",
+      "id" : "writer",
+      "markdown" : "4d2da3bf9fa13cd1e0243c2354c65c4c015627789ce91c4248cb99d1b0dc746e",
+      "role" : {
+        "agent" : "claude",
+        "badge" : "",
+        "brief" : {
+          "id" : "writer",
+          "kind" : "library"
+        },
+        "effort" : "",
+        "id" : "writer",
+        "instructions" : "",
+        "model" : "",
+        "name" : "Writer",
+        "outfit" : "",
+        "questions" : [
+          "What should you write (captions, a newsletter, a course's texts, or something else), where will it appear, and how long may each piece be?",
+          "Who reads it, in which language and tone, and which texts of mine should you match?",
+          "Which texts are already published or sent, and where should your drafts go?"
+        ]
+      },
+      "template" : "a06aeb5c35f4ffe9ec6ded04175fc341c36d746f82c8a65efde374cffcf03717"
     },
     {
       "firstMessage" : "Read `~/Support/briefs/1-auditor-20270115-0800.md` and follow it: it's your brief, as my Security auditor. As it says, your first reply must only ask me its questions, all together; wait for my answers before you read code or run commands.",

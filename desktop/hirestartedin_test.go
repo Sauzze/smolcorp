@@ -17,6 +17,7 @@ import (
 // the links resolved, as the Mac's HireDesk.prepare does (`given = physical(request.folder)`, against the physical
 // repo), so Take over still sees the hire isn't at its worktree's top, and Hand back starts it where it was.
 func TestAHireIntoALinkedFolderStartedAtTheSamePlaceInItsWorktree(t *testing.T) {
+	isolate(t)
 	base := t.TempDir()
 	repo := filepath.Join(base, "app")
 	tree := filepath.Join(base, "app-hires", "rex-abcdef")
@@ -43,6 +44,9 @@ func TestAHireIntoALinkedFolderStartedAtTheSamePlaceInItsWorktree(t *testing.T) 
 	// Everything else about it is takeable: its session is on the default account.
 	session := "0b7e3c1a-1234-4abc-8def-0123456789ab"
 	transcript := filepath.Join(base, ".claude", "projects", "-app-web", session+".jsonl")
+	if err := os.MkdirAll(deskClaudeFolder(supportDir, top.ID), 0o700); err != nil { // its own, as a desk's since SA-X8
+		t.Fatal(err)
+	}
 	if why := t3TakeOverRefusal(top, t3Session{ID: session, Transcript: transcript}, base, false); why != "" {
 		t.Fatalf("Take over of a hire at its worktree's top: %q", why)
 	}

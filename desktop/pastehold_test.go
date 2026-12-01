@@ -170,7 +170,7 @@ func TestAfterAHoldOneDeskAskingHoldsUpNoOther(t *testing.T) {
 
 // RT126PASTEHOLD1 B2: words told "typed when the tests end" that a desk refuses for good once they end (here, the
 // phone's words switched off meanwhile) aren't dropped without a word: Setup says which desk and why, never the words.
-// A photo's path refused so has its photo removed at once (N5), as when it's refused as it comes.
+// (A held send with images: TestAHeldSendOwnsItsImagesUntilTheHoldSettlesThem and its phone row, photosend_test.go.)
 func TestHeldWordsADeskRefusesForGoodAreToldInSetup(t *testing.T) {
 	d, f := windowDeck(t)
 	d.mu.Lock()
@@ -180,12 +180,6 @@ func TestHeldWordsADeskRefusesForGoodAreToldInSetup(t *testing.T) {
 	const secret = "the words themselves"
 	if status, says := d.TypePhoneText(secret, "s1", nil); status != http.StatusAccepted || says != heldWords {
 		t.Fatalf("%d %q", status, says)
-	}
-	if status, says := sendTestPhoto(d, textFromPhone, "image/png", bytes.NewReader(testPNG(t))); status != http.StatusAccepted {
-		t.Fatalf("the photo: %d %q", status, says)
-	}
-	if kept := photosOf(t, d, "s1"); len(kept) != 1 {
-		t.Fatalf("the held photo isn't kept: %v", kept)
 	}
 	d.mu.Lock()
 	d.config.PhoneMicEnabled = false
@@ -197,16 +191,13 @@ func TestHeldWordsADeskRefusesForGoodAreToldInSetup(t *testing.T) {
 	if waiting := waitingOn(&d.hold); waiting != 0 {
 		t.Errorf("%d still waiting", waiting)
 	}
-	if kept := photosOf(t, d, "s1"); len(kept) != 0 {
-		t.Errorf("a photo never typed was kept: %v", kept)
-	}
 	i := slices.IndexFunc(d.selfTest(), func(c check) bool { return c.ID == "pastehold-missed" })
 	if i < 0 {
 		t.Fatal("Setup doesn't say held words weren't typed")
 	}
 	line := d.selfTest()[i]
-	if !strings.Contains(line.Detail, "api, ") || !strings.Contains(line.Detail, phoneTextOff) || strings.Count(line.Detail, phoneTextOff) != 2 {
-		t.Errorf("Setup's line doesn't name the desk and why, for each: %q", line.Detail)
+	if !strings.Contains(line.Detail, "api, ") || !strings.Contains(line.Detail, phoneTextOff) || strings.Count(line.Detail, phoneTextOff) != 1 {
+		t.Errorf("Setup's line doesn't name the desk and why: %q", line.Detail)
 	}
 	if strings.Contains(line.Detail, secret) {
 		t.Errorf("Setup's line has the words in it: %q", line.Detail)
@@ -593,13 +584,15 @@ func TestTheHoldCommand(t *testing.T) {
 
 // Every way the office types words into a desk passes the hold: the one function that types them into a tab
 // (phoneText, the launcher's PhoneText and the Mac app's clipboard paste among its ways) is called only by
-// typeTextOr and typeDictationNow, each held, and the Mac app's paste only by phoneText; a hire's mail is typed only
+// typeTextOr and typeDictationNow, each held, and by a message with images' own steps (attachImages, sendAfterAttach),
+// reached only from sendImages, held; the Mac app's paste only by phoneText; a hire's mail is typed only
 // past the pump's enter. On the Mac app's side, its clipboard paste is reached only from the core's phone-text ask,
 // and reads no hold file of its own (one a desk could write).
 func TestEveryWayOfTypingIntoADeskPassesTheHold(t *testing.T) {
 	set := token.NewFileSet()
 	callers := map[string][]string{}
-	watched := []string{"phoneText", "hostPhoneText", "pasteIntoLauncher", "deliverToHire", "typeTextOr", "typeDictationNow"}
+	watched := []string{"phoneText", "hostPhoneText", "pasteIntoLauncher", "deliverToHire", "typeTextOr", "typeDictationNow", "sendImages",
+		"attachImages", "sendAfterAttach", "attachLauncherImages", "pasteImagesIntoLauncher"}
 	files, _ := filepath.Glob("*.go")
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
@@ -636,13 +629,20 @@ func TestEveryWayOfTypingIntoADeskPassesTheHold(t *testing.T) {
 	}
 	want := map[string][]string{
 		// A Tab's own phoneText (a pane's, a command's, an ACP desk's) is called from Deck.phoneText alone.
-		"phoneText":         {"phoneText", "phoneText", "phoneText", "typeDictationNow", "typeTextOr"},
+		"phoneText":         {"attachImages", "phoneText", "phoneText", "phoneText", "sendAfterAttach", "typeDictationNow", "typeTextOr"},
 		"hostPhoneText":     {"phoneText"},
 		"pasteIntoLauncher": {"phoneText"},
 		"deliverToHire":     {"round", "round"},
 		// Ungated only as what waited: from within its own gate's retry.
-		"typeTextOr":       {"sendPhoto", "typeText", "typeTextOr"},
+		"typeTextOr":       {"typeText", "typeTextOr"},
 		"typeDictationNow": {"typeDictation", "typeDictation"},
+		// A message with images: past the hold, or as what waited, once it ended (photosend.go).
+		"sendImages":      {"sendHeld", "typeWithImages"},
+		"attachImages":    {"sendImages"},
+		"sendAfterAttach": {"attachImages", "attachLauncherImages"},
+		// A launcher's window: its paste on its own screen (photolauncher.go).
+		"attachLauncherImages":    {"sendImages"},
+		"pasteImagesIntoLauncher": {"attachLauncherImages"},
 	}
 	for _, name := range watched {
 		got := callers[name]

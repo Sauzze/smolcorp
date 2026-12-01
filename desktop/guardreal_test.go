@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,6 +28,9 @@ import (
 //
 //	SMOLCORP_REAL_GUARD=1 go test -count=1 -run TestRealClaudeCodeKeepsTheGuard -v ./desktop
 //	SMOLCORP_REAL_GUARD_CLAUDES=/path/to/claude:/path/to/another   (each version to try; default: claude on PATH)
+//
+// This row reads SMOLCORP_REAL_GUARD_CLAUDES alone: SMOLCORP_REAL_RESUME_CLAUDE, which the resume rows read
+// (hireresume_real_test.go), never reaches it, so a run of both on another Claude Code sets both.
 //
 // A real Claude Code, in --print mode, started as a desk is: the settings hireSettingsObject makes, inline, with
 // this tree's own smolcorp as the guard. Its model is a stand-in on 127.0.0.1 (ANTHROPIC_BASE_URL) that asks for
@@ -366,26 +370,62 @@ func grepLines(text string, words ...string) []string {
 	return out
 }
 
-// standInModel answers Claude Code's Messages API calls on 127.0.0.1: the main loop gets the next Bash call of
-// the session it expects, then a closing line; anything else gets a short text.
+// standInModel answers Claude Code's Messages API calls on 127.0.0.1: the main loop (the call that offers Bash, never
+// a title, summary or hook's) gets the next Bash call of the session it expects (a Write call for a step standInWrite
+// made), counted by the results of its own calls only (standInResults), then a closing line; anything else gets a
+// short text.
 type standInModel struct {
 	url string
 	mu  sync.Mutex
 	now *standInSession
 }
 
+// standInWritePrefix starts a step that is a Write of the file named after it, never a Bash command (a NUL starts none).
+const standInWritePrefix = "\x00Write "
+
+// standInWrite is a step asking for a Write of path, a new file.
+func standInWrite(path string) string { return standInWritePrefix + path }
+
 type standInSession struct {
 	mu     sync.Mutex
 	steps  []string
 	midway func()
 	seen   []string // the tool results Claude Code sent back
+	// systems are the system prompts of every call, as sent: what the session runs as.
+	systems []string
+	// asked are the user messages of every call, as sent (a call's history with them).
+	asked []string
+	// handed are the steps handed to the main conversation, in order, each as the session holds it: what the stand-in
+	// asked for, whatever Claude Code then did with it.
+	handed []string
 	once   sync.Once
+}
+
+// handedOut are the steps the stand-in asked the main conversation for.
+func (s *standInSession) handedOut() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.handed...)
 }
 
 func (s *standInSession) results() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.seen...)
+}
+
+// askedWith is whether a user message of any call held text.
+func (s *standInSession) askedWith(text string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.asked, func(asked string) bool { return strings.Contains(asked, text) })
+}
+
+// sent are the system prompts the session's calls carried.
+func (s *standInSession) sent() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.systems...)
 }
 
 func newStandInModel(t *testing.T) *standInModel {
@@ -419,6 +459,7 @@ func (m *standInModel) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	var request struct {
 		Stream   bool                    `json:"stream"`
+		System   json.RawMessage         `json:"system"`
 		Tools    []struct{ Name string } `json:"tools"`
 		Messages []struct {
 			Role    string          `json:"role"`
@@ -429,24 +470,25 @@ func (m *standInModel) serve(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	session := m.now
 	m.mu.Unlock()
+	if session != nil {
+		session.mu.Lock()
+		session.systems = append(session.systems, string(request.System))
+		for _, message := range request.Messages {
+			if message.Role == "user" {
+				session.asked = append(session.asked, string(message.Content))
+			}
+		}
+		session.mu.Unlock()
+	}
 	main := false
 	for _, tool := range request.Tools {
 		main = main || tool.Name == "Bash"
 	}
-	var results []string
-	for _, message := range request.Messages {
-		var blocks []struct {
-			Type    string          `json:"type"`
-			Content json.RawMessage `json:"content"`
-		}
-		if json.Unmarshal(message.Content, &blocks) == nil {
-			for _, block := range blocks {
-				if block.Type == "tool_result" {
-					results = append(results, oneLineResult(block.Content))
-				}
-			}
-		}
+	contents := make([]json.RawMessage, len(request.Messages))
+	for i, message := range request.Messages {
+		contents[i] = message.Content
 	}
+	results := standInResults(contents)
 	reply := map[string]any{"type": "text", "text": "Done."}
 	stop := "end_turn"
 	if main && session != nil {
@@ -457,9 +499,16 @@ func (m *standInModel) serve(w http.ResponseWriter, r *http.Request) {
 			session.once.Do(session.midway)
 		}
 		if len(results) < len(session.steps) {
-			reply = map[string]any{"type": "tool_use", "id": "toolu_sg1_" + strconv.Itoa(len(results)), "name": "Bash",
-				"input": map[string]any{"command": session.steps[len(results)], "description": "SG1 step"}}
+			step := session.steps[len(results)]
+			name, input := "Bash", map[string]any{"command": step, "description": "SG1 step"}
+			if path, ok := strings.CutPrefix(step, standInWritePrefix); ok {
+				name, input = "Write", map[string]any{"file_path": path, "content": "planted\n"}
+			}
+			reply = map[string]any{"type": "tool_use", "id": standInCallPrefix + strconv.Itoa(len(results)), "name": name, "input": input}
 			stop = "tool_use"
+			session.mu.Lock()
+			session.handed = append(session.handed, step)
+			session.mu.Unlock()
 		}
 	}
 	if !request.Stream {
@@ -479,7 +528,7 @@ func (m *standInModel) serve(w http.ResponseWriter, r *http.Request) {
 	if reply["type"] == "tool_use" {
 		input, _ := json.Marshal(reply["input"])
 		event("content_block_start", map[string]any{"type": "content_block_start", "index": 0,
-			"content_block": map[string]any{"type": "tool_use", "id": reply["id"], "name": "Bash", "input": map[string]any{}}})
+			"content_block": map[string]any{"type": "tool_use", "id": reply["id"], "name": reply["name"], "input": map[string]any{}}})
 		event("content_block_delta", map[string]any{"type": "content_block_delta", "index": 0,
 			"delta": map[string]any{"type": "input_json_delta", "partial_json": string(input)}})
 	} else {
@@ -491,6 +540,32 @@ func (m *standInModel) serve(w http.ResponseWriter, r *http.Request) {
 		"usage": map[string]any{"output_tokens": 5}})
 	event("message_stop", map[string]any{"type": "message_stop"})
 	_ = out.Flush()
+}
+
+// standInCallPrefix starts the id of every call the stand-in model asks for.
+const standInCallPrefix = "toolu_sg1_"
+
+// standInResults are the results, in the messages' contents, of the calls the stand-in model asked for itself: a
+// resumed conversation's history holds the results of its own earlier calls too (the 2.1.332 fixture's `ls`), which
+// are no step of this session's. Counting those used up a resumed row's one step before its turn began, so the
+// stand-in answered « Go on. » with a plain « Done. » (FXREALROWS2).
+func standInResults(contents []json.RawMessage) []string {
+	var results []string
+	for _, content := range contents {
+		var blocks []struct {
+			Type      string          `json:"type"`
+			ToolUseID string          `json:"tool_use_id"`
+			Content   json.RawMessage `json:"content"`
+		}
+		if json.Unmarshal(content, &blocks) == nil {
+			for _, block := range blocks {
+				if block.Type == "tool_result" && strings.HasPrefix(block.ToolUseID, standInCallPrefix) {
+					results = append(results, oneLineResult(block.Content))
+				}
+			}
+		}
+	}
+	return results
 }
 
 // oneLineResult is a tool result's text, on one line and short.

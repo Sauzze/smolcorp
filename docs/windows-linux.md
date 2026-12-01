@@ -40,8 +40,8 @@ pairing, the same agents, roles and hiring. What's different from the Mac:
   login`) works on Windows with WebView2, not on Linux. See
   [Run a team](team.md#run-a-team).
 - **No sandbox for hires yet.** Hires here run as you, held by the guard
-  only, and Setup says so. The Windows sandbox comes in 1.26.1, and Linux's
-  in a later release.
+  only, and Setup says so. The Windows and Linux sandboxes come in a
+  later release.
 - **Typing from the phone** reaches tmux panes and the launcher's windows
   (several lines as one paste where the agent asked for it), and WezTerm and
   kitty one line at a time. The phone's own mic is the Mac's. See
@@ -164,22 +164,48 @@ within about 15 seconds, with no restart; if it stops, the address is let go.
   `%APPDATA%\SauzzeDeck Pro`, or `~/.config/sauzzedeck-pro` on Linux) does the
   same once Smolcorp starts again, without the firewall's rule. The Mac listens
   on every interface.
-- `SMOLCORP_PORT` (1024-65535) replaces port 7710, to try a build next to the one
-  you use. It is for tests: the hooks and the launcher read it too, so set it for
-  everything that should talk to that copy. That copy listens on this computer
-  only (127.0.0.1 and ::1), whatever `"listen"` says, so the firewall never asks
-  about it; `SMOLCORP_TEST_LISTEN=lan` lets it onto every interface, to try a phone
-  (spaces and capitals don't matter, as on the Mac).
-  Set `SMOLCORP_TEST_SUPPORT_DIR` beside the port to make it a test copy as the Mac
-  means it: its setup says "this test copy" and ticks the hooks line. With the port
-  alone it still listens on this computer only and never writes your agents'
-  settings, but its setup says "Not connected: Smolcorp is on port N". A test copy never
-  brings another app forward: no terminal window or focus, no Accessibility or Settings
-  prompt, no T3 Code, no download page, no firewall change. It types nothing into a tab
-  that isn't one of its own hires' tmux panes (a launcher's included), plays no music,
-  leaves the volume and opening at login alone, and never installs itself. Each says so
-  in a sentence: "This is a test copy…", or with the port alone "Smolcorp on port N
-  never…". On Windows, which has no tmux, such a copy can't hire at all.
+- `SMOLCORP_PORT` (1024-65535) replaces port 7710, to run Smolcorp on another port,
+  or to try a build next to the one you use. The hooks and the launcher read it
+  too, so set it for everything that should talk to that Smolcorp.
+  - **Your office on another port** (`SMOLCORP_PORT` alone, with its own home):
+    it keeps everything in the folder that home gives it, as on 7710. As it starts
+    it writes a record there, `office-proof`, only yours to read: its port and a
+    secret made new at each start. When it quits, the secret goes and the port
+    stays. If it can't write that record (a full disk, a folder it can't write
+    in), it doesn't start, and says why. A command aimed at that port (the hooks, `smolcorp run`, `setup`,
+    `quit` and the rest), with the same home or naming that folder, sends that
+    folder's key, or stops it, only once the Smolcorp listening there proves it is
+    the office that wrote the record: it answers a challenge the command makes up
+    on the spot, which only that secret can answer, and every connection that
+    carries a key answers one first. Anything else on that port gets nothing, nor
+    does that port once its office quit, and the command says why. Smolcorp on
+    7710 writes its record too, its port alone; if it can't write the folder's
+    first one, it doesn't start either. A folder whose record names another
+    port sends nothing to 7710 either, so two offices side by side, each with its
+    own home, never get each other's keys; start Smolcorp on 7710 with that folder
+    to make it 7710's again. If Smolcorp says it has no instance lock when it
+    starts, that can't happen: remove `office-proof` from that folder by hand,
+    with no Smolcorp running in it. The same holds on 7720 and 7730, where other
+    Smolcorps may run.
+  - **A test copy**: `SMOLCORP_TEST_SUPPORT_DIR` beside the port names the copy's own
+    support folder, a whole path, never Smolcorp's own, and one no office ever ran
+    in: a folder with an `office-proof` record in it is that office's. The copy keeps everything
+    there, and every command aimed at it reads that folder's keys, never yours, so
+    set both for everything that should talk to that copy. A copy's folder named
+    with port 7710 is refused, in a sentence, before anything is read or sent.
+
+  Smolcorp on another port listens on this computer only (127.0.0.1 and ::1), whatever
+  `"listen"` says, so the firewall never asks about it; `SMOLCORP_TEST_LISTEN=lan` lets
+  it onto every interface, to try a phone (spaces and capitals don't matter, as on the Mac).
+  With `SMOLCORP_TEST_SUPPORT_DIR` it is a test copy as the Mac means it: its setup says
+  "this test copy" and ticks the hooks line. With the port alone it never writes your
+  agents' settings either, but its setup says "Not connected: Smolcorp is on port N".
+  Neither brings another app forward: no terminal window or focus, no Accessibility or
+  Settings prompt, no T3 Code, no download page, no firewall change. Neither types into a
+  tab that isn't one of its own hires' tmux panes (a launcher's included), plays music,
+  changes the volume or opening at login, or installs itself. Each says so in a sentence:
+  "This is a test copy…", or with the port alone "Smolcorp on port N never…". On
+  Windows, which has no tmux, such a copy can't hire at all.
 
 ### One Smolcorp at a time
 

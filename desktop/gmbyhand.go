@@ -15,8 +15,10 @@ import (
 // yourself runs `smolcorp gm login`, and gets a new token from this process once you click Allow in Smolcorp's own
 // window, after checking the code (terminalask.go). The gm-token file earlier versions kept it in is taken away at
 // each start. A GM that has used the token with the setting on is "started by hand" for setup, and the live session
-// it named (X-Smolcorp-Session) has the GM's role, kept in <support>/gm-session (the id alone, which opens nothing)
-// until the GM is fired or the token changes.
+// it named (X-Smolcorp-Session) has the GM's role, in memory, until the GM is fired or the token changes. No file keeps
+// it (FXGMRES-FINALR1, RT126GMRES-FINAL O2): <support>/gm-session, which earlier versions wrote at each GM request, was
+// never read back after a restart (the core starts with no token, and a GM's login makes a new one, which forgets it),
+// so it is only taken away now.
 //
 // On Windows with WebView2 the same, answered in Smolcorp's own Settings window there (settingswindow.go,
 // FXWINTOOLASK): a GM started by hand needs a window of Smolcorp's own to say yes in. Linux, and a Windows without
@@ -34,8 +36,9 @@ const (
 type gmByHandState struct {
 	// seen: the token has worked with the setting on since the core started or the token last changed.
 	seen bool
-	// session is the live session the GM said it runs in, while seen; remembered is the id kept in gm-session,
-	// which counts as the GM's only once a live session has exactly that id (after a restart).
+	// session is the live session the GM said it runs in, while seen; remembered is the last such id, kept after
+	// its session ends (Make this my hired General Manager offers it, gmadopt.go), which counts as the GM's again only
+	// once a live session has exactly that id. Neither outlives the run.
 	session, remembered string
 }
 
@@ -65,19 +68,15 @@ func validGMSession(text string) string {
 	return text
 }
 
-// loadByHandGM is the core's start, where Smolcorp has its own Settings window: with the setting on, the session kept
-// in its file, and a token made if there is none; with it off, the session's file taken away. The token file an
-// earlier version kept is taken away either way, unread: a token anything could read opens nothing now. The caller
+// loadByHandGM is the core's start, where Smolcorp has its own Settings window: with the setting on, a token made if
+// there is none. The token file and the session's file an earlier version kept are taken away either way, unread: a
+// token anything could read opens nothing now, and the session's file was never read back (gmByHandState). The caller
 // holds d.mu.
 func (d *Deck) loadByHandGM() {
 	if !d.ownSettingsWindowHeld() {
 		return
 	}
-	if d.config.GMByHand {
-		if saved, err := os.ReadFile(gmSessionPath()); err == nil && d.gmToken != "" {
-			d.gmHand.remembered = validGMSession(strings.TrimSpace(string(saved)))
-		}
-	}
+	_ = os.Remove(gmSessionPath())
 	d.applyByHand()
 }
 
@@ -110,7 +109,8 @@ func (d *Deck) syncGMTokenFile() error {
 	return nil
 }
 
-// forgetByHand: no GM started by hand is known any more, nor its session, whose file goes. The caller holds d.mu.
+// forgetByHand: no GM started by hand is known any more, nor its session; a session's file an earlier version wrote
+// goes too. The caller holds d.mu.
 func (d *Deck) forgetByHand() {
 	d.gmHand = gmByHandState{}
 	_ = os.Remove(gmSessionPath())
@@ -131,21 +131,29 @@ func (d *Deck) gmTokenChanged() {
 }
 
 // noteGM is a request the GM's token signed, under d.mu: with the setting on, the GM has started by hand, and a
-// live session its header names is its session from now on. A header that names no live session changes nothing.
-func (d *Deck) noteGM(header string) {
+// live session its header names is its session from now on. A header that names no live session changes nothing,
+// and neither does one sent while a General Manager is hired (gmUp), or one naming a session a desk reported or on a
+// desk's tab (desks, read with the deck's lock let go; its launchers are filled in here): the token's holder then is,
+// or may be, a hired GM, which sees every live session's id and would otherwise name any of them the GM started by
+// hand's, the owner's own included (RT126GMRES-FINAL O1).
+func (d *Deck) noteGM(header string, gmUp bool, desks hookDesks) {
 	if !d.byHandAllowed() {
 		return
 	}
 	d.gmHand.seen = true
 	id := validGMSession(header)
-	if id == "" || d.sessions.Get(id) == nil {
+	if id == "" || gmUp {
 		return
 	}
-	d.gmHand.session = id
-	if d.gmHand.remembered != id {
-		d.gmHand.remembered = id
-		_ = writePrivate(gmSessionPath(), []byte(id+"\n"))
+	s := d.sessions.Get(id)
+	if s == nil || s.reportedBy != "" {
+		return
 	}
+	desks.launchers = d.launcherHires()
+	if desks.deskOfTab(s.Tab) != "" {
+		return
+	}
+	d.gmHand.session, d.gmHand.remembered = id, id
 }
 
 // startedByHand is whether a GM started by hand has used the token with the setting on (or its session is back
@@ -181,7 +189,6 @@ func (d *Deck) movedByHandGM(old, replacement string) {
 	}
 	if d.gmHand.remembered == old {
 		d.gmHand.remembered = replacement
-		_ = writePrivate(gmSessionPath(), []byte(replacement+"\n"))
 	}
 }
 
@@ -218,17 +225,10 @@ func (rt *router) byHandRoutes(w http.ResponseWriter, r *request) bool {
 			writeStatus(w)(http.StatusBadRequest, "Say enabled=1 or enabled=0.")
 			return true
 		}
-		// Switching it off is a revocation: a GM started by hand is forgotten, with its session's role, and no login
-		// may ask any more. Refused while the records' key can't be read, as every revocation is, since the setting
-		// would come back at the restart (RT126SK1R4 follow-up 2).
-		if refused := d.config.heldRefusal(func(c *Config) { c.GMByHand = enabled == "1" }); refused != "" {
+		if refused := d.setGMByHandHeld(enabled == "1"); refused != "" {
 			writeStatus(w)(http.StatusConflict, refused)
 			return true
 		}
-		d.config.GMByHand = enabled == "1"
-		d.config.save()
-		_ = d.applyByHand()
-		d.changed()
 		writeJSON(w, http.StatusOK, map[string]any{"gmByHand": d.config.GMByHand})
 		return true
 	}
@@ -244,6 +244,30 @@ func (rt *router) byHandRoutes(w http.ResponseWriter, r *request) bool {
 	}
 	writeJSON(w, http.StatusOK, gmRotated)
 	return true
+}
+
+// setGMByHand switches "Allow a General Manager started by hand", saved, and says why not ("" once done): the switch's
+// own route, and Make this my hired General Manager once its hire has started (gmadopt.go).
+func (d *Deck) setGMByHand(on bool) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.setGMByHandHeld(on)
+}
+
+// setGMByHandHeld is setGMByHand for a caller that holds d.mu. Switching it off is a revocation: a GM started by hand
+// is forgotten, with its session's role, and no login may ask any more. Refused while the records' key can't be read,
+// as every revocation is, since the setting would come back at the restart (RT126SK1R4 follow-up 2).
+func (d *Deck) setGMByHandHeld(on bool) string {
+	if refused := d.config.heldRefusal(func(c *Config) { c.GMByHand = on }); refused != "" {
+		return refused
+	}
+	d.config.GMByHand = on
+	d.config.save()
+	_ = d.applyByHand()
+	// The owner's own switch stands: an adopted GM's failed start no longer turns it back (gmadopt.go).
+	d.gmAdopt = gmAdoptState{}
+	d.changed()
+	return ""
 }
 
 // rotateGMToken puts a new token in place of the old, which stops working at once: a running GM can't be given

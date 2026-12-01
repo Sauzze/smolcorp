@@ -296,13 +296,13 @@ func TestTheScreenRouteIsGuardedLikeTheLauncherRoute(t *testing.T) {
 
 func TestTheAnswerCarriesNoScreenText(t *testing.T) {
 	// The answer's type has the four fields (the last says only whether bracketed paste is on) and nothing that holds the window's words
-	// (a fifth, broke, names what made an unknown screen so, and is left out for a known one).
+	// (a fifth, broke, names what made an unknown screen so, and is left out for a known one); the box is one word (IMG3c).
 	var seen []string
 	capture := &captureTransport{seen: &seen}
 	client := &http.Client{Transport: capture}
 	screen := teedScreen(t, 60, 200, ptyOutput(pane(t, "draft")), 4096)
 	postScreenAnswer(client, "http://127.0.0.1:1", "fake-key", "fake-proof", "L1", "3", screen)
-	if len(seen) != 1 || seen[0] != `{"look":"3","state":"draft","unknown":false,"bracketed":false}` {
+	if len(seen) != 1 || seen[0] != `{"look":"3","state":"draft","unknown":false,"bracketed":false,"box":"held"}` {
 		t.Errorf("the answer was %q", seen)
 	}
 }

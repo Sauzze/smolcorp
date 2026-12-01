@@ -3,6 +3,7 @@ package desktop
 import (
 	"encoding/json"
 	"io"
+	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -24,6 +25,20 @@ type fakeLauncher struct {
 	writes []string
 	// react is what the fake agent does with a write.
 	react func(f *fakeLauncher, write string)
+	// answered is how many paste answers the launcher has posted, each counted once its post is over.
+	answered int
+}
+
+// fakeLauncherDelay is how long the fake launcher waits before it takes each command off its stream and before each
+// answer it posts: the rows run against a launcher made slower on purpose (SMOLCORP_TEST_LAUNCHER_DELAY, such as
+// 10ms), as a loaded Mac or the race detector makes it, as SMOLCORP_TEST_PANE_DELAY does the stand-in pane.
+var fakeLauncherDelay, _ = time.ParseDuration(os.Getenv("SMOLCORP_TEST_LAUNCHER_DELAY"))
+
+// pasteAnswers is how many paste answers the launcher has posted.
+func (f *fakeLauncher) pasteAnswers() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.answered
 }
 
 func (f *fakeLauncher) Write(p []byte) (int, error) {
@@ -85,6 +100,7 @@ func newFakeLauncherAs(t *testing.T, d *Deck, id, folder, role, hire, shows stri
 		for {
 			select {
 			case command := <-tab.commands:
+				time.Sleep(fakeLauncherDelay)
 				if encoder.Encode(command) != nil {
 					return
 				}
@@ -93,11 +109,16 @@ func newFakeLauncherAs(t *testing.T, d *Deck, id, folder, role, hire, shows stri
 			}
 		}
 	}()
-	cursor := &cursorMode{bracketed: f.screen.Bracketed}
+	cursor := &cursorMode{bracketed: f.screen.Bracketed, screen: f.screen}
 	go followWith(pipe, f, cursor, func(proof, number string) {
+		time.Sleep(fakeLauncherDelay)
 		postScreenAnswer(server.Client(), server.URL, d.access.HookKey, proof, id, number, f.screen)
 	}, func(proof, number, outcome string) {
+		time.Sleep(fakeLauncherDelay)
 		postPasteAnswer(server.Client(), server.URL, d.access.HookKey, proof, id, number, outcome, f.screen)
+		f.mu.Lock()
+		f.answered++
+		f.mu.Unlock()
 	}, func() {})
 	return f
 }

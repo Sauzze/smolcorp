@@ -63,8 +63,9 @@ object of functions), built in exactly as a table is, and parses on its own
 (`node --check`). A feature that shows in the bubble or the Pixel Terminal
 (a diff, a preview, the mic) goes in a `talk/<name>.js` of its own,
 included after `talk/terminal.js`, and registers itself as its const is made
-(`added: PIXEL_TERMINAL.addPanel(name, draw)` or `TALK_BUBBLE.addKey(name,
-key)`): see the comment at the top of `talk/terminal.js`.
+(`added: PIXEL_TERMINAL.addPanel(name, draw)`, `TALK_BUBBLE.addKey(name,
+key)`, or `TALK_BUBBLE.addInput(name, make)` for something on the inputs):
+see the comment at the top of `talk/terminal.js`, and `addInput`'s.
 
 | File | Const | Where | What it is |
 | --- | --- | --- | --- |
@@ -72,6 +73,7 @@ key)`): see the comment at the top of `talk/terminal.js`.
 | `talk/bubble.js` | `TALK_BUBBLE` | after `TALK_STYLE` | the talk bubble: the conversation's rows and page merge (shared with deck.html's ▤ slate), a prompt's choices and what each sends, the input's gate, and `create`, the live bubbles the room opens where the page gives `on.talk` its network, with their keyboard (Enter and Tab from the room, arrows, digits, Esc giving the focus back), the live region and the hidden desk list for a screen reader |
 | `talk/terminal.js` | `PIXEL_TERMINAL` | after `TALK_BUBBLE` | the Pixel Terminal, Expand's full-size view of one desk: Back, Shrink, Next question, the whole conversation with Older messages (the page merge shared with the slate), the roomy input, the desk list and the office's picture; and `addPanel`, the seam other files add panels by |
 | `talk/tv.js` | `TALK_TV` | after `PIXEL_TERMINAL` | the TV's big preview (TV3): a click on a TV on air opens the picked desk's page over the office in a sandboxed frame (no top navigation, no popups, no dialogs; its address checked again and set as a property), with Reload, Copy address (no Open in browser, owner's F8) and Close; a found address is a suggestion; a page that won't show falls back to its address as text. The room makes it on the first such click, as it makes the bubbles, so it registers nothing on the seam |
+| `talk/photo.js` | `TALK_PHOTO` | after `TALK_TV` | images with a message (1.26.2): an image pasted into the bubble's or the Pixel Terminal's input, or dropped on either, drawn again on a canvas (upright, at most 2,000 pixels a side, sRGB, 8 MB), kept by the computer one after another (`/talk/photo`) and shown as a chip with ✕ until Send takes its id with the words; the card's `photo` says whether the desk takes images, and why not. It registers on `TALK_BUBBLE.addInput`, the inputs' seam. The phone's 📷 (`deck.html`) draws and keeps its photos with the same functions, given to the page as `AgentOffice.photo` |
 | `talk/anchors.js` | `TALK_ANCHORS` | top of the IIFE, before `poseOf` | where each person's talk bubble is: its box and tail point in art and CSS pixels, the hover's timing, which small question bubbles fit, who has waited longest; plain functions of what they're given, so node tests run them alone |
 
 ## Adding a table

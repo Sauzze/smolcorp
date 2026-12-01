@@ -25,7 +25,7 @@ cd "$(dirname "$0")/.."
 . scripts/release-gate.sh
 
 # Set both for the release being published; the checks below stop on a mismatch.
-VERSION="1.26.0"
+VERSION="1.26.2"
 BRANCH="release-next"
 TAG="v$VERSION"
 RELEASE_BRANCH="release/$VERSION"
@@ -63,8 +63,10 @@ check "$BRANCH isn't here." git rev-parse --verify --quiet "$BRANCH^{commit}"
 TREE="$(git rev-parse "$BRANCH^{tree}")"
 check "$BRANCH isn't what's checked out, so the builds may not be its." test "$(git rev-parse HEAD^{tree})" = "$TREE"
 # Nothing personal in them: the gate ran scripts/check-public.sh on HEAD's files at the top, and they're the branch's.
-check "the release notes' title doesn't say $VERSION." grep -q "^# Smolcorp $VERSION" RELEASE-NOTES.md
+# The title is the first line alone, its first two words exactly: a heading further down (the next release's,
+# written ahead) or a longer version (1.26.10 for 1.26.1) isn't this release's.
 TITLE="$(head -1 RELEASE-NOTES.md | sed 's/^# //')"
+check "the release notes' title doesn't say $VERSION." test "$(cut -d' ' -f1-2 <<<"$TITLE")" = "Smolcorp $VERSION"
 
 # --- The builds: there, this version, and the Mac app notarised
 

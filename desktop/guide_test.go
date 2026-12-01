@@ -159,8 +159,8 @@ func TestTheGuidesBubbleKeepsOffWhatItTalksAbout(t *testing.T) {
 	guide := setup[strings.Index(setup, "SmolcorpGuide.create({"):strings.Index(setup, "onFinish:")]
 	for _, want := range []string{
 		`keep: '.sidebar > .brand, .sidebar > .search, .topbar, .pane.current > .pane-head, #easy-attention, #start-here > .card-head'`,
-		`keep: '#start-checks, #start-gm-account, #start-gm, #first-gm-recheck, #first-gm-why'`,
-		`keep: '#first-gm-checks, #start-checks, #start-gm-account, #first-gm-recheck, #first-gm-why, #start-said'`,
+		`keep: '#start-checks, #start-gm-account, #start-gm, #start-gm-keep-box, #first-gm-recheck, #first-gm-why'`,
+		`keep: '#first-gm-checks, #start-checks, #start-gm-account, #start-gm-keep-box, #first-gm-recheck, #first-gm-why, #start-said'`,
 		`awayText: 'Next step in Easy setup'`, `skipSays: 'Skip: Show me around again brings it back'`,
 		`where: () => document.querySelector('.pane.current')?.dataset.pane || ''`,
 		`hideSays: "Hide for now: it's back in the next section you open"`,

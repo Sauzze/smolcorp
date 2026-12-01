@@ -17,8 +17,9 @@ var features = []string{"events", "team"}
 // screens and tiling (gmscreens.go), as the Mac's own words name them.
 var macFeatures = []string{"token", "screens", "tile"}
 
-// managerOffAnswer is what a /setup/gm route is told while the manager is off.
-const managerOffAnswer = "The manager is off. Turn it on in Smolcorp's setup."
+// managerOffAnswer is what a /setup/gm route is told while the manager is off: where to turn it on, by the switch's
+// own name and the place in Settings that holds it, as a GM started by hand prints it in its terminal (internal/gm).
+const managerOffAnswer = "The manager is off. Turn on Let a General Manager run your team in Smolcorp's Settings, under Hires and roles."
 
 // managerStaysOpen is the routes that work with the manager off: the version (a
 // tool asks it first) and the switch itself, as turning it on has to be

@@ -111,6 +111,8 @@
     box-shadow: 0 4px 0 #1f2129, 0 10px 30px rgba(0,0,0,.45); touch-action: manipulation; }
   .setup-ask[hidden], .setup-ask [hidden] { display: none; }
   .setup-ask p { margin: 0 0 10px; }
+  /* Your General Manager's ask (resumeAskSheetFor): the core's words can be long, so they scroll inside the sheet. */
+  #setup-ask-why { max-height: 50vh; overflow-y: auto; overflow-wrap: anywhere; }
   .setup-ask-code { font: 700 24px/1.2 ui-monospace, Menlo, monospace; letter-spacing: .06em; }
   .setup-ask-keys { display: flex; gap: 8px; }
   .setup-ask-keys button { flex: 1; min-height: 44px; border-radius: 10px; cursor: pointer;
@@ -171,6 +173,25 @@
   .confirm-keys button:disabled { opacity: .35; transform: none; box-shadow: none; }
   .confirm-why { margin: -2px 0 10px; font-size: 13px; line-height: 1.35; color: #a3540f; }
   .confirm-why[hidden] { display: none; }
+  /* 📷 (1.26.2): photos with the words, each a chip with ✕; greyed where they can't go, a tap saying why. */
+  .confirm-keys .confirm-photo { flex: 0 0 48px; font-size: 20px; }
+  .confirm-keys .confirm-photo[hidden] { display: none; }
+  .confirm-keys .confirm-photo[aria-disabled="true"] { opacity: .35; transform: none; box-shadow: none; }
+  .confirm-photos { display: flex; flex-wrap: wrap; gap: 14px; margin: 0 0 10px; padding: 8px 8px 0 0; }
+  .confirm-photos[hidden] { display: none; }
+  .confirm-chip { position: relative; width: 52px; height: 52px; border: 2px solid #1f2129; border-radius: 8px; background: #e9e4d8; }
+  .confirm-chip img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 6px; }
+  .confirm-chip.refused { border-color: #a12d2d; }
+  .confirm-chip.drawing::after, .confirm-chip.staging::after { content: ""; position: absolute; left: 15px; top: 15px; width: 18px; height: 18px;
+    box-sizing: border-box; border: 3px solid #2563eb; border-right-color: transparent; border-radius: 50%; animation: confirm-spin .8s linear infinite; }
+  @keyframes confirm-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .confirm-chip::after { animation: none; } }
+  .confirm-chip button { position: absolute; right: -12px; top: -12px; width: 28px; height: 28px; padding: 0; border-radius: 50%; cursor: pointer;
+    font: 700 13px/1 -apple-system, BlinkMacSystemFont, sans-serif; color: #fff; background: #1f2129; border: 2px solid #f4f1ea; }
+  .confirm-chip button:disabled { opacity: .35; }
+  .confirm-photo-line { margin: -2px 0 10px; font-size: 13px; line-height: 1.35; color: #6e6a62; }
+  .confirm-photo-line.refused { color: #a12d2d; }
+  .confirm-photo-line[hidden] { display: none; }
   /* What the agent's tab shows once the words are in: its last lines, read on the computer, as they are. */
   .peek { position: fixed; z-index: 8; left: 50%; top: calc(env(safe-area-inset-top) + 34px); transform: translateX(-50%);
     width: min(94vw, 460px); padding: 10px 12px 12px; cursor: pointer;
@@ -297,8 +318,12 @@
   <div class="summary-head"><span>🎙</span><b id="confirm-name"></b></div>
   <textarea id="confirm-text" rows="3" autocapitalize="sentences" spellcheck="true" aria-label="What the phone heard, or what you type"></textarea>
   <div class="confirm-why" id="confirm-why" role="status" hidden>It's asking you something: answer it on the deck first. Your words wait here.</div>
+  <div class="confirm-photos" id="confirm-photos" hidden></div>
+  <div class="confirm-photo-line" id="confirm-photo-line" role="status" hidden></div>
+  <input type="file" id="confirm-photo-file" accept="image/*" multiple hidden>
   <div class="confirm-keys">
     <button class="confirm-send" id="confirm-send">Send ⏎</button>
+    <button class="confirm-photo" id="confirm-photo" aria-label="Add photos" hidden>📷</button>
     <button id="confirm-type">Type only</button>
     <button class="confirm-cancel" id="confirm-cancel">Cancel</button>
   </div>
@@ -366,9 +391,10 @@
   function address(method, pathname, params = {}, body = '') {
     return signed ? signed(method, pathname, params, body) : `${pathname}?${new URLSearchParams({ t: token, ...params })}`;
   }
-  /** fetch, signed afresh once if this phone's clock was off: the computer's refusal says its own time. */
+  /** fetch, signed afresh once if this phone's clock was off: the computer's refusal says its own time. A body is
+   *  signed over as it goes: text, or bytes as a Uint8Array (a photo's). */
   async function signedFetch(method, pathname, params, init = {}) {
-    const body = typeof init.body === 'string' ? init.body : '';
+    const body = typeof init.body === 'string' || init.body instanceof Uint8Array ? init.body : '';
     const answer = await fetch(address(method, pathname, params, body), { method, ...init });
     if (!signed || answer.status !== 401) return answer;
     const why = await answer.clone().json().catch(() => ({}));
@@ -432,7 +458,8 @@
     ...(gitHere ? { tv(id, url) { tick(); flash(tvLine(id, url)); } } : {}),
     // Open in Terminal, in the Pixel Terminal's menu: a window on the hire's own tmux session, as ⧉ window, behind the
     // same setting (Settings' hires in the background, on a Mac)
-    ...(talkHere ? { talk: { get, post, flash, tick, openInTerminal: { shown: () => windowKey, open: (id) => openHireWindow(id) } } } : {}),
+    // postBytes: an image pasted or dropped in a bubble, kept by the computer until Send (talk/photo.js)
+    ...(talkHere ? { talk: { get, post, flash, tick, openInTerminal: { shown: () => windowKey, open: (id) => openHireWindow(id) }, postBytes } } : {}),
     select(id) {
       tick();
       selected = id;
@@ -876,7 +903,8 @@
       return flash('The phone mic isn\'t allowed: allow the microphone for this site in Settings › Apps › Safari');
     }
     if (!text) return flash(h.failed ? `The phone mic stopped (${h.failed})` : 'Heard nothing');
-    if (phoneMic.autoSend) return dictate(h.session, text);
+    // Photos waiting in its box go with the words: the box opens, for Send ⏎
+    if (phoneMic.autoSend && !photosWaiting(h.session)) return dictate(h.session, text);
     confirmDictation(h.session, text);
   }
 
@@ -897,19 +925,28 @@
    * with Return if `send` (the box's Send ⏎), without it if false (Type
    * only). Without the box, the computer decides by the setting, as before.
    * Several lines go as they are, as one paste (I34); refused, as where the
-   * desk can't take one, the words from the box go back in it.
+   * desk can't take one, the words from the box go back in it. With Send ⏎,
+   * the box's photos go too, as `photos`: their chips go once it answers 2xx.
    */
   async function dictate(session, text, send) {
-    const res = await post('/dictate', { session }, timeLimit(INPUT_WAIT), send === undefined ? { text } : { text, send });
+    const photos = send === true ? takePhotos(session) : NO_PHOTOS;
+    const res = await post('/dictate', { session }, timeLimit(INPUT_WAIT), send === undefined ? { text } : { text, send, ...photos.fields });
+    if (!res || res.timedOut) photos.done(false, res ? NO_ANSWER : "Can't reach your computer");
     if (!res) return flash("Can't reach your computer");
     if (res.timedOut) return flash(NO_ANSWER);
-    if (res.status === 401) return unpaired();
+    if (res.status === 401) return photos.done(false, ''), unpaired();
     if (!res.ok) {
+      const said = (await res.text().catch(() => '')) || `failed (${res.status})`;
+      // The photos' chips stay, with the computer's words: the box opens again on them, whatever it answered
+      photos.done(false, said);
       if (send !== undefined && res.status < 500) confirmDictation(session, text);
-      return flash((await res.text()) || `failed (${res.status})`);
+      else if (photos.has) confirmDictation(session, text);
+      return flash(said);
     }
+    photos.done(true);
     const sent = send === undefined ? phoneMic.autoSend && text.split(/\s+/).length >= 3 : send;
-    flash(sent ? `sent: ${text}` : `typed: ${text}`);
+    const what = photos.has ? [text, `${photos.count} image${photos.count > 1 ? 's' : ''}`].filter(Boolean).join(' + ') : text;
+    flash(sent ? `sent: ${what}` : `typed: ${what}`);
     // The peek reads a terminal: through Tailscale's HTTPS only, as the computer gives it.
     if (location.protocol === 'https:') setTimeout(() => peek(session), PEEK_AFTER);
   }
@@ -936,9 +973,11 @@
     $('confirm-send').disabled = asking;
     $('confirm-type').disabled = asking;
     $('confirm-why').hidden = !asking;
+    drawPhotos();
   }
   function closeConfirm() {
     confirming = null;
+    photoAsked = null;
     $('confirm').hidden = true;
     $('confirm-text').blur();
   }
@@ -948,7 +987,13 @@
     const text = $('confirm-text').value.replace(/\r\n?/g, '\n').trim();
     if (!session || $('confirm-send').disabled) return;
     tick();
-    if (!text) return flash('Nothing to type');
+    // Photos go only with Send ⏎, once each is kept by the computer (Type only is greyed while there are any)
+    const photos = photosWaiting(session);
+    if (photos && !send) return;
+    // Not while the same photos are on their way: they'd go again (RT126IMG5 O2)
+    const notYet = !photos ? '' : photoTray(session).sending ? photoKit.WORDS.sending : photosNotReady(session);
+    if (notYet) return (photoTray(session).why = notYet), drawPhotos();
+    if (!text && !photos) return flash('Nothing to type');
     closeConfirm();
     dictate(session, text, send);
   }
@@ -956,9 +1001,204 @@
   $('confirm-type').addEventListener('click', () => confirmed(false));
   $('confirm-cancel').addEventListener('click', () => {
     tick();
+    const session = confirming;
     closeConfirm();
+    // Its photos too: the computer deletes them
+    for (const chip of photoTrays.has(session) ? photoTrays.get(session).chips.slice() : []) removePhoto(session, chip);
     flash('Cancelled: nothing typed');
   });
+
+  /*
+   * Photos with the box's words (1.26.2): 📷 beside Send ⏎ picks images on the phone (its photos, or its camera where
+   * it offers it: no `capture`, so neither is forced). Each is drawn again on a canvas as the office does it
+   * (AgentOffice.photo, the office's talk/photo.js: upright, at most 2,000 pixels a side, in sRGB, at most 8 MB), one
+   * after another, then kept by the computer: POST /photo?session=, the bytes alone, signed over them (sign.js), over
+   * Tailscale only. It answers an id, never a path; ✕ takes the image out (&drop=<id>: the computer deletes it). Send ⏎
+   * sends the ids as `photos` with the words, in one /dictate; the chips go only once that answers 2xx, and otherwise
+   * stay with the computer's words. Type only is greyed while there are chips: images go only with Send.
+   * Whether a desk takes them is its own `photo` (as the office window's card has it: ok, or why not, and a note): with
+   * none, or no and no why (images switched off), 📷 isn't there and nothing changes. It's greyed over the Wi-Fi, where
+   * photos never go, and with the desk's why; a tap on it then says why.
+   */
+  const PHOTO_WIFI = 'Photos go only over Tailscale: open the deck with its Tailscale link.';
+  // One photo's upload: at most 8 MB, which the computer waits 30 seconds for
+  const PHOTO_WAIT = 45000;
+  // A 401 while a photo is kept: the computer no longer knows this phone
+  const PHOTO_UNPAIRED = 'Your computer no longer knows this phone: pair it again to send photos.';
+  const NO_PHOTOS = { has: false, count: 0, fields: {}, done() {} };
+  const photoKit = window.AgentOffice && window.AgentOffice.photo;
+  const photoTrays = new Map(); // by session: { chips: [{ key, state, id, url, words }], why, sending }
+  let photoLine = Promise.resolve(), photosMade = 0;
+  let photoAsked = null; // { session, why }: 📷 tapped where photos can't go, said while that's still why
+
+  /** Whether this page came through Tailscale: its HTTPS (`tailscale serve`), a ts.net name, or a tailnet address. */
+  function overTailnet() {
+    const host = location.hostname, tailnet = /^100\.(\d+)\.\d+\.\d+$/.exec(host);
+    return location.protocol === 'https:' || /\.ts\.net$/i.test(host) || (!!tailnet && tailnet[1] >= 64 && tailnet[1] <= 127);
+  }
+  /** What desk `s` says of photos: 'off' (no 📷), 'ok', or why not, the Wi-Fi's first. */
+  function photoTakes(s) {
+    const takes = photoKit && s ? photoKit.takes(s) : 'off';
+    return takes !== 'off' && !overTailnet() ? PHOTO_WIFI : takes;
+  }
+  function photoTray(session) {
+    if (!photoTrays.has(session)) photoTrays.set(session, { chips: [], why: '', sending: 0 });
+    return photoTrays.get(session);
+  }
+  /** How many photos wait in `session`'s box. */
+  function photosWaiting(session) {
+    return photoTrays.has(session) ? photoTrays.get(session).chips.length : 0;
+  }
+  /** Why they can't go yet: one still being added, or one refused (taken out first); '' once each is kept. */
+  function photosNotReady(session) {
+    const chips = photoTray(session).chips;
+    if (chips.some((c) => c.state === 'drawing' || c.state === 'staging')) return photoKit.WORDS.wait;
+    return chips.some((c) => c.state === 'refused') ? photoKit.WORDS.red : '';
+  }
+
+  /** The box's 📷, chips and line, for the desk it's for; Type only greyed while there are chips. */
+  function drawPhotos() {
+    const s = confirming && sessions.find((x) => x.id === confirming), takes = photoTakes(s);
+    const tray = confirming ? photoTrays.get(confirming) : null, chips = tray ? tray.chips : [];
+    const refused = chips.find((c) => c.state === 'refused'), note = (s && s.photo && s.photo.note) || '';
+    const asked = photoAsked && photoAsked.session === confirming && photoAsked.why === takes ? takes : '';
+    $('confirm-photo').hidden = takes === 'off';
+    const asking = !!s && s.state === 'asking';
+    $('confirm-photo').setAttribute('aria-disabled', String(takes !== 'ok' || asking));
+    $('confirm-type').disabled = asking || !!chips.length;
+    $('confirm-photos').replaceChildren(...chips.map((chip, i) => {
+      const box = document.createElement('div'), n = i + 1;
+      box.className = `confirm-chip ${chip.state}`;
+      box.setAttribute('aria-busy', String(chip.state === 'drawing' || chip.state === 'staging'));
+      box.title = chip.words || `Image ${n}`;
+      if (chip.url) box.append(Object.assign(document.createElement('img'), { alt: `Image ${n}`, src: chip.url }));
+      const out = Object.assign(document.createElement('button'), { type: 'button', textContent: '✕' });
+      out.disabled = !!tray.sending && chip.state === 'staged';
+      out.setAttribute('aria-label', `Take out image ${n}`);
+      out.addEventListener('click', () => removePhoto(confirming, chip));
+      box.append(out);
+      return box;
+    }));
+    $('confirm-photos').hidden = !chips.length;
+    const line = asked || (tray && tray.why) || (refused && refused.words) || (chips.length ? note : '');
+    $('confirm-photo-line').textContent = line;
+    $('confirm-photo-line').className = `confirm-photo-line${asked || (tray && tray.why) || refused ? ' refused' : ''}`;
+    $('confirm-photo-line').hidden = !line;
+  }
+
+  // 📷: the phone's picker, or why photos can't go to this desk now
+  $('confirm-photo').addEventListener('click', () => {
+    const s = confirming && sessions.find((x) => x.id === confirming), takes = photoTakes(s);
+    if (!s || takes === 'off' || s.state === 'asking') return;
+    tick();
+    if (takes !== 'ok') return (photoAsked = { session: s.id, why: takes }), drawPhotos();
+    $('confirm-photo-file').click();
+  });
+  $('confirm-photo-file').addEventListener('change', () => {
+    const picked = [...($('confirm-photo-file').files || [])];
+    $('confirm-photo-file').value = '';
+    if (confirming && picked.length) addPhotos(confirming, picked);
+  });
+
+  /** Photos picked for `session`'s box: a chip each, drawn again and kept one after another. */
+  function addPhotos(session, list) {
+    const tray = photoTray(session), W = photoKit.WORDS, { files, others } = photoKit.filesOf({ files: list });
+    tray.why = others && !files.length ? W.notImage : '';
+    for (const file of files) {
+      if (tray.chips.length >= photoKit.IMAGES) {
+        tray.why = W.most;
+        break;
+      }
+      const chip = { key: ++photosMade, state: 'drawing', id: '', url: '', words: '' };
+      tray.chips.push(chip);
+      if (/^image\/svg/i.test(file.type)) Object.assign(chip, { state: 'refused', words: W.svg });
+      // In line: the computer opens one image at a time, and answers « busy » to the rest
+      else photoLine = photoLine.then(() => keepPhoto(session, chip, file)).catch(() => {});
+    }
+    drawPhotos();
+  }
+
+  /** One photo, its turn come: drawn again, then kept by the computer: its id, or its words on its chip. */
+  async function keepPhoto(session, chip, file) {
+    if (chip.out) return;
+    const K = photoKit;
+    let image = null;
+    try {
+      image = await K.redraw(window, file);
+    } catch (err) {
+      Object.assign(chip, { state: 'refused', words: (err && err.words) || K.WORDS.unread });
+      return drawPhotos();
+    }
+    if (chip.out) return;
+    Object.assign(chip, { state: 'staging', url: URL.createObjectURL(image.blob) });
+    drawPhotos();
+    const res = await K.busy(window, () => postBytes('/photo', { session }, image.blob, image.type, timeLimit(PHOTO_WAIT)));
+    const kept = await K.idOf(res);
+    if (kept) {
+      // Taken out while it was on its way: the computer forgets it at once
+      if (chip.out) return post('/photo', { session, drop: kept });
+      Object.assign(chip, { state: 'staged', id: kept });
+    } else {
+      if (res && res.status === 401) unpaired();
+      const words = !res ? K.WORDS.gone : res.timedOut ? NO_ANSWER : res.ok ? K.WORDS.unread : res.status === 401 ? PHOTO_UNPAIRED
+        : (await res.text().catch(() => '')).trim();
+      Object.assign(chip, { state: 'refused', words: words || `failed (${res.status})` });
+    }
+    drawPhotos();
+  }
+
+  /** ✕: the chip goes, and the computer deletes what it kept (not while its message is being sent). */
+  function removePhoto(session, chip) {
+    const tray = photoTray(session);
+    if (tray.sending && chip.state === 'staged') return;
+    chip.out = true;
+    tray.chips = tray.chips.filter((c) => c !== chip);
+    tray.why = '';
+    if (chip.url) URL.revokeObjectURL(chip.url);
+    if (chip.id) post('/photo', { session, drop: chip.id });
+    drawPhotos();
+  }
+
+  /** What Send ⏎ takes: the kept ids as `photos`, and done(ok, words) once answered: 2xx, the chips go; else the words. */
+  function takePhotos(session) {
+    const tray = photoTrays.get(session);
+    if (!tray || !tray.chips.length) return NO_PHOTOS;
+    const sent = tray.chips.slice();
+    tray.sending += 1;
+    tray.why = '';
+    let once = false;
+    return {
+      has: true,
+      count: sent.length,
+      fields: { photos: sent.map((c) => c.id) },
+      done(ok, words) {
+        if (once) return;
+        once = true;
+        tray.sending -= 1;
+        if (ok) {
+          tray.chips = tray.chips.filter((c) => !sent.includes(c));
+          for (const c of sent) if (c.url) URL.revokeObjectURL(c.url);
+          tray.why = '';
+        } else tray.why = words || '';
+        drawPhotos();
+      },
+    };
+  }
+
+  /**
+   * The trays of desks that have ended: their chips taken out and thumbnails let go (RT126IMG5 O6); the computer
+   * deletes what it kept for them. Not the open box's, nor one whose message is on its way.
+   */
+  function forgetEndedPhotos() {
+    for (const [session, tray] of photoTrays) {
+      if (session === confirming || tray.sending || sessions.some((s) => s.id === session)) continue;
+      for (const chip of tray.chips) {
+        chip.out = true;
+        if (chip.url) URL.revokeObjectURL(chip.url);
+      }
+      photoTrays.delete(session);
+    }
+  }
 
   /** What the agent's tab shows now: its last lines, read on the computer, until tapped away. */
   let peekAsked = 0;
@@ -1634,6 +1874,12 @@
       rows.push(Object.assign(document.createElement('div'), { className: 'info-note', id: 'lan-note',
         textContent: "Over the Wi-Fi, what you type isn't encrypted. Tailscale is the private option." }));
     }
+    // Photos (1.26.2): said once a desk here takes them (its `photo.ok`), so never by an older computer, nor while
+    // they're off, nor off a Mac, where no desk takes them yet.
+    if (!preview && !whole && phoneMic.on && sessions.some((x) => x.photo && x.photo.ok)) {
+      rows.push(Object.assign(document.createElement('div'), { className: 'info-note', id: 'photo-note',
+        textContent: "📷 in the Type box sends photos with your words, up to 4, over Tailscale only, to a Claude Code desk that takes them: one in its sandbox on a Mac, or a session started with smolcorp run claude. Where 📷 is greyed, tap it to see why." }));
+    }
     if (!preview && !whole && phoneMic.on) {
       rows.push(Object.assign(document.createElement('div'), { className: 'info-note', id: 'clipboard-note',
         textContent: "Several lines typed to Claude Code in Terminal, iTerm2 or Ghostty go through the clipboard: a clipboard manager, or iTerm2's paste history, may keep a copy, and a password you'd copied is cleared, not put back." }));
@@ -1921,6 +2167,21 @@
     return signedFetch('POST', pathname, params, { signal, ...body }).catch(() => (signal && signal.aborted ? { timedOut: true } : undefined));
   }
 
+  /**
+   * Bytes to the computer, with their type (an image, as `post`'s answers): the office's own window's as they are,
+   * unsigned; a paired phone's read into a Uint8Array first, so its signature is made over the very bytes that go,
+   * which the computer hashes as it reads them (signed.go's readSigned).
+   */
+  async function postBytes(pathname, params = {}, bytes, type, signal) {
+    if (preview) return undefined;
+    try {
+      const body = signed && !(bytes instanceof Uint8Array) ? new Uint8Array(await bytes.arrayBuffer()) : bytes;
+      return await signedFetch('POST', pathname, params, { signal, headers: { 'Content-Type': type }, body });
+    } catch {
+      return signal && signal.aborted ? { timedOut: true } : undefined;
+    }
+  }
+
   /*
    * The pull request badges: each desk's /desk/git, every GIT_EVERY ms while the window is in sight, one desk after
    * another (the computer keeps its answers, and reads gh in the background, so a PR shows from the second look on).
@@ -1999,6 +2260,7 @@
       .flatMap((floor) => (floor && Array.isArray(floor.desks) ? floor.desks : [])).filter((s) => s && s.drivable === true);
     keyed = (data.keys || []).filter((k) => k.session).map((k) => k.session);
     sessions = [...keyed, ...upstairs];
+    forgetEndedPhotos();
     roles = (data.hiring && data.hiring.roles) || [];
     noteWaits();
     // Only those with no desk on any floor: an agent with no key sits upstairs, and is driven there.
@@ -2146,7 +2408,8 @@
    * and while an ask waits the refusal says so and why: the sheet shows those words, with nothing to tap. The oldest
    * ask first, one at a time, with a line when another waits too, so a code that doesn't match stands out. A computer
    * without the route (404), or whose list has no setupAsks (a Mac, where Smolcorp's own Settings window opens Setup
-   * and no ask is ever made, or a computer from before them), is never asked again. Over the Wi-Fi a Mac's refusal
+   * and no ask is ever made, or a computer from before them) and no General Manager's asks either (resumeAsks), is
+   * never asked again. The same sheet shows your General Manager's asks (resumeAskSheetFor). Over the Wi-Fi a Mac's refusal
    * can't be told from another computer's with no ask waiting, so the phone keeps asking there: a refusal reads
    * nothing and changes nothing.
    */
@@ -2160,14 +2423,17 @@
   let setupAskSwappedAt = -Infinity; // when the sheet last swapped one ask for another under the owner's thumb (performance.now())
   let setupAskLastID = '';    // the last ask the sheet drew, kept while it's hidden: a tap hides it before it looks again
 
-  /** The sheet for an answer to GET /grants (its status and text): what it says, and the ask it answers, or null. */
+  /**
+   * The sheet for an answer to GET /grants (its status and text): what it says, and the ask it answers, or null. An ask
+   * to open Setup goes first, as someone waits at the computer; then your General Manager's (resumeAskSheetFor).
+   */
   function setupAskSheetFor(status, text) {
     if (status === 200) {
-      let asks = [];
-      try { asks = JSON.parse(text).setupAsks || []; } catch {}
+      let list = {}, asks = [];
+      try { list = JSON.parse(text) || {}; asks = list.setupAsks || []; } catch {}
       const waiting = asks.filter((a) => a && typeof a.id === 'string' && typeof a.code === 'string');
       const ask = waiting[0];
-      if (!ask) return null;
+      if (!ask) return resumeAskSheetFor(list);
       const computer = typeof ask.computer === 'string' && ask.computer ? ask.computer : 'your computer';
       return { head: `Open Setup on ${computer}?`, code: `Code ${ask.code}`,
         why: 'Tap Allow only if your computer shows this same code. Setup then opens there.',
@@ -2177,10 +2443,32 @@
     return null;
   }
 
-  /** Whether this computer can ever have an ask to open Setup: not when its list (a 200) has no setupAsks. */
+  /**
+   * Your General Manager asks to carry one of your conversations into a new hire (DSGMRESUME §2.3, gmhireresume.go):
+   * GET /grants' asks of kind "resume", the oldest first, one at a time. The sheet shows the computer's own words, as
+   * text, never markup: what goes, from which conversation, to whom, and what the General Manager named, in quotes.
+   * Allow and Deny answer it with POST /grants/answer, which the computer takes from a paired phone over Tailscale and
+   * the Mac app's own office window alone (accessOwnerTap), under the same guard against a tap meant for the ask before.
+   */
+  function resumeAskSheetFor(list) {
+    const asks = Array.isArray(list.asks) ? list.asks : [];
+    const waiting = asks.filter((a) => a && a.kind === 'resume' && typeof a.id === 'string' && typeof a.what === 'string');
+    const ask = waiting[0];
+    if (!ask) return null;
+    return { head: 'Your General Manager asks', code: '', why: ask.what, resume: true,
+      more: waiting.length > 1 ? 'It asks about another conversation too, next.' : '', ask };
+  }
+
+  /**
+   * Whether this computer can ever have an ask for this page: not when its list (a 200) has no setupAsks, as on a Mac,
+   * and says no General Manager's asks are made there either (resumeAsks).
+   */
   function setupAsksHere(status, text) {
     if (status !== 200) return true;
-    try { return Array.isArray(JSON.parse(text).setupAsks); } catch { return true; }
+    try {
+      const list = JSON.parse(text);
+      return Array.isArray(list.setupAsks) || list.resumeAsks === true;
+    } catch { return true; }
   }
 
   function showSetupAsk(sheet) {
@@ -2227,12 +2515,16 @@
     const ask = setupAskOn && setupAskOn.ask;
     if (!ask || performance.now() - setupAskSwappedAt < SETUP_ASK_SETTLE) return;
     tick();
+    const resume = !!setupAskOn.resume;
     showSetupAsk(null);
-    const res = await post('/grants/setup', { id: ask.id, code: ask.code, answer });
+    // Your General Manager's ask is answered yes or no (grants.go's answerGrant); an ask to open Setup with its code.
+    const res = resume ? await post('/grants/answer', { id: ask.id, answer: answer === 'allow' ? 'yes' : 'no' })
+      : await post('/grants/setup', { id: ask.id, code: ask.code, answer });
     if (!res) flash("Can't reach your computer");
+    else if (res.ok && resume) flash(answer === 'allow' ? 'Your General Manager can make that hire now.' : 'Your conversation stays yours.');
     else if (res.ok) flash(answer === 'allow' ? `Setup opens on ${ask.computer || 'your computer'}.` : 'Setup stays closed.');
     // Refused here: the sheet says why, with nothing to tap.
-    else if (res.status === 403) showSetupAsk({ head: "This phone can't open Setup from here", code: '', why: await problemText(res, 400), more: '', ask: null });
+    else if (res.status === 403) showSetupAsk({ head: resume ? "This can't be answered from here" : "This phone can't open Setup from here", code: '', why: await problemText(res, 400), more: '', ask: null });
     else flash(await problemText(res));
     checkSetupAsks();
   }
@@ -2380,6 +2672,12 @@
       checkSetupAsks();
       setupAskTimer = setInterval(checkSetupAsks, SETUP_ASK_EVERY);
       // Opened to answer: the sheet at once, not at the next look.
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) checkSetupAsks(); });
+    }
+    // The Mac app's own office window answers your General Manager's asks too (accessOwnerTap), on the same sheet.
+    if (bare && !saver) {
+      checkSetupAsks();
+      setupAskTimer = setInterval(checkSetupAsks, SETUP_ASK_EVERY);
       document.addEventListener('visibilitychange', () => { if (!document.hidden) checkSetupAsks(); });
     }
     // The office's own window on this computer (not the screen saver): the General Manager's notes waiting for you.

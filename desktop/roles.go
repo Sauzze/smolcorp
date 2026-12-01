@@ -70,7 +70,7 @@ var (
 	// then those for roles of your own.
 	briefLibraryIDs = []string{"reviewer", "tester", "bughunter", "docs", "refactorer", "artdirector", "lawyer", "therapist", "plumber",
 		"gm", "janitor", "firefighter", "pilot", "postman", "accountant", "marketer", "chef", "thinker",
-		"builder", "designer", "minimanager", "security-auditor", "perf-auditor", "pixel-artist", "planner", "fixer", "study",
+		"builder", "designer", "minimanager", "writer", "security-auditor", "perf-auditor", "pixel-artist", "planner", "fixer", "study",
 		"issue-sorter", "test-writer", "dependency-updater", "translator", "api-checker", "support-writer"}
 	// A shipped role whose brief has an id of its own: the Security guard's is the security auditor's.
 	briefLibraryOfRole = map[string]string{"securityguard": "security-auditor"}
@@ -273,6 +273,15 @@ var (
 				"write each piece's brief and ask the General Manager, or me, for each hire. Check each piece's proof yourself " +
 				"and have a second agent review it before you call it done. Keep a board of the team, the proof and what needs " +
 				"me. Never push, merge, publish or deploy, and never pass an approval on as if it came from me."},
+		{ID: "writer", Name: "Writer", Agent: "claude", Model: "sonnet", Effort: "medium", Badge: "speech", Outfit: "waistcoat",
+			Questions: []string{
+				"What should you write (captions, a newsletter, a course's texts, or something else), where will it appear, and how long may each piece be?",
+				"Who reads it, in which language and tone, and which texts of mine should you match?",
+				"Which texts are already published or sent, and where should your drafts go?",
+			},
+			Instructions: "Write the texts I ask for, in my language and my tone, in plain words. Keep notes on my style in your folder " +
+				"and follow them. Show me a first draft and wait for my OK before you write the rest. Ask me before changing any " +
+				"text that's already published, and never publish, post or send anything yourself."},
 	}
 	// The shipped roles as 1.7.1 had them, which assumed what to work on. A
 	// role still exactly so is brought up to date as it loads; one you've
@@ -407,7 +416,7 @@ var companyTemplates = []CompanyTemplate{
 		Blurb: "One builder, with a manager to plan the work, and a reviewer and a tester to check it before it counts as done.",
 		GM:    "gm", Roles: []string{"builder", "reviewer", "tester"}},
 	{ID: "small-agency", Name: "Small agency",
-		Blurb: "Two builders on a manager's plan, a designer for how it looks, a reviewer for the code and a writer for the docs.",
+		Blurb: "Two builders on a manager's plan, a designer for how it looks, a reviewer for the code and a Docs writer for the docs.",
 		GM:    "gm", Roles: []string{"builder", "builder", "designer", "reviewer", "docs"}},
 	{ID: "bug-squash", Name: "Bug squash",
 		Blurb: "A bug hunter finds what's broken, a tester proves it, a reviewer checks the fix, and a manager keeps the list.",
@@ -783,8 +792,9 @@ func (r Role) arguments(message string) []string {
 	return nil
 }
 
-// resumeArguments are a Claude Code role's arguments to go on with session: its model and effort, then --resume.
-func (r Role) resumeArguments(session string) []string {
+// resumeArguments are a Claude Code role's arguments to go on with session: its model and effort, then --resume, with
+// --fork-session to start a session of its own from it, and message, when there is one, after `--` as a fresh start's.
+func (r Role) resumeArguments(session string, fork bool, message string) []string {
 	var args []string
 	if r.Model != "" {
 		args = append(args, "--model="+r.Model)
@@ -792,7 +802,14 @@ func (r Role) resumeArguments(session string) []string {
 	if r.Effort != "" {
 		args = append(args, "--effort="+r.Effort)
 	}
-	return append(args, "--resume", session)
+	args = append(args, "--resume", session)
+	if fork {
+		args = append(args, "--fork-session")
+	}
+	if message != "" {
+		args = append(args, "--", message)
+	}
+	return args
 }
 
 // roleAgents are the agents a role can be, for the setup page: whether each

@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -30,7 +29,8 @@ import (
 // claude run that says it is headless is named by its session ID; any other
 // sends nothing, as it would land on the tab of an interactive session in its
 // folder. A session the launcher started (`smolcorp run`) is the launcher's,
-// first, as everywhere.
+// first, as everywhere. Then a desk Smolcorp started, with a hook key of its
+// own, is its tmux pane, read with no ps at all (deskTmuxTab).
 
 // macProcess is what the hook reads of a process: its parent, its tty as ps
 // names it (ttys003, or ?? for none), and its program's path.
@@ -70,6 +70,9 @@ func macHookTab(agent Agent, event []byte, env func(string) string, process macP
 		if id := env(name); id != "" && agent != Codex {
 			return "launcher:" + id, "", true
 		}
+	}
+	if tab := deskTmuxTab(agent, env); tab != "" {
+		return tab, "", true
 	}
 	pid, steps := start, 0
 	for ; pid > 1 && steps < 64; steps++ {
@@ -151,11 +154,19 @@ func macHookTab(agent Agent, event []byte, env func(string) string, process macP
 	return other, tty, true
 }
 
-// macParent is a process's parent and its program's name, as nearestAgent
-// walks up for a headless run's agent, from ps.
-func macParent(process macProcess) func(int) (int, string, bool) {
-	return func(pid int) (int, string, bool) {
-		parent, _, program, ok := process(pid)
-		return parent, filepath.Base(program), ok
+// deskTmuxTab is the tmux tab of a desk Smolcorp started, from its variables alone, or "": a desk's hook has a key of
+// its own (hirestart.go), and its tab is its tmux pane, so it needs no ps, which a desk's sandbox may not let run (on
+// macOS 27), and without which the hook would find no tty and send nothing. The key, not this, decides where the
+// event may land (hookDesks.allows). Not for Codex, whose shared service keeps stale variables, nor a claude run that
+// asks to be headless: those are named as below. Any other session is named by its tty, as before.
+func deskTmuxTab(agent Agent, env func(string) string) string {
+	if strings.TrimSpace(env(hookKeyEnvironment)) == "" || agent == Codex || agent == Claude && env("SMOLCORP_HEADLESS") == "1" {
+		return ""
 	}
+	pane := env("TMUX_PANE")
+	socket, _, _ := strings.Cut(env("TMUX"), ",")
+	if !macTmuxPane.MatchString(pane) || socket == "" || !headerSafe(socket) {
+		return ""
+	}
+	return "tmux:" + pane + "@" + socket
 }

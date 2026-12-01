@@ -51,7 +51,7 @@ func TestRealClaudeMenusTakeTheDigit(t *testing.T) {
 	d.mu.Lock()
 	hookKey, window := d.access.HookKey, d.access.WindowKey
 	d.mu.Unlock()
-	if err := os.WriteFile(hookKeyFileFor(support), []byte(hookKey+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(support, "hook-key"), []byte(hookKey+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// The copy, on this computer only.

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Sauzze/smolcorp/internal/guard"
+	"github.com/Sauzze/smolcorp/internal/sandbox"
 )
 
 // ENVSCRUB1's rows that start a stand-in agent: a program that writes down the environment it was started with,
@@ -46,12 +48,14 @@ func standInSaw(t *testing.T, written string) []string {
 
 // Every kind of desk start (the GM, a hire, a test copy's, a resumed one, each other agent): the markers never reach
 // it, the owner's provider does, the GM's memory is off by its own start (over the owner's 0), and a hire's is the
-// owner's. And Smolcorp's own goes over what was scrubbed: the GM's token reaches the GM.
+// owner's. And Smolcorp's own goes over what was scrubbed: the GM's token reaches the GM, and a Claude Code desk's own
+// temp folder replaces the inherited one (FXCLAUDETMPR2), which no other agent gets either.
 func TestEveryDeskStartHasNoClaudeSessionMarkerAndKeepsTheOwnersProvider(t *testing.T) {
 	isolate(t)
 	noLoginShell(t)
 	openedInsideClaudeCode(t)
 	for name, start := range everyKindOfDeskStart() {
+		start.DeskTemp = deskTempFolder("/s", "x") // as the engine gives every start (hireengine.go)
 		plan, err := start.plan()
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -64,7 +68,11 @@ func TestEveryDeskStartHasNoClaudeSessionMarkerAndKeepsTheOwnersProvider(t *test
 		if start.Role.ID == gmRole {
 			want[claudeMemoryEnv] = "1"
 		}
-		noMarkerAndTheOwnersKept(t, name, env, want)
+		var itsOwn func(string) bool
+		if agentOrClaude(start.Role.Agent) == Claude {
+			itsOwn = tempIs(start.DeskTemp)
+		}
+		noMarkerButItsOwnTemp(t, name, env, want, itsOwn)
 		if token, ok := environ(env, "SMOLCORP_GM_TOKEN", false); (start.Role.ID == gmRole) != (ok && token == start.GMToken && token != "") {
 			t.Errorf("%s: the GM's token is there %v, want %v (its value isn't printed)", name, ok, start.Role.ID == gmRole)
 		}
@@ -73,22 +81,25 @@ func TestEveryDeskStartHasNoClaudeSessionMarkerAndKeepsTheOwnersProvider(t *test
 
 // smolcorp run, the launcher, on each of its ways: the GM's and an engine hire's start through the app (the
 // launcher rig's real start environments), a plain Claude hire, and a by-hand run of no hire. Names compared as
-// each system does. The GM's token reaches the GM, and the launcher's own session reaches every agent.
+// each system does. The GM's token reaches the GM, and the launcher's own session reaches every agent. The GM and
+// the engine hire get their own temp folders, made at their hire, over the inherited one; the other two get none
+// here (FXCLAUDETMPR2: a Mac's plain hire gets its own in its sandbox, TestALaunchersClaudeGetsNoClaudeSessionMarker).
 func TestTheLaunchersAgentHasNoClaudeSessionMarkerAndKeepsTheOwnersProvider(t *testing.T) {
 	r := newLRig(t)
-	_, gmWindow := r.hire("gm")
-	_, hireWindow := r.hire("janitor")
+	gm, gmWindow := r.hire("gm")
+	hire, hireWindow := r.hire("janitor")
 	openedInsideClaudeCode(t)
 	for _, caseless := range []bool{false, true} {
 		for _, c := range []struct {
 			row          string
 			hire, claude bool
 			start        *hireStartEnv
+			itsOwn       func(string) bool
 		}{
-			{"the GM through the app", true, true, &gmWindow.env},
-			{"an engine hire through the app", true, true, &hireWindow.env},
-			{"a plain Claude hire", true, true, nil},
-			{"smolcorp run by hand", false, true, nil},
+			{"the GM through the app", true, true, &gmWindow.env, tempIs(deskTempFolder(supportDir, gm.ID))},
+			{"an engine hire through the app", true, true, &hireWindow.env, tempIs(deskTempFolder(supportDir, hire.ID))},
+			{"a plain Claude hire", true, true, nil, nil},
+			{"smolcorp run by hand", false, true, nil, nil},
 		} {
 			env := agentEnvironment(os.Environ(), "fake-session", c.hire, c.claude, "", c.start, caseless)
 			want := maps.Clone(ownersProvider)
@@ -96,7 +107,7 @@ func TestTheLaunchersAgentHasNoClaudeSessionMarkerAndKeepsTheOwnersProvider(t *t
 				want[claudeMemoryEnv] = "1"
 			}
 			want["SMOLCORP_SESSION"] = "fake-session"
-			noMarkerAndTheOwnersKept(t, c.row, env, want)
+			noMarkerButItsOwnTemp(t, c.row, env, want, c.itsOwn)
 			token, ok := environ(env, "SMOLCORP_GM_TOKEN", caseless)
 			if isGM := c.start == &gmWindow.env; isGM != (ok && token != "" && token == gmWindow.env.Set["SMOLCORP_GM_TOKEN"]) {
 				t.Errorf("%s, caseless %v: the GM's token is there %v, want %v (its value isn't printed)", c.row, caseless, ok, isGM)
@@ -225,10 +236,26 @@ func TestALaunchersClaudeGetsNoClaudeSessionMarker(t *testing.T) {
 			t.Fatalf("%s: the launcher: %v\n%s", c.row, err, output)
 		}
 		env := standInSaw(t, written)
-		noMarkerAndTheOwnersKept(t, c.row, env, ownersProvider)
+		noMarkerButItsOwnTemp(t, c.row, env, ownersProvider, plainHiresOwnTemp(env))
 		if _, ok := environ(env, "SMOLCORP_SESSION", false); !ok {
 			t.Errorf("%s: the launcher's own session doesn't reach claude", c.row)
 		}
+	}
+}
+
+// plainHiresOwnTemp is, on a Mac, a plain hire's own temp folder, for the agent its launcher started with env: in its
+// own folder, hires/<its id> (FXCLAUDETMP), the id its hooks' relay socket is named by (deskSocketPath). That
+// launcher's support folder was the stand-in's own, gone with it, so the folder is known by its place in it. Off a Mac
+// a plain hire runs in no sandbox and gets none: nil.
+func plainHiresOwnTemp(env []string) func(string) bool {
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	relay, _ := environ(env, hookRelayEnvironment, false)
+	id := filepath.Base(filepath.Dir(relay))
+	return func(folder string) bool {
+		return relay != "" && plainHireID(id) && filepath.IsAbs(folder) && folder == filepath.Clean(folder) &&
+			strings.HasSuffix(folder, string(filepath.Separator)+filepath.Join("hires", id, sandbox.OwnTempName))
 	}
 }
 
@@ -237,14 +264,15 @@ func TestALaunchersClaudeGetsNoClaudeSessionMarker(t *testing.T) {
 // reaches the GM.
 func TestTheGMThroughTheLauncherGetsItsTokenAndNoClaudeSessionMarker(t *testing.T) {
 	r := newLRig(t)
-	_, gmWindow := r.hire("gm")
-	_, hireWindow := r.hire("janitor")
+	gm, gmWindow := r.hire("gm")
+	hire, hireWindow := r.hire("janitor")
 	openedInsideClaudeCode(t)
 	for _, c := range []struct {
 		row   string
 		start *hireStartEnv
 		gm    bool
-	}{{"the GM", &gmWindow.env, true}, {"a hire", &hireWindow.env, false}} {
+		temp  string
+	}{{"the GM", &gmWindow.env, true, deskTempFolder(supportDir, gm.ID)}, {"a hire", &hireWindow.env, false, deskTempFolder(supportDir, hire.ID)}} {
 		bin, written := envStandIn(t, "claude")
 		cmd := exec.Command(filepath.Join(bin, "claude"))
 		cmd.Env = agentEnvironment(os.Environ(), "fake-session", true, true, "", c.start, false)
@@ -256,7 +284,7 @@ func TestTheGMThroughTheLauncherGetsItsTokenAndNoClaudeSessionMarker(t *testing.
 		if c.gm {
 			want[claudeMemoryEnv] = "1"
 		}
-		noMarkerAndTheOwnersKept(t, c.row, env, want)
+		noMarkerButItsOwnTemp(t, c.row, env, want, tempIs(c.temp))
 		token, ok := environ(env, "SMOLCORP_GM_TOKEN", false)
 		if c.gm != (ok && token != "" && token == gmWindow.env.Set["SMOLCORP_GM_TOKEN"]) {
 			t.Errorf("%s: the GM's token is there %v, want %v (its value isn't printed)", c.row, ok, c.gm)

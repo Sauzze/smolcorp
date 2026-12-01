@@ -22,6 +22,9 @@ func isolate(t *testing.T) string {
 	t.Helper()
 	noDeckRunning(t, "isolate()")
 	saved := []string{supportDir, phonesFile, configFile, hookKeyFile, setupKeyFile, homeDir, windowKeyFile, sessionsFile}
+	// The support folder's decision (clisupport.go) goes back too: a test copy's taken by one row never holds for the next.
+	decided := supportDecided.Load()
+	t.Cleanup(func() { supportDecided.Store(decided) })
 	t.Cleanup(func() {
 		noDeckAtPutBack(t, "isolate()'s folders")
 		supportDir, phonesFile, configFile, hookKeyFile, setupKeyFile, homeDir, windowKeyFile = saved[0], saved[1], saved[2], saved[3], saved[4], saved[5], saved[6]
@@ -59,6 +62,18 @@ func isolate(t *testing.T) string {
 	swept := goneDesksSwept
 	goneDesksSwept = false
 	t.Cleanup(func() { goneDesksSwept = swept })
+	// Nor the start's sweep of gone desks' own temp folders (desktemp.go): a test sweeps itself.
+	tempsSwept := deskTempsSwept
+	deskTempsSwept = false
+	t.Cleanup(func() { deskTempsSwept = tempsSwept })
+	// Nor the sweep of sessions' temp folders (runtemp.go): a test sweeps at a time of its own.
+	runSwept := runTempsSwept
+	runTempsSwept = false
+	t.Cleanup(func() { runTempsSwept = runSwept })
+	// Nor the round that works out each desk's photo for the phone's entry (photoentry.go): a test does it itself.
+	followed := photoEntriesFollowed
+	photoEntriesFollowed = false
+	t.Cleanup(func() { photoEntriesFollowed = followed })
 	// Nor the start's end of plain hires whose launcher went while it was stopped (plainhireend.go).
 	plainSwept := plainHiresSwept
 	plainHiresSwept = false

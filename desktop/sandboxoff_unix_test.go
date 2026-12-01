@@ -80,7 +80,7 @@ func everyKindOfDeskStart() map[string]hireStart {
 		"a hire":      {Role: testHireRole(), Message: "go", Ports: "4100-4103", SendKey: "k-1_a", DefaultAccount: true, Settings: testSettings("/s/hires/x/settings.json")},
 		"the GM":      {Role: Role{ID: gmRole, Name: "General Manager", Agent: "claude"}, Message: "go", GMToken: testGMToken, GMPlugin: "/p", GMCLI: "/c"},
 		"a test copy": {Role: testHireRole(), Message: "go", ConfigDir: "/a", TestPort: 7745, TestSupportDir: "/t"},
-		"a resumed":   {Role: testHireRole(), Resume: "s-1"},
+		"a resumed":   {Role: testHireRole(), Resume: "256defd6-77e9-42af-8577-d7df83998fa7", Fork: true, Message: "go on"},
 	}
 	for _, agent := range []Agent{Codex, Gemini, OpenCode, Grok} {
 		starts[string(agent)] = hireStart{Role: Role{ID: "x", Name: "X", Agent: string(agent)}, Message: "go", Ports: "4100-4103", SendKey: "k-2_b"}

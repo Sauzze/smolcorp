@@ -440,6 +440,8 @@ func TestTheGMFireOnTheLauncherRefusesFromTheLaunchersStateAndAnUnknownIdAndEnds
 		{"question", PaneMenu, false, true, 409, "waiting for an answer"},
 		{"unreadable", PaneIdle, true, false, 409, "Couldn't tell"},
 		{"unreadable, forced", PaneIdle, true, true, 409, "Couldn't tell"},
+		// A screen it doesn't recognise is no readable window even with force (FXGMFIRER1: Setup's words say so).
+		{"unknown, forced", PaneUnknown, false, true, 409, "Couldn't tell what Janitor's window holds, so nothing was ended. Look at it first."},
 		{"busy, forced", PaneBusy, false, true, 204, ""},
 	} {
 		stopDecksOf(t)
@@ -559,9 +561,11 @@ func TestEverySavedAccountsFolderIsDeniedToALauncherHire(t *testing.T) {
 				t.Fatalf("%s: %d %s", where, status, text)
 			}
 		} else {
-			// The office's hire can't name one: with two it is asked which, in the Mac's words, and nothing is made.
+			// The office's hire can't name one: with two and none chosen under Hire on, it is asked which, in the Mac's
+			// words and where to choose one, and nothing is made.
 			if status, text := w.d.Perform("hire", "", url.Values{"role": {"janitor"}}); status != http.StatusBadRequest ||
-				text != "Say which Claude account to hire on: default, work." || len(winRegistry(t)) != before {
+				text != "Say which Claude account to hire on: default, work, or choose one under Settings › Hires and roles › Hire on." ||
+				len(winRegistry(t)) != before {
 				t.Fatalf("%s with two accounts: %d %q", where, status, text)
 			}
 			// With work not saved, only the default is left to work on: hired, and the one outside still fenced off.

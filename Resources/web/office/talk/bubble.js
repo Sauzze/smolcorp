@@ -43,6 +43,59 @@ const TALK_BUBBLE = {
   SAID_MOST: 3,
   /** The keys other files added (F-O, see PIXEL_TERMINAL): name → { label, title, shown(desk), press(desk) }. */
   added: new Map(),
+  /** What other files add to the inputs (F-O): name → make(where), see addInput. */
+  inputs: new Map(),
+
+  /**
+   * Something more on the bubble's input and the Pixel Terminal's, from another file (images: talk/photo.js).
+   * `make(where)` is called for each input as it's made, `where` being { win, page, zone (the bubble or the terminal,
+   * for a drop), strip (a box of its own over the input, hidden until it shows something), input, changed() (say it
+   * drew) }, and gives { show(desk) at each drawing, as deskOf gives it; take() as Send goes: { fields, has, done(ok) }
+   * or { why }; gone() }. Added again under the same name, it takes the first one's place. Gives the name.
+   */
+  addInput(name, make) {
+    TALK_BUBBLE.inputs.set(String(name), make);
+    return name;
+  },
+
+  /** The added inputs made for one input (addInput's `where`, its `strip` the box they share), each kept from breaking it. */
+  inputsOf(where) {
+    const doc = where.win.document, parts = [];
+    const quiet = (f, none) => (...args) => {
+      try {
+        return f(...args);
+      } catch (err) {
+        where.win.console?.error?.(err);
+        return none;
+      }
+    };
+    for (const make of TALK_BUBBLE.inputs.values()) {
+      const box = doc.createElement('div');
+      box.hidden = true;
+      where.strip.append(box);
+      const changed = () => {
+        where.strip.hidden = ![...where.strip.children].some((c) => !c.hidden);
+        where.changed?.();
+      };
+      const part = quiet(make, null)({ ...where, strip: box, changed });
+      if (part) parts.push({ show: quiet((d) => part.show(d)), take: quiet(() => part.take(), null), gone: quiet(() => part.gone?.()) });
+    }
+    return parts;
+  },
+
+  /**
+   * What the added inputs give a send: the fields they add, whether they have something (then the words may be
+   * none), and done(ok) once it's answered; or why it can't go yet, nothing taken.
+   */
+  extraOf(parts) {
+    const taken = parts.map((p) => p.take()).filter(Boolean);
+    const stop = taken.find((t) => t.why);
+    if (stop) {
+      for (const t of taken) if (!t.why) t.done?.(false);
+      return { why: stop.why, has: false, fields: {}, done() {} };
+    }
+    return { has: taken.some((t) => t.has), fields: Object.assign({}, ...taken.map((t) => t.fields)), done: (ok) => taken.forEach((t) => t.done?.(ok)) };
+  },
 
   /**
    * A key from another file, on the open bubble's header and in the Pixel Terminal's menu: `press(desk)` what it does,
@@ -443,8 +496,16 @@ const TALK_BUBBLE = {
       send.type = 'submit';
       form.append(input, send);
       const parts = { el, dot, name, state, added, lines: make('div', 'talk-lines'), ask: make('div', 'talk-ask'), form, input, send,
-        why: make('p', 'talk-why'), problem: make('p', 'talk-problem'), tail: make('div', 'talk-tail') };
-      el.append(head, parts.lines, parts.ask, form, parts.why, parts.problem, parts.tail);
+        why: make('p', 'talk-why'), problem: make('p', 'talk-problem'), tail: make('div', 'talk-tail'), strip: make('div', 'talk-extra') };
+      parts.strip.hidden = true;
+      el.append(head, parts.lines, parts.ask, parts.strip, form, parts.why, parts.problem, parts.tail);
+      // What other files add to the input (images), over it; drawn again, the bubble is placed again
+      parts.extras = B.inputsOf({ win, page, zone: el, strip: parts.strip, input, changed: () => {
+        if (open && open.parts === parts) {
+          open.fit += 1;
+          place();
+        }
+      } });
       form.addEventListener('submit', (e) => {
         e.preventDefault();
         say();
@@ -528,6 +589,7 @@ const TALK_BUBBLE = {
       const form = `${input.shown} ${input.line}`;
       if (form !== open.form) grew = true;
       open.form = form;
+      for (const extra of parts.extras) extra.show(B.deskOf(page, room, open.id, card));
       if (grew) {
         open.fit += 1;
         place();
@@ -569,16 +631,21 @@ const TALK_BUBBLE = {
       const shown = open;
       if (!shown || sending || shown.parts.input.readOnly) return;
       const text = shown.parts.input.value.trim();
-      if (!text) return;
+      if (!text && !shown.parts.extras.length) return;
+      // What the added inputs bring (images): a message may be those alone; one not ready yet says why, and nothing goes
+      const extra = B.extraOf(shown.parts.extras);
+      if (extra.why) return problem(extra.why);
+      if (!text && !extra.has) return;
       page.tick?.();
       // Send clicked has the focus (in Chromium): into the input before it's greyed
       B.offSend(doc, shown.parts.send, shown.parts.input);
       sending = shown.parts.send.disabled = true;
       let res;
       try {
-        res = await page.post('/talk/say', { session: shown.id }, B.limit(win), { text, send: true });
+        res = await page.post('/talk/say', { session: shown.id }, B.limit(win), { text, send: true, ...extra.fields });
       } finally {
         sending = false;
+        extra.done(!!(res && res.ok));
       }
       if (open !== shown) return;
       shown.parts.send.disabled = shown.parts.input.readOnly;
@@ -852,6 +919,7 @@ const TALK_BUBBLE = {
         open = null;
         smallsAt = '';
         win.clearTimeout(shown.timer);
+        for (const extra of shown.parts.extras) extra.gone();
         shown.parts.el.classList.add('shrink');
         win.setTimeout(() => shown.parts.el.remove(), 120);
         if (back || (back === undefined && had)) giveBack(shown);

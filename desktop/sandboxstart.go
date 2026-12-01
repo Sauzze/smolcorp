@@ -65,6 +65,10 @@ var linkCheckSkipped = map[string]string{
 	"plants the owner's programs run later: what a terminal reads at a window's start": "the owner's preferences and terminals' folders: every app's, growing with use, too big to walk at each start; no desk writes there",
 	"plants the owner's programs run later: a hired agent's own settings":              "the owner's agents' own folders, their sessions and logs among them: too big to walk at each start; no desk writes there",
 	"plants the owner's programs run later: the keychains":                             "the owner's keychains: no desk writes there, and a keychain's second name is the owner's",
+	// FXCLAUDETMP: denied whole, read and write, so a desk started since neither reads a file there nor links one in or
+	// out. What the walk no longer finds is a second name made before, by a desk with an older profile or one with no
+	// sandbox, in a place desks read (RT126CLAUDETMP O1): of a file there that desk could read anyway.
+	"Claude Code's shared temp folder, whole": "every Claude Code session's own files (the owner's, the GM by hand's, older desks'), growing with use: a scratchpad can hold whole trees, too big to walk at each start; no desk started since writes there, but older desks could link out of it",
 }
 
 // accountFoldersSkipped are the folders in an account folder the link check passes over: its transcripts, its
@@ -308,8 +312,28 @@ func linkLooks(pol *sandbox.Policy, pl sandbox.Places) (looks []linkLook, skip f
 	return kept, func(folder string) bool {
 		return slices.Contains(passed, folder) || inModules(folder) ||
 			objects != "" && filepath.Dir(folder) == objects && looseObjects(filepath.Base(folder)) ||
-			gmWorkspaceSkipped(supports, folder) || gmProjectStagingSkipped(supports, folder)
+			gmWorkspaceSkipped(supports, folder) || gmProjectStagingSkipped(supports, folder) || deskTempSkipped(supports, folder) ||
+			runTempSkipped(supports, folder) || photosSkipped(supports, folder)
 	}
+}
+
+// photosSkipped is whether folder is a support folder's photos folder, <support>/photos, which the link check passes
+// over by that path alone (FXPHOTOWALK): the core keeps it unlisted (unlistPhotos), so a walk through it can't list
+// it and would refuse every start once one image was sent. Only the core writes there, each file a new name in a new
+// folder it made (keepPhoto), and the walk loses nothing a desk could use:
+//   - No sandboxed desk can make anything there: the support folder's row denies it whole, in every profile (on a Mac
+//     a hard link is refused when either end is denied; on Linux the folder is under an empty tmpfs), and on Windows a
+//     hire runs at low integrity, so it writes nowhere not labelled for it. So a second name there was made by a
+//     process outside any sandbox, which can change the folder's mode and list it anyway.
+//   - A second name there of a file the walk looks at is still met at that file's own name: a key desks can't read
+//     refuses the start, and a file the check would replace counts a name it didn't meet (X12LINK1).
+//   - A photo's second name in a place desks read could only be made by a process that could read the photo itself.
+//
+// Any other folder the walk can't list still refuses the start (couldntCheck): one named photos anywhere else, or
+// this one reached under another spelling, among them.
+func photosSkipped(supports []string, folder string) bool {
+	return filepath.Base(folder) == photosFolder &&
+		slices.ContainsFunc(supports, func(s string) bool { return s != "" && filepath.Clean(folder) == filepath.Join(s, photosFolder) })
 }
 
 // looseObjects is whether name is one of a git objects folder's loose-object folders: two hex digits.

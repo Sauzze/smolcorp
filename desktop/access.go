@@ -72,6 +72,11 @@ type Access struct {
 	// Mac is handed in this process (settingswindow.go), each good once for a
 	// window session: never in a link.
 	windowSetupTokens map[string]time.Time
+	// testWindowLink is the token of a test copy's own setup link, under SMOLCORP_TEST_SETUP alone (testsetup.go):
+	// the session it opens counts as the copy's Settings window. testWindowLinkMade: one was made this run, so no
+	// later link is ever the copy's own.
+	testWindowLink     string
+	testWindowLinkMade bool
 	// BrowserKey is the key the office in a browser on this computer reads
 	// the office with: the tray's Show Office carries a token of officeTokens,
 	// which the deck swaps for it. It reads the office as the window does, but
@@ -157,7 +162,10 @@ func (a *Access) NewSetupSession() string { return a.NewSetupSessionFrom("") }
 // token: the token is remembered with it (setuplink.go). "" is the window's.
 func (a *Access) NewSetupSessionFrom(token string) string {
 	id := randomKey()
-	a.setupSessions = append(a.setupSessions, setupSession{id: id, token: token, window: token == ""})
+	// A test copy's own link, marked under SMOLCORP_TEST_SETUP alone (shellSetupLink), opens its window session:
+	// once, as a token is redeemed once (testsetup.go).
+	own := token != "" && a.testWindowLink != "" && constantTimeEqual(token, a.testWindowLink)
+	a.setupSessions = append(a.setupSessions, setupSession{id: id, token: token, window: token == "", testWindow: own})
 	if token != "" {
 		a.noteTokenUsed(token, id)
 	}
@@ -264,6 +272,10 @@ func (a *Access) Claim(parts signedParts, ok bool, part, address, userAgent stri
 	key := a.PairingKey()
 	if key == "" || a.misses[address] >= maxAttemptsPerAddress {
 		return signedBad
+	}
+	// Refused before its body was read (readSigned): nothing was checked, so it's no wrong try.
+	if ok && parts.refused != "" {
+		return parts.refused
 	}
 	if ok && parts.signedBy(hashKey(key)) && len(part) == 43 && isNonce(part) {
 		if why := a.fresh(parts, now); why != "" {

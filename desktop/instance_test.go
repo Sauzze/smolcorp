@@ -70,24 +70,25 @@ func TestASecondInstanceAsksTheFirstToShowTheOffice(t *testing.T) {
 	defer server.Close()
 	address, _ := url.Parse(server.URL)
 	port, _ := strconv.Atoi(address.Port())
+	asTestCopyFolder(t, port) // the first copy is on a port of its own: this folder is that copy's (clisupport.go)
 
 	// No hook key on disk: nothing to ask with.
 	if err := os.Remove(hookKeyFile); err != nil {
 		t.Fatal(err)
 	}
-	if answered, _, _ := askRunningToShowOffice(port); answered {
+	if answered, _, _, _ := askRunningToShowOffice(port); answered {
 		t.Fatal("asked with no key on disk")
 	}
 	writeFile(t, hookKeyFile, d.access.HookKey+"\n")
-	if answered, failure, window := askRunningToShowOffice(port); !answered || failure != "" || window || shown != 1 {
+	if answered, failure, window, refused := askRunningToShowOffice(port); !answered || failure != "" || window || refused != nil || shown != 1 {
 		t.Fatalf("the running Smolcorp wasn't asked (shown %d)", shown)
 	}
 	// An old Smolcorp, or another program, on that port: false, and the user is told instead.
 	writeFile(t, hookKeyFile, "not-the-key\n")
-	if answered, _, _ := askRunningToShowOffice(port); answered || shown != 1 {
+	if answered, _, _, _ := askRunningToShowOffice(port); answered || shown != 1 {
 		t.Fatalf("a wrong key was taken for an answer (shown %d)", shown)
 	}
-	if answered, _, _ := askRunningToShowOffice(1); answered {
+	if answered, _, _, _ := askRunningToShowOffice(1); answered {
 		t.Fatal("nothing listens on port 1")
 	}
 }
@@ -104,6 +105,7 @@ func handOver(t *testing.T, opener error) (string, int) {
 	t.Cleanup(server.Close)
 	address, _ := url.Parse(server.URL)
 	Port, _ = strconv.Atoi(address.Port())
+	asTestCopyFolder(t, Port)
 	writeFile(t, hookKeyFile, d.access.HookKey+"\n")
 	savedStderr := os.Stderr
 	read, write, err := os.Pipe()

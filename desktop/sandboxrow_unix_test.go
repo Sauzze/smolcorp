@@ -68,6 +68,17 @@ func TestRestartInTheSandboxStartsAnOldDeskAgainInItsPlace(t *testing.T) {
 	if answer := sandboxAnswer(t, d); answer["unsandboxed"] != float64(1) || !offered(answer, old.ID) {
 		t.Fatalf("before: %v", answer)
 	}
+	// A real start writes the desk's own profile first (prepareProfile), at generation 2
+	// (TestOnAMacADesksStartWritesItsProfileAtTheInboxGeneration); the stand-in start writes its first line, which is all
+	// the images tag reads, so the restarted desk isn't tagged as started before the images (on since 1.26.2).
+	starter := d.engine.Sandbox
+	d.engine.Sandbox = func(s *deskSandbox) tmuxStarter {
+		start := starter(s)
+		return func(args []string) (string, int, error) {
+			writeProfile(t, s.at.ID, "; smolcorp-profile 2\n"+oldProfile)
+			return start(args)
+		}
+	}
 	status, answer := d.restartInSandbox(old.ID)
 	if status != http.StatusOK {
 		t.Fatalf("%d %v", status, answer)
@@ -224,6 +235,9 @@ func TestADeskStoppedButNotStartedAgainIsSaidSoAndKeepsItsRow(t *testing.T) {
 	}
 	if rows := registered(t); len(rows) != 1 || !isOpen(rows[0]) || rows[0].Sandboxed {
 		t.Errorf("its row: %+v", rows)
+	} else if rows[0].TmuxPane != old.TmuxPane || rows[0].TmuxPaneID != old.TmuxPaneID || old.TmuxPaneID == "" {
+		// No zeros over the earlier start's pane (FXDESKPRUNE R3, N2).
+		t.Errorf("its pane: %d %q, not the earlier start's %d %q", rows[0].TmuxPane, rows[0].TmuxPaneID, old.TmuxPane, old.TmuxPaneID)
 	}
 	if _, err := os.Lstat(filepath.Dir(deskSocketPath(old.ID, 0))); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("its socket folder stayed: %v", err)
@@ -307,6 +321,9 @@ func TestRemoteLoginAndRestartToApplyAreShownInTheRow(t *testing.T) {
 	d := newTestDeck(t)
 	in := Hire{ID: "in0000000001", Name: "Ada", Role: "janitor", Sandboxed: true, State: "working", TmuxSocket: deskSocketPath("in0000000001", 0)}
 	writeRegistryRows(t, in)
+	// Started in its sandbox by this build: its start wrote its own profile at generation 2, so the only "Restart to
+	// apply" here is Remote Login's (the images tag has its own rows, profilegen_unix_test.go).
+	writeProfile(t, in.ID, "; smolcorp-profile 2\n"+oldProfile)
 	if answer := sandboxAnswer(t, d); answer["remoteLogin"] != "" || answer["unsandboxed"] != float64(0) {
 		t.Errorf("before any start: %v", answer)
 	}

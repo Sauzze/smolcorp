@@ -84,7 +84,7 @@ func probedRoutes() [][2]string {
 		add(method, path)
 	}
 	for _, path := range []string{"/setup/state", "/setup/selftest", "/setup/fix?fix=repair&auto=1", "/setup/hooks", "/setup/demo",
-		"/bots/probe/event", "/hook", "/launcher", hireStartPath, screenAnswerPath, "/events", "/paired", "/focus", "/act?action=settings",
+		"/bots/probe/event", "/hook", hookDroppedPath, "/launcher", hireStartPath, runTempPath, officeProofPath, screenAnswerPath, "/events", "/paired", "/focus", "/act?action=settings",
 		"/summary", "/hire/window", "/t3code", "/t3code/open"} {
 		add("GET", path)
 		add("POST", path)

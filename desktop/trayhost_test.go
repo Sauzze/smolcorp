@@ -202,7 +202,13 @@ func TestSetupPageOfficeButtonReadsTheAnswer(t *testing.T) {
 		handler = handler[:j]
 	}
 	// A bare /office link that promises to let the user straight in is a dead end (the setup cookie is only for /setup):
-	// the address is plain text, with the pairing code, never a link or a redirect.
+	// the address is plain text, with the pairing code, never a link or a redirect. The one link it shows is the
+	// answer's own, a test copy's office link with its one-time token (RT126TESTCOPY-SETUP N3), and only that shape.
+	const ownLink = "{ href: link, textContent: link }"
+	if strings.Count(handler, ownLink) != 1 || !strings.Contains(handler, `/^http:\/\/localhost:\d+\/office\?o=[\w-]+$/.test(link)`) {
+		t.Errorf("the office button's handler shows a link other than the answer's office link: %s", handler)
+	}
+	handler = strings.Replace(handler, ownLink, "", 1)
 	for _, bad := range []string{"<a ", "href", "location.href", "location.assign", "window.open", "straight in"} {
 		if strings.Contains(handler, bad) {
 			t.Errorf("the office button's handler makes a dead /office link (%q): %s", bad, handler)

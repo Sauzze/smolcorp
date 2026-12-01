@@ -1,0 +1,24 @@
+
+
+  [38;5;246mRan [1m2[0m[38;5;246m shell commands · [38;5;211m1 failed[38;5;246m [39m
+
+[38;5;231m⏺[39m The 40-second sleep is running in the background, and I'll say "done" when it
+  finishes. A plain [38;5;153msleep 40[39m in the foreground was blocked by the shell guard,
+  so I started it as a background command instead.
+
+[38;5;246m✻[39m [38;5;246mBaked for 5s · done 1:24 PM[39m
+
+[38;5;246m[48;5;237m❯ [38;5;231mNow run sleep 40 in the foreground (not in the background), wait for it, then[39m
+  [38;5;231msay done[39m
+
+[38;5;231m[49m⏺[39m I can't run a foreground [38;5;153msleep 40[39m. The shell guard blocked it when I tried
+  earlier, and the guard's message asks for a background run or a
+
+[38;5;174m✽[39m [38;5;174mHashing… [38;5;246m(3s · ↓[39m [38;5;246m348 tokens · thought for 2s)[39m
+[38;5;246m  ⎿  Tip: Ask Claude to publish a plan or design doc as an artifact, a web page
+[39m     [38;5;246myou can open in your browser[39m
+
+[38;5;244m────────────────────────────────────────────────── smolcorp-gm:general-manager ─
+[38;5;246m❯ [39m
+[38;5;244m────────────────────────────────────────────────────────────────────────────────
+[39m  [38;5;220m⏵⏵ auto mode on[38;5;246m · [38;5;44m1 shell[38;5;246m · esc to interrupt · ↓ to manage[39m

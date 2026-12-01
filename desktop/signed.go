@@ -59,6 +59,32 @@ type signedParts struct {
 	sig     []byte
 	at      time.Time
 	nonce   string
+	// refused is why it was refused before its body was read, its signature unchecked (FXSIGNEDBODY): its time
+	// outside the clock's window (signedClock), or too many big bodies on their way already (signedBusy).
+	refused string
+}
+
+// At most this many big signed bodies are read at once from off this computer (FXSIGNEDBODY): a signed body is
+// read before its signature is checked, so before anyone knows whose it is. Big is over maxRequestSize, or of a
+// length not said (chunked), where the request's row lets it be bigger (requestLimits). Others are told signedBusy.
+const mostBigSignedBodies = 2
+
+var bigSignedBodies = make(chan struct{}, mostBigSignedBodies)
+
+// bigSignedBody says whether r's body counts towards mostBigSignedBodies: more than maxRequestSize may come, from
+// off this computer. Only a request of this computer's own (isLocal) is left out, so no one else can fill the slots
+// and keep it waiting: never `tailscale serve`'s hand-on of another device's, on Windows from the loopback through
+// the serve port, or through serve.sock with no address (RT126SIGNEDBODY N1).
+func bigSignedBody(r *request) bool {
+	own := r.isLocal && !servedByTailscale(r.Request)
+	return !own && r.bodyMost > maxRequestSize && (r.ContentLength > maxRequestSize || r.ContentLength < 0)
+}
+
+// clockOff is whether a request's time is too far from now, or from before this app started: fresh's test of its
+// time, and readSigned's before its body.
+func clockOff(at, now, started time.Time) bool {
+	gap := now.Sub(at)
+	return gap > signedWindow || gap < -signedWindow || at.Before(started)
 }
 
 // isSigned is whether the request claims a signature, right or wrong.
@@ -69,8 +95,12 @@ func isSigned(r *http.Request) bool { return strings.Contains(r.URL.RawQuery, "s
 // Called before the deck's lock is taken: a body that comes slowly, from
 // anyone on the Wi-Fi, holds its own request only, until the request's
 // deadline (the router's) ends it. A GET has no body: one that comes with
-// one isn't read.
-func readSigned(r *http.Request) (signedParts, bool) {
+// one isn't read. Nor is the body of a request whose time is outside the
+// clock's window (now, and started: when this app started), or a big one
+// while mostBigSignedBodies are on their way: refused says so (FXSIGNEDBODY).
+// That time test is for sizing only: fresh tests the time again, at the time
+// the nonce is looked up, once the body has come (RT126SIGNEDBODY B1).
+func readSigned(r *request, now, started time.Time) (signedParts, bool) {
 	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && (r.ContentLength != 0 || len(r.TransferEncoding) > 0) {
 		return signedParts{}, false
 	}
@@ -94,8 +124,21 @@ func readSigned(r *http.Request) (signedParts, bool) {
 	if err != nil || !isNonce(nonce) {
 		return signedParts{}, false
 	}
+	at := time.UnixMilli(millis)
+	// Anyone can write a fresh time and a new nonce, but a time fresh would refuse is refused unread.
+	if clockOff(at, now, started) {
+		return signedParts{at: at, nonce: nonce, refused: signedClock}, true
+	}
 	var body []byte
 	if r.Body != nil {
+		if bigSignedBody(r) {
+			select {
+			case bigSignedBodies <- struct{}{}:
+				defer func() { <-bigSignedBodies }()
+			default:
+				return signedParts{at: at, nonce: nonce, refused: signedBusy}, true
+			}
+		}
 		if body, err = io.ReadAll(r.Body); err != nil {
 			return signedParts{}, false
 		}
@@ -103,7 +146,7 @@ func readSigned(r *http.Request) (signedParts, bool) {
 	}
 	bodySum := sha256.Sum256(body)
 	message := strings.Join([]string{signedVersion, r.Method, r.URL.Path, query, hex.EncodeToString(bodySum[:])}, "\n")
-	return signedParts{message: []byte(message), sig: sig, at: time.UnixMilli(millis), nonce: nonce}, true
+	return signedParts{message: []byte(message), sig: sig, at: at, nonce: nonce}, true
 }
 
 // isNonce: 16 to 64 of base64url's letters, as sign.js makes them.
@@ -129,7 +172,7 @@ func (parts signedParts) signedBy(keyHash string) bool {
 // time too far from now or from before this app started, or its nonce seen
 // before. The nonce is used up.
 func (a *Access) fresh(parts signedParts, now time.Time) string {
-	if gap := now.Sub(parts.at); gap > signedWindow || gap < -signedWindow || parts.at.Before(a.started) {
+	if clockOff(parts.at, now, a.started) {
 		return signedClock
 	}
 	if a.nonces == nil {
@@ -159,6 +202,9 @@ func (a *Access) fresh(parts signedParts, now time.Time) string {
 func (a *Access) SignedPhone(parts signedParts, ok bool, now time.Time) (*PairedPhone, string) {
 	if !ok {
 		return nil, signedBad
+	}
+	if parts.refused != "" {
+		return nil, parts.refused
 	}
 	for i := range a.Phones.All {
 		if a.Phones.All[i].Signs && parts.signedBy(a.Phones.All[i].KeyHash) {
