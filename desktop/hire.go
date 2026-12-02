@@ -570,6 +570,9 @@ type hireSpec struct {
 	grant *resumeGrant
 	asker actor
 	asked *verdict
+	// answered, for the GM route's, is told the hire's row once the engine's start of it is under way (its checks, its
+	// worktree and its start ticket done): the route answers then (gmhire.go, FXGMHIRETIMEOUT). nil for none.
+	answered func(Hire)
 }
 
 // claudeStartsHeld are the starts of your Claude Code waiting for the listings around their folder (Deck.startOnceChecked).
@@ -928,6 +931,14 @@ func (d *Deck) hireWith(s hireSpec) (int, string) {
 					return status, answer
 				}
 				folder, project = picked, s.project
+			}
+			if s.answered != nil {
+				// Only the GM route's hire says when its start is under way; it sends no setup sheet (engineExtra is
+				// its own, or nil for a hire that names nothing more: the same request, a worktree of its own).
+				if engineExtra == nil {
+					engineExtra = &setupHire{Worktree: true}
+				}
+				engineExtra.answered = s.answered
 			}
 			if status, message, handled := d.managedHireWith(roleID, folder, project, terminal, showWindow, held, floor, engineExtra, gitBy); handled {
 				return status, message

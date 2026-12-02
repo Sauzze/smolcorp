@@ -63,6 +63,10 @@ type Hire struct {
 	// TmuxPaneID is the pane the start TmuxPane records made, as its tmux named it (%0): the one tab the prune asks that
 	// process about (deskPaneRuns, FXDESKPRUNER1). Written with TmuxPane.
 	TmuxPaneID string `json:"tmuxPaneID,omitempty"`
+	// BringBack is a GM's bring back whose start hasn't passed its check (gmbringback.go, FXBRINGBACKWAIT R1 N2):
+	// "unchecked <the session it went on from>" while its watch runs, "stopped" once a quit took it back. The next start
+	// takes back one a crash left unchecked, and Setup's row says either.
+	BringBack string `json:"bringBack,omitempty"`
 	// Sandboxed: its last start was in its sandbox, its server checked as TmuxServer says (SA-X13). A desk started
 	// before this version, while the sandbox was off, or anywhere else has it false, and keeps that tag until it starts
 	// again (inSandbox, sandboxswitch.go). Written only when true.
@@ -705,6 +709,14 @@ func (rt *router) team(w http.ResponseWriter) {
 	file := readRegistry(registryPath(), false)
 	now := float64(time.Now().UnixMilli())
 	rows := teamRows(file.hires, file.hookKeys, live, now, statusLine)
+	// A "starting" row not heard from yet isn't gone while its start is still this core's: under way, watched, or its
+	// window running (FXGMHIRETIMEOUT). One whose watch ended with the app that ran it is gone, as before.
+	still := rt.deck.startStillOurs()
+	for i, row := range rows {
+		if i < len(file.hires) && row["live"] == false && file.hires[i].State == "starting" && still(file.hires[i]) {
+			row["liveState"] = "starting"
+		}
+	}
 	nameRows(rows, file.hires, live, names)
 	// A desk whose hook dropped events says so, and why (hookdrop.go).
 	for _, row := range rows {

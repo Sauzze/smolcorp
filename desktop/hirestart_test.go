@@ -90,8 +90,8 @@ func TestAHireNeverGetsTheGMToken(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\nenv\n"), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		file, err := writeHireStartScript(t.TempDir(), script)
-		if err != nil {
+		file := filepath.Join(t.TempDir(), "start.sh")
+		if err := os.WriteFile(file, []byte(script), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		cmd := exec.Command("/bin/sh", file)
@@ -136,40 +136,6 @@ func TestATestCopyHireExportsItsPortAndFolder(t *testing.T) {
 			t.Errorf("%+v should be refused, got:\n%s", h, got)
 		}
 	}
-}
-
-// The team grid's script (gmtile_unix.go) is the one start script left: a file only its owner can read or run, in
-// a folder only its owner can open, that removes itself as it starts. No desk's start is a file any more.
-func TestTheStartScriptFileIsPrivateAndRemovesItself(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the team grid is tmux's: it runs with /bin/sh")
-	}
-	isolate(t)
-	folder := filepath.Join(t.TempDir(), "hires")
-	file, err := writeHireStartScript(folder, "#!/bin/sh\nrm -f \"$0\"\nexec true\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info, _ := os.Stat(file); info.Mode().Perm() != 0o700 {
-		t.Errorf("script mode %v", info.Mode().Perm())
-	}
-	if info, _ := os.Stat(folder); info.Mode().Perm() != 0o700 {
-		t.Errorf("folder mode %v", info.Mode().Perm())
-	}
-	execShell(t, t.TempDir(), file)
-	if _, err := os.Stat(file); !os.IsNotExist(err) {
-		t.Error("the script should remove itself as it starts")
-	}
-}
-
-// execShell runs a start script with a fake bin folder first on a bare PATH
-// and a temporary HOME, returning what it printed.
-func execShell(t *testing.T, bin, file string) (string, error) {
-	t.Helper()
-	cmd := exec.Command("/bin/sh", file)
-	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "HOME=" + t.TempDir()}
-	out, err := cmd.CombinedOutput()
-	return string(out), err
 }
 
 func TestATestCopyNeverHiresClaudeOnTheDefaultAccount(t *testing.T) {

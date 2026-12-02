@@ -209,7 +209,7 @@ final class TmuxFiringTests: XCTestCase {
         tmux = try XCTUnwrap(found, "needs tmux")
         Tmux.path = tmux
         // tmux's sockets live in a short path.
-        folder = URL(fileURLWithPath: "/tmp/smolcorp-test-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        folder = URL(fileURLWithPath: "/tmp/smolcorp-tmuxtest-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         // An agent as `ps` names it: a program called node that waits. A copy
         // of /bin/sleep won't do: macOS stops copies of its own programs.

@@ -21,9 +21,10 @@ import (
 //     changes (ﬁ, ﬂ, fullwidth Ｆ, the Kelvin sign, ĳ), one whose full case folding isn't its lower case (ß is ss,
 //     ſ is s), any other script (a Cyrillic а that looks like a), a combining accent (é written as e and an
 //     accent, which NFC would change), and zero-width or bidi characters. Data takes any letter inside quotes,
-//     and data is exactly: every argument of echo and printf (and PowerShell's write-output, write-host), and the
+//     and data is exactly: every argument of echo and printf (and PowerShell's write-output, write-host), the
 //     value of git's message option for commit, tag, merge, stash, notes and revert (-m text, -mtext, --message
-//     text, --message=text, a cluster ending in m: -am text). Outside quotes, data is a word like any other;
+//     text, --message=text, a cluster ending in m: -am text), and the text of smolcorp gm send and gm brief
+//     (--text text, --text=text: gmText). Outside quotes, data is a word like any other;
 //   - a word that starts with = (zsh's =git is git's full path): anywhere outside quotes, and as a command's
 //     name in any case. A word of = alone (test's = and ==) is no program;
 //   - zsh's glob forms outside quotes (zsh reads them with EXTENDED_GLOB, and a hire's shell may set it): a ( glued
@@ -355,7 +356,9 @@ var shellReserved = map[string]bool{"!": true, "if": true, "then": true, "else":
 // this file), or for a command name with a letter outside ASCII or that starts with =; nil when it's plain. The
 // lexer has judged the words outside quotes already: this judges them whole, quotes taken away. A wrapper's
 // command (env x, command x, sh -c 'x') comes back here as a command of its own, so its name is held to ASCII too.
-func notPlainWords(words simple) *Refusal {
+//
+// raw is words as the lexer handed them on, with a $( )'s or a backtick's place (subMark), for dataArgs.
+func notPlainWords(words, raw simple) *Refusal {
 	refuse := func(why, word string) *Refusal {
 		return &Refusal{Group: "guard", Rule: notPlainRule, Command: strings.TrimPrefix(word, unreadable), Why: why}
 	}
@@ -373,11 +376,12 @@ func notPlainWords(words simple) *Refusal {
 	if strings.HasPrefix(words[0], "\x00") {
 		return nil
 	}
-	rest := words
+	rest, settings := words, true
 	for len(rest) > 0 && isAssignment(rest[0]) {
 		if !PlainWord(rest[0]) {
 			return refuse(plainLetter, rest[0])
 		}
+		settings = settings && smolcorpSetting(rest[0])
 		rest = rest[1:]
 	}
 	if len(rest) == 0 {
@@ -390,7 +394,11 @@ func notPlainWords(words simple) *Refusal {
 	if strings.HasPrefix(command, "=") && strings.Trim(command, "=") != "" {
 		return refuse(plainEquals, command)
 	}
-	data := dataArgs(commandName(command), unmark(rest[1:]))
+	var rawRest simple
+	if len(raw) == len(words) && settings {
+		rawRest = raw[len(words)-len(rest):]
+	}
+	data := dataArgs(commandName(command), unmark(rest[1:]), rawRest)
 	for i, w := range rest[1:] {
 		if !data[i] && !PlainWord(w) {
 			return refuse(plainLetter, w)
@@ -436,10 +444,16 @@ func plainLatin(r rune) bool {
 const notPlainLatin = "\u00df\u0132\u0133\u013f\u0140\u0149\u017f\u01c4\u01c5\u01c6\u01c7\u01c8\u01c9\u01ca\u01cb\u01cc\u01f0\u01f1\u01f2\u01f3"
 
 // dataArgs says which of a command's arguments are data, text it prints or stores and never looks up by name:
-// every argument of echo and printf, and the value of git's message option for the subcommands that take one.
-func dataArgs(name string, args []string) []bool {
+// every argument of echo and printf, the value of git's message option for the subcommands that take one, and the
+// text of smolcorp gm send and gm brief (gmText). raw is the command's words as the lexer handed them on, its name
+// first, with their marks; nil where the caller doesn't have them.
+func dataArgs(name string, args []string, raw simple) []bool {
 	data := make([]bool, len(args))
 	switch name {
+	case "smolcorp", "smolcorp-cli":
+		if i := gmText(args, raw); i >= 0 {
+			data[i] = true
+		}
 	case "echo", "printf", "write-output", "write-host":
 		for i := range data {
 			data[i] = true
@@ -478,6 +492,95 @@ func dataArgs(name string, args []string) []bool {
 		}
 	}
 	return data
+}
+
+// gmText is the place in args of the one word smolcorp gm send and gm brief take as their message's text (--text T,
+// --text=T, and Go's -text: FXGUARDTEXT), or -1. The app stores that text as mail and never looks it up by name, so
+// French typography (’ « » — … and the no-break spaces) may stand in it as in git's -m. It reads the words as
+// cmd/smolcorp and internal/gm do, and gives -1 for any line they would refuse, or that may not run as read:
+//   - the program named plainly, smolcorp or smolcorp-cli: never by a path or another name, never after a wrapper
+//     (env, command, sh -c), whose own words are no data, and never after an assignment but a SMOLCORP_ setting
+//     (smolcorpSetting: the callers hand on no raw words then);
+//   - then gm, and send or brief, exactly (main and gm.Run don't fold case);
+//   - send: its one recipient anywhere among its flags (parseMixed); brief: its hire first, then flags alone (runDesk);
+//   - only --text, --file, --id (send's) and --json, with one dash or two, read as Go's flag package does: a valued
+//     one takes the next word, whatever it is; --text exactly once and no --file; no -- (flag's end, which parseMixed
+//     reads its own way);
+//   - no word with an expansion the guard marks, the text's own included: a $, a backtick, a $( )'s place, or a
+//     pattern it can't list. Split or filled in when it runs, such a word could move the text into the recipient or
+//     another flag. An expansion it doesn't mark still passes elsewhere on the line: a pattern it lists (?), cmd's
+//     %X%, PowerShell's @a splat. Whatever that fills in, the literal --text just before the value keeps it the text,
+//     and gm refuses what else it could add: a second recipient, a stray argument, --file beside --text.
+//
+// The name is judged as written (RTGUARDTEXT N4); the guard can't tell which program it finds. A PATH set earlier on
+// the line (PATH=./bin; smolcorp …, $env:PATH='./bin'; smolcorp …) or in an earlier call, a folder on PATH the desk can
+// write, and cmd's lookup in the current folder before PATH can each make smolcorp another program. That program is
+// the desk's own, written beforehand, and runs out of the guard's sight anyway: it could reach any path itself,
+// whatever its text. git's -m is the same (PATH=./bin git commit -m …). TestGMTextAfterAnEarlierPATHIsAKnownLimit pins
+// it.
+//
+// The guard can't see two expansions. PowerShell's array: an unquoted comma list in the text's place ('a','--file','P')
+// runs as words of their own, and the guard reads each item alone as the text (psPieces), so each is data. And cmd's
+// %X% in the text's own word: filled in when it runs, under cmd it can split that word the same way. gm send and gm
+// brief refuse --text with --file, a second positional or a flag they don't take whatever the values (RTGUARDTEXT B1),
+// so neither reaches a file: only the text, --id (send checks its letters), --json, or a recipient's name.
+func gmText(args []string, raw simple) int {
+	if len(raw) != len(args)+1 || raw[0] != "smolcorp" && raw[0] != "smolcorp-cli" || len(args) < 2 || args[0] != "gm" ||
+		args[1] != "send" && args[1] != "brief" {
+		return -1
+	}
+	for _, w := range raw {
+		if strings.ContainsAny(w, "$`"+string(subMark)+unreadable) {
+			return -1
+		}
+	}
+	send := args[1] == "send"
+	text, texts, file, plain, i := -1, 0, false, 0, 2
+	if !send {
+		if len(args) < 3 || strings.HasPrefix(args[2], "-") {
+			return -1
+		}
+		plain, i = 1, 3
+	}
+	for ; i < len(args); i++ {
+		a := args[i]
+		if a == "-" || !strings.HasPrefix(a, "-") {
+			if !send {
+				return -1
+			}
+			plain++
+			continue
+		}
+		flag, _, has := strings.Cut(strings.TrimPrefix(a[1:], "-"), "=")
+		switch {
+		case flag == "json" && !has:
+		case flag == "text" || flag == "file" || flag == "id" && send:
+			at := i
+			if !has {
+				if i++; i == len(args) {
+					return -1
+				}
+				at = i
+			}
+			if flag == "text" {
+				text, texts = at, texts+1
+			}
+			file = file || flag == "file"
+		default:
+			return -1
+		}
+	}
+	if texts != 1 || file || plain != 1 {
+		return -1
+	}
+	return text
+}
+
+// smolcorpSetting is whether an assignment before smolcorp leaves its text data (gmText, RTGUARDTEXT N1): only one
+// of Smolcorp's own SMOLCORP_ settings does. Any other may make the plain name another program (PATH=./bin smolcorp
+// runs ./bin/smolcorp, as ./smolcorp is refused), so the callers hand dataArgs no raw words after it.
+func smolcorpSetting(assignment string) bool {
+	return strings.HasPrefix(assignment, "SMOLCORP_")
 }
 
 var gitMessages = map[string]bool{"commit": true, "tag": true, "merge": true, "stash": true, "notes": true, "revert": true}

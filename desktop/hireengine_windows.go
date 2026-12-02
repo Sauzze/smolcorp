@@ -75,6 +75,11 @@ func tmuxFor(socket string) (program, guard string) { return tmuxProgramFor(sock
 // deskPaneRuns: no desk runs in tmux here.
 func deskPaneRuns(string, string) (runs, known bool) { return false, false }
 
+// startStillOurs: no desk runs in tmux here, so only a start under way is.
+func (d *Deck) startStillOurs() func(Hire) bool {
+	return func(h Hire) bool { return startUnderWay(h.ID) }
+}
+
 // markRespawnedDesks: no desk runs in tmux here.
 func (d *Deck) markRespawnedDesks() {}
 

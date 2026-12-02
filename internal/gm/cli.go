@@ -32,7 +32,7 @@ Commands:
   accounts                      the Claude accounts the app knows
   hire --role R [--folder F] [--account A] [--model M] [--nickname N]
        [--floor K] [--worktree] [--api-key] [--task TEXT | --task-file F]
-       [--resume ID|last [--wait S]]
+       [--resume ID|last] [--wait S]
                                 hire an employee (the folder defaults to the
                                 one set up for new hires). It works in a
                                 worktree of its own (on a Mac in
@@ -46,7 +46,18 @@ Commands:
                                 Setup or on their phone; until then the hire
                                 answers with the ask's id, and the same
                                 command again goes through once (--wait S
-                                asks again for up to S seconds, 90 at most)
+                                asks again for up to S seconds, 90 at most).
+                                The answer comes once its start is under way,
+                                with its id; --wait S then looks every 2 s
+                                until it reports or fails, for what's left of
+                                S: in all, 60 s at most for the answer, then
+                                S, plus 5 s at most for each look.
+                                A hire within 5 s of your last one, or while
+                                it is still being made, is refused: "Hired a
+                                moment ago" (429); try again a little later.
+                                Your inbox hears of every hire, the owner's
+                                too, kept starting past 45 s, or taken back
+                                after its start ("Didn't start: ...")
   brief <hire> (--text TEXT | --file F)
                                 send a later brief to a hire already working
                                 (it comes to the hire as mail)

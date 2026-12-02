@@ -779,6 +779,11 @@ func deskPlacesOf(d deskAt, own string) (sandbox.Places, error) {
 	pl.TmuxFolder = filepath.Join(physical(filepath.Dir(tmux)), filepath.Base(tmux))
 	// Claude Code's shared temp folders (FXCLAUDETMP): the desk's own Claude Code keeps its files in its own (desktemp.go).
 	pl.ClaudeTemps = claudeSharedTemps(os.Getenv)
+	// The user's temp folder, the TMPDIR launchd gives the app and the core (as deskFinding's), resolved: no desk reads
+	// or writes a test copy's folder there (FXSANDHARDEN, FXSANDHARDENR1, sandbox.TestCopyTempTail).
+	if temp := os.Getenv("TMPDIR"); filepath.IsAbs(temp) {
+		pl.UserTemp = physical(temp)
+	}
 	if testCopyPort() != 0 {
 		// A test copy's desks are denied the owner's own folder with no exception.
 		if real := realSupportDir(); real != "" {

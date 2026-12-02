@@ -332,6 +332,12 @@ type Places struct {
 	// read them all: the owner's own sessions', the GM by hand's, and a desk's from before this version. On a Mac a desk
 	// neither reads nor writes there: its Claude Code is given a temp folder of its own (OwnTempName).
 	ClaudeTemps []string
+	// UserTemp is the core's own temp folder on a Mac, resolved: the TMPDIR launchd gives it (confstr's
+	// _CS_DARWIN_USER_TEMP_DIR), which every desk inherits, so any desk could write there (FXSANDHARDEN). A test
+	// copy's folder there (TestCopyTempTail) holds a hook and settings the tester runs outside any sandbox, and its
+	// keys: no desk reads or writes one, makes one, or renames or links one in (FXSANDHARDENR1: reads too). Everything
+	// else there is as before. "" leaves it out.
+	UserTemp string
 	// Accounts are the confirmed Claude account folders besides ~/.claude.
 	Accounts []string
 	// InstallRoots are Smolcorp's install and the whole install roots of the programs the core and the app resolved.
@@ -484,7 +490,16 @@ var (
 	// sockets, its checkout and git folder, an account folder, an install root), at or inside Claude Code's shared
 	// temp folder (Places.ClaudeTemps, FXCLAUDETMP): its row would deny the desk its own work.
 	ErrClaudeTemp = errors.New("sandbox: a desk's place, or a place it needs, is inside Claude Code's shared temp folder")
+	// ErrTestCopyTemp is, on a Mac, a desk's place, or another place it needs (as ErrClaudeTemp's), inside a test
+	// copy's folder in the user's temp folder (Places.UserTemp, FXSANDHARDEN): its row would deny the desk its own work.
+	ErrTestCopyTemp = errors.New("sandbox: a desk's place, or a place it needs, is inside a test copy's folder in the user's temp folder")
 )
+
+// TestCopyTempTail is the names of a test copy's folders in the user's temp folder (Places.UserTemp): what
+// scripts/test-copy.sh made there before it kept its folder in the checkout's build/, and any copy a tester makes
+// there by hand. The Go tests' own folders there (smolcorp-desktop-test-*) and the Swift tests' (smolcorp-tests-*)
+// aren't such names: a desk that runs either suite still makes them.
+const TestCopyTempTail = "smolcorp-test-*"
 
 // OwnTempName is the desk's own temp folder in its own folder, <Support>/hires/<OwnID>/tmp: its Claude Code's
 // CLAUDE_CODE_TMPDIR, which the core makes before the desk starts (FXCLAUDETMP).
@@ -578,6 +593,8 @@ const (
 	rowOwnTemp    = "its own temp folder"
 	// rowInbox is the desk's own inbox (IMG1). Its words name no feature this version leaves off.
 	rowInbox = "its inbox: what the owner sent it, read only"
+	// rowTestCopyTemp is a test copy's folder in the user's temp folder (TestCopyTempTail, FXSANDHARDEN).
+	rowTestCopyTemp = "a test copy's folder in the user's temp folder"
 	// rowStatusCopy is the temporary copy Claude Code makes beside its status or report as it saves one
 	// (FXSTATUSWRITE, statusCopyTail).
 	rowStatusCopy = "its status and report: Claude Code's copy as it saves one"
@@ -1060,6 +1077,26 @@ func build(pl Places) (*Policy, error) {
 			}
 			if slices.ContainsFunc(append(needs, supports...), func(place string) bool { return place != "" && under(key(goos, place), tk) }) {
 				return nil, ErrClaudeTemp
+			}
+		}
+		// …and a test copy's folder in the user's temp folder (FXSANDHARDEN): the folder itself must be whole, and
+		// nothing the desk needs is in a name of TestCopyTempTail there.
+		if pl.UserTemp != "" {
+			uk := key(goos, pl.UserTemp)
+			if uk == "" {
+				return nil, ErrNotWhole
+			}
+			tail := foldName(goos, TestCopyTempTail)
+			if slices.ContainsFunc(append(needs, supports...), func(place string) bool {
+				pk := key(goos, place)
+				if place == "" || pk == uk || !under(pk, uk) {
+					return false
+				}
+				first, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(pk, uk), "/"), "/")
+				ok, _ := path.Match(tail, first)
+				return ok
+			}) {
+				return nil, ErrTestCopyTemp
 			}
 		}
 	}
@@ -1713,6 +1750,14 @@ func build(pl Places) (*Policy, error) {
 	if goos == "darwin" {
 		for _, temp := range pl.ClaudeTemps {
 			b.add(Rule{Row: rowClaudeTemp, Path: temp, Below: true, Read: Deny, Write: Deny, Connect: Deny})
+		}
+		// A test copy's folder in the user's temp folder (FXSANDHARDEN), with all below it, with no exception: no desk
+		// makes one, writes, renames or links anything in one, or puts one there by a rename or a link; nor reads or
+		// lists one (FXSANDHARDENR1): its keys and setup link would drive a core that runs outside any sandbox. The rest
+		// of the user's temp folder is normal work; the folder itself and those above it can't be moved or removed
+		// (rowAbove).
+		if pl.UserTemp != "" {
+			b.add(Rule{Row: rowTestCopyTemp, Path: pl.UserTemp, Tail: TestCopyTempTail, Below: true, Read: Deny, Write: Deny})
 		}
 	}
 

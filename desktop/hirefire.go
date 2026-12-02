@@ -226,6 +226,7 @@ func fireEngineHireSaid(h Hire, testPort int, o engineOptions, force bool) (kept
 	if letGo {
 		said = joinNote(said, t3LetGoCopyKept(h))
 	}
+	fireMarksWatched(h.ID) // its watch, if it still has one, leaves the rest to this fire (watchManagedHire)
 	if worktreeKept && storeKept != "" {
 		markFired(h.ID, joinNote(storeKept, said))
 	} else if worktreeKept {

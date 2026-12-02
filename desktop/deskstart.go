@@ -176,6 +176,13 @@ func (s *deskStarter) pin(hireID string, pid int) {
 	}
 }
 
+// refusedYet is whether hire hireID's start was refused at its ticket, without taking that away (forget says why).
+func (s *deskStarter) refusedYet(hireID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.refused[hireID] != ""
+}
+
 // forget takes hire hireID's ticket away, taken or not, and says why it was refused, if it was.
 func (s *deskStarter) forget(hireID string) string {
 	s.mu.Lock()

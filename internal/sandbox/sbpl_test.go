@@ -20,7 +20,8 @@ import (
 // folder, in its workspace (FXGMROOT, gmroot_test.go), a hire under it, and a hire held to its own worktree in the
 // projects folder (FXHIREPROJECTS, projects_test.go), and a hire started below its place (FXSTARTBELOWR1,
 // startbelow_test.go), so its start rows are played as Seatbelt reads them too. Each names Claude Code's shared temp folder, as every desk's
-// start on a Mac does (FXCLAUDETMP), so each golden is the generation a desk's start writes (IMG1).
+// start on a Mac does (FXCLAUDETMP), so each golden is the generation a desk's start writes (IMG1), and the user's temp
+// folder, as every desk's start does too (FXSANDHARDEN).
 func profileSetups() []setup {
 	atProject := hirePlaces(realSupport)
 	atProject.Root, atProject.Checkout, atProject.OwnWorktree = repo, "", ""
@@ -29,6 +30,7 @@ func profileSetups() []setup {
 		setup{"hire started below its place", startBelowPlaces()}) // FXSTARTBELOWR1 (RT126STARTBELOW O4)
 	for i := range all {
 		all[i].pl.ClaudeTemps = []string{claudeTemp}
+		all[i].pl.UserTemp = userTemp
 	}
 	return all
 }

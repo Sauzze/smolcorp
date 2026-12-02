@@ -28,6 +28,14 @@ only: your `GOFLAGS`, `CC`, `CGO_*` and the like don't reach them. The bundled
 tmux is built with those settings too, and afresh: a release never reuses the
 build a copy of your own kept in `build/tmux/`.
 
+Bump the version in one change before the release, with its notes' title:
+`Resources/Info.plist`'s short version and build number, `VERSION` in
+`scripts/publish-release.sh`, and then `desktop/releaseversion_test.go`'s pins
+(the gate checks all of them together): add the release before, and any private
+build given out since, to `releaseBuildsGivenOut`, then set `thisRelease` and
+`thisReleaseBuild` to this release and a build number above every one listed
+there.
+
 ## The DMG
 
 `scripts/make-dmg.sh` makes the DMG from `build/Smolcorp.app`, so after

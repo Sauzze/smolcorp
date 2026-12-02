@@ -4,6 +4,7 @@ package desktop
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
@@ -32,19 +33,88 @@ const gmStillRunning = "Your General Manager is still running."
 // gmHiredMeanwhile refuses a bring back while a hire of the gm role is under way (claimGMHire): that hire makes the GM.
 const gmHiredMeanwhile = "A General Manager is being hired right now, so the old one wasn't brought back."
 
-// gmBringBacks is the last bring back's outcome, for Setup's row until the next try: its GM, whether it runs, and
-// what was said of it ("" once it came back).
+// gmBringBacks is the last bring back's outcome, for Setup's row until the next try: its GM, whether it runs, what was
+// said of it ("" once it came back), whether it came back (back: its check passed, and only then), and whether its
+// row was closed meanwhile (letGo), which Setup still says once that GM is gone (FXBRINGBACKWAIT R1 N1).
 var gmBringBacks = struct {
 	sync.Mutex
-	id, said string
-	running  bool
+	id, said             string
+	running, back, letGo bool
 }{}
 
-// noteBringBack keeps what Setup's row says of GM id's bring back.
-func noteBringBack(id, said string, running bool) {
+// noteBringBack keeps what Setup's row says of GM id's bring back, not come back.
+func noteBringBack(id, said string, running bool) { noteBringBackAs(id, said, running, false, false) }
+
+func noteBringBackAs(id, said string, running, back, letGo bool) {
 	gmBringBacks.Lock()
-	gmBringBacks.id, gmBringBacks.said, gmBringBacks.running = id, said, running
+	gmBringBacks.id, gmBringBacks.said, gmBringBacks.running, gmBringBacks.back, gmBringBacks.letGo = id, said, running, back, letGo
 	gmBringBacks.Unlock()
+}
+
+// bringBackKept is whether GM id's bring back runs with its start kept while its window runs (Setup's row then has
+// the core's words).
+func bringBackKept(id string) bool {
+	gmBringBacks.Lock()
+	defer gmBringBacks.Unlock()
+	return gmBringBacks.id == id && gmBringBacks.running && gmBringBacks.said != ""
+}
+
+// bringBackUnchecked starts the mark on a GM's row while its bring back's check hasn't passed (Hire.BringBack): the
+// session it went on from follows. bringBackStopped marks one a quit took back.
+const (
+	bringBackUnchecked = "unchecked "
+	bringBackStopped   = "stopped"
+	// bringBackCrashed is why one the last run left unchecked was taken back as the core started again.
+	bringBackCrashed = "Smolcorp stopped before its first words were checked"
+	// bringBackStoppedNow is why one was taken back by Setup's "Stop it now".
+	bringBackStoppedNow = "you stopped it before its first words were checked"
+)
+
+// markBringBack writes mark on GM id's row (Hire.BringBack) while it's open: a row someone else closed is theirs.
+func markBringBack(id, mark string) {
+	_ = updateRegistry(func(f *registryFile) {
+		if i := slices.IndexFunc(f.hires, func(r Hire) bool { return r.ID == id }); i >= 0 && isOpen(f.hires[i]) {
+			f.hires[i].BringBack = mark
+		}
+	})
+}
+
+// takeBackBringBacksLeft takes back, as the core starts and before it takes in any event, a bring back the last run
+// left unchecked (Hire.BringBack: a crash, FXBRINGBACKWAIT R1 N2): no check is armed for it any more, so a start that
+// passed none would be taken in. Its desk is ended and its row's last session put back (undoBringBack), and the GM's
+// token, kept from the last run and made by that bring back (nothing else could make one while it held), stops
+// working. Setup's row says so, as it says of one a quit took back, until the next try.
+func (d *Deck) takeBackBringBacksLeft(o engineOptions) {
+	for _, h := range readRegistry(registryPath(), false).hires {
+		if !isOpen(h) || h.BringBack == "" {
+			continue
+		}
+		why, left := bringBackQuit, ""
+		if was, unchecked := strings.CutPrefix(h.BringBack, bringBackUnchecked); unchecked {
+			why, left = bringBackCrashed, d.undoBringBack(h, o, "", was)
+			d.mu.Lock()
+			if d.gmCheck() != "" {
+				d.gmToken = ""
+				d.gmTokenChanged()
+			}
+			d.mu.Unlock()
+		}
+		markBringBack(h.ID, "")
+		noteBringBack(h.ID, alsoSaid(calledHire(h)+" didn't come back: "+why+". Its conversation is kept: press Bring back again, or fire it.", left), false)
+	}
+}
+
+// stopBringBackNow is POST /setup/gm/bring-back?stop=1, Setup's "Stop it now" while a bring back runs (FXBRINGBACKWAIT
+// R1 N3): its check is refused in the owner's words, and its watch takes it back at its next look, as for any
+// refusal. 409 when none is waiting for its check: it came back already, or none runs.
+func (d *Deck) stopBringBackNow() (int, any) {
+	gmBringBacks.Lock()
+	id := gmBringBacks.id
+	gmBringBacks.Unlock()
+	if id == "" || !beingBroughtBack(id) || !resumeStarts.stop(id, bringBackStoppedNow) {
+		return http.StatusConflict, "No General Manager is waiting to be checked as it comes back, so there was nothing to stop."
+	}
+	return http.StatusOK, map[string]any{"ok": true}
 }
 
 // bringBack is a GM that may be brought back, and what its start needs, from the deck's settings as held when asked.
@@ -153,16 +223,22 @@ func (d *Deck) deskLive(o engineOptions) func(Hire) bool {
 // back runs, and what the last one said.
 func (d *Deck) gmBringBackOffer() map[string]any {
 	gmBringBacks.Lock()
-	last, said, running := gmBringBacks.id, gmBringBacks.said, gmBringBacks.running
+	last, said, running, back, letGo := gmBringBacks.id, gmBringBacks.said, gmBringBacks.running, gmBringBacks.back, gmBringBacks.letGo
 	gmBringBacks.Unlock()
-	answer := map[string]any{"offer": nil, "refused": "", "running": running, "said": ""}
+	answer := map[string]any{"offer": nil, "refused": "", "running": running, "said": "", "back": false}
 	b, status, why := d.bringBackOf("")
 	h := b.h
 	if status == http.StatusNotFound {
+		// No GM to offer: the last bring back's outcome still, and its words if its row was closed meanwhile
+		// (FXBRINGBACKWAIT R1 N1). The page says it's back only when back is true.
+		answer["back"] = back
+		if letGo {
+			answer["said"] = said
+		}
 		return answer
 	}
 	if last == h.ID {
-		answer["said"] = said
+		answer["said"], answer["back"] = said, back
 	}
 	if running {
 		return answer
@@ -234,6 +310,7 @@ func (d *Deck) bringBackGM(id string) (int, any) {
 		return http.StatusConflict, gmStillRunning
 	}
 	noteBringBack(id, "", true)
+	since := nowMillis()
 	resumed, token, err := d.bringBackDesk(b)
 	if err != nil {
 		status, answer := t3Answer(err)
@@ -248,6 +325,8 @@ func (d *Deck) bringBackGM(id string) (int, any) {
 		// (RT126GMRES-STACK N1): the new pane is looked at again.
 		r.TmuxPane, r.TmuxPaneStarted, r.TmuxPaneID, r.State = resumed.Pane, resumed.PaneStarted, resumed.PaneID, "working"
 		r.Unguarded = ""
+		// Unchecked until its watch says otherwise: a crash meanwhile is taken back at the next start (FXBRINGBACKWAIT R1).
+		r.BringBack = bringBackUnchecked + b.h.Session
 	}) != nil {
 		// Its start can't be reached by a fire without its row: stopped again, its token taken away.
 		h.TmuxSocket = resumed.Socket
@@ -261,7 +340,7 @@ func (d *Deck) bringBackGM(id string) (int, any) {
 	go func() {
 		defer d.watching.Done()
 		defer release()
-		d.watchBroughtBack(h, b.h.Session, token, b.o)
+		d.watchBroughtBack(h, b.h.Session, token, since, b.o)
 	}()
 	defer func() { d.mu.Lock(); d.changed(); d.mu.Unlock() }()
 	return http.StatusOK, map[string]any{"ok": true, "name": calledHire(h)}
@@ -413,8 +492,8 @@ func (d *Deck) bringBackDesk(b bringBack) (t3Resumed, string, error) {
 // its tmux is ended, what it left in its sandbox is ended, and its new token stops working; the GM row stays open with
 // no token in use, so the next bring back makes another. Its Claude folder keeps its conversation, and the core-made
 // parts made again (RT126GMRES-R3A O4): nothing of the folder is put back as it was. Its row's last session is put back
-// to was, the one it went on from: one its refused start named isn't what the next bring back goes on from. It says
-// what it couldn't end, "" for nothing.
+// to was, the one it went on from: one its refused start named isn't what the next bring back goes on from. A row
+// someone else closed meanwhile is left as they left it. It says what it couldn't end, "" for nothing.
 func (d *Deck) undoBringBack(h Hire, o engineOptions, token, was string) string {
 	deskStarts.forget(h.ID)
 	resumeStarts.forget(h.ID)
@@ -433,8 +512,8 @@ func (d *Deck) undoBringBack(h Hire, o engineOptions, token, was string) string 
 	}
 	d.mu.Unlock()
 	_ = updateRegistry(func(f *registryFile) {
-		if i := slices.IndexFunc(f.hires, func(r Hire) bool { return r.ID == h.ID }); i >= 0 {
-			f.hires[i].Session = was
+		if i := slices.IndexFunc(f.hires, func(r Hire) bool { return r.ID == h.ID }); i >= 0 && isOpen(f.hires[i]) {
+			f.hires[i].Session, f.hires[i].BringBack = was, ""
 		}
 	})
 	if why := deskStopped(h, o); why != "" {
@@ -445,24 +524,49 @@ func (d *Deck) undoBringBack(h Hire, o engineOptions, token, was string) string 
 
 // watchBroughtBack waits for brought-back GM h's first SessionStart to pass its check (resumeStarts). Refused, or no
 // word in time, it is stopped (undoBringBack), and Setup's row says why; its row stays as it was, open, its desk gone,
-// its last session was.
-func (d *Deck) watchBroughtBack(h Hire, was, token string, o engineOptions) {
+// its last session was. No word in time while its start pane still runs and its check has said nothing yet, it's kept
+// starting, as a hire is (waitKeepingARunningStart, FXBRINGBACKWAIT): Setup's row says so, and it's stopped only once
+// its pane has exited, its check refused it, or hireStartKeptMost has gone by. While kept it stays held and has no
+// more than it had in its first wait: its check stays armed, and nothing is sent to it. A row someone else closed
+// meanwhile (the owner's reset of the records, say: a fire is held off) isn't kept, and is theirs, as a fired hire's
+// is its fire's (FXGMHIRETIMEOUT R1 N1): what this bring back started and gave out is taken back, but its row isn't
+// written, and Setup's row says it was let go meanwhile.
+//
+// FXBRINGBACKWAIT R1: only a start not heard from at all is kept. One its own key reported a session from since it
+// began (since, in ms) whose check hasn't passed isn't slow to start: it ends at its first wait, in its check's words.
+// A clean stop of the core, or Setup's "Stop it now", refuses its check (resumeStarts.stop): it's taken back as any
+// refusal is, and a quit marks its row so the next start's Setup says so.
+func (d *Deck) watchBroughtBack(h Hire, was, token string, since float64, o engineOptions) {
 	o = o.withDefaults()
 	defer resumeStarts.forget(h.ID)
-	testPort := testCopyPort()
-	started, reason := waitForStart(
-		func() (bool, bool) {
-			if _, refused := resumeStarts.verdict(h.ID); refused != "" {
-				return false, true
-			}
-			if t := hireOwnTmux(h, testPort, o.Tmux); t != nil {
-				return t.alive()
-			}
-			return false, false
-		},
-		func() bool { passed, _ := resumeStarts.verdict(h.ID); return passed }, o.Within, o.Every, o.Now, o.Pause)
+	// Setup's row and the office see how it went, whichever way.
+	defer func() { d.mu.Lock(); d.changed(); d.mu.Unlock() }()
+	d.mu.Lock()
+	stopping := d.stopping
+	d.mu.Unlock()
+	if stopping {
+		resumeStarts.stop(h.ID, bringBackQuit)
+	}
+	name := calledHire(h)
+	stillOurs := func() bool { now, found := hireByID(h.ID); return found && isOpen(now) }
+	heardFrom := func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return slices.ContainsFunc(d.sessions.All(), func(s *Session) bool { return s.reportedBy == h.ID && s.StartedAt >= since })
+	}
+	started, reason, timedOut, _ := waitKeepingARunningStart(h, testCopyPort(), o,
+		func() bool { passed, _ := resumeStarts.verdict(h.ID); return passed }, func() bool { return stillOurs() && !heardFrom() },
+		func() {
+			noteBringBack(h.ID, fmt.Sprintf("%s hasn't come back in %d seconds, but its window still runs: Smolcorp keeps it starting "+
+				"for up to %d more minutes, and looks again. It can't be fired until then.", name, int(o.Within.Seconds()),
+				int(o.KeptMost.Minutes())), true)
+			d.mu.Lock()
+			d.changed()
+			d.mu.Unlock()
+		})
 	if started {
-		noteBringBack(h.ID, "", false)
+		markBringBack(h.ID, "")
+		noteBringBackAs(h.ID, "", false, true, false)
 		return
 	}
 	if refused := deskStarts.forget(h.ID); refused != "" {
@@ -470,12 +574,19 @@ func (d *Deck) watchBroughtBack(h Hire, was, token string, o engineOptions) {
 	}
 	if _, refused := resumeStarts.verdict(h.ID); refused != "" {
 		reason = refused
+	} else if words, waiting := resumeStarts.unanswered(h.ID); waiting && timedOut && heardFrom() {
+		reason = words
+	}
+	if !stillOurs() {
+		left := d.undoBringBack(h, o, token, was)
+		noteBringBackAs(h.ID, alsoSaid(name+" was let go meanwhile, so it wasn't brought back.", left), false, false, true)
+		return
 	}
 	left := d.undoBringBack(h, o, token, was)
-	noteBringBack(h.ID, alsoSaid(calledHire(h)+" didn't come back: "+reason+". Its conversation is kept: press Bring back again, or fire it.", left), false)
-	d.mu.Lock()
-	d.changed()
-	d.mu.Unlock()
+	if reason == bringBackQuit {
+		markBringBack(h.ID, bringBackStopped)
+	}
+	noteBringBack(h.ID, alsoSaid(name+" didn't come back: "+reason+". Its conversation is kept: press Bring back again, or fire it.", left), false)
 }
 
 // broughtBackSession is the session GM h goes on from, by the core's records alone (§3.2 step 5, RT126GMRESUMED N5):

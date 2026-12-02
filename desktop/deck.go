@@ -152,6 +152,9 @@ type Deck struct {
 	// The same for the launcher's way (hirelauncher.go).
 	launcherEngine launcherEngineOptions
 	watching       sync.WaitGroup
+	// stopping: a clean stop has begun (waitForHires), so a bring back's watch that starts from now on is refused at
+	// once (stopBringBacks). Held with mu.
+	stopping bool
 	// Whether a save of the sessions is coming, its timer, and the sessions
 	// from before a restart still waiting for their launcher: see saved.go.
 	savePending  bool
@@ -281,6 +284,8 @@ func NewDeck() *Deck {
 	if !d.gmKept.readFailed() {
 		d.keepGMToken()
 	}
+	// A GM's bring back the last run left unchecked (a crash) is taken back before any event is taken in.
+	d.takeBackBringBacksLeft(d.engine)
 	d.grants = newGrantStore(filepath.Join(supportDir, "grants.jsonl"))
 	d.mail = d.newDeckOutbox()
 	d.hq = d.newHireQueue()

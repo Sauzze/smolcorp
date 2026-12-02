@@ -65,6 +65,8 @@ var linkCheckSkipped = map[string]string{
 	"plants the owner's programs run later: what a terminal reads at a window's start": "the owner's preferences and terminals' folders: every app's, growing with use, too big to walk at each start; no desk writes there",
 	"plants the owner's programs run later: a hired agent's own settings":              "the owner's agents' own folders, their sessions and logs among them: too big to walk at each start; no desk writes there",
 	"plants the owner's programs run later: the keychains":                             "the owner's keychains: no desk writes there, and a keychain's second name is the owner's",
+	// FXSANDHARDEN: a pattern in the user's temp folder, walked only by walking that folder whole.
+	"a test copy's folder in the user's temp folder": "the user's temp folder, whole, to find a test copy's folders: every program's temp files, growing with use, too big to walk at each start; no desk started since links in or out of one, so a second name there needed a process outside any sandbox, or a desk with an older profile, which could have read or written the file itself",
 	// FXCLAUDETMP: denied whole, read and write, so a desk started since neither reads a file there nor links one in or
 	// out. What the walk no longer finds is a second name made before, by a desk with an older profile or one with no
 	// sandbox, in a place desks read (RT126CLAUDETMP O1): of a file there that desk could read anyway.

@@ -566,7 +566,7 @@ func checkCommand(words simple, groups []Group, depth int, pess, ps bool, tried 
 	// every other check reads the words as the shell would when a $( ) prints nothing.
 	raw := words
 	words = stripSubs(words)
-	if r := notPlainWords(words); r != nil {
+	if r := notPlainWords(words, raw); r != nil {
 		return r
 	}
 	for _, w := range words {
@@ -574,11 +574,12 @@ func checkCommand(words simple, groups []Group, depth int, pess, ps bool, tried 
 			return &Refusal{Group: "guard", Rule: name, Command: name}
 		}
 	}
-	all := raw
+	all, settings := raw, true
 	// Leading assignments: FOO=1 vercel. Each value is a path too (RWIN9 B3), whatever runs after it: f=.claude/settings.json
 	// alone sets what a later rm $f removes.
 	for len(words) > 0 && isAssignment(words[0]) {
 		raw = raw[1:]
+		settings = settings && smolcorpSetting(words[0])
 		if namesSetupKey(words[:1]) {
 			return &Refusal{Group: "guard", Rule: setupKeyFile, Command: strings.TrimPrefix(words[0], unreadable)}
 		}
@@ -591,7 +592,7 @@ func checkCommand(words simple, groups []Group, depth int, pess, ps bool, tried 
 		if namesFence(words[:1]) {
 			return &Refusal{Group: "guard", Rule: fenceRule, Command: strings.TrimPrefix(words[0], unreadable)}
 		}
-		if r := gitFolderRefusal(groups, "=", words[:1]); r != nil {
+		if r := gitFolderRefusal(groups, "=", words[:1], nil); r != nil {
 			return r
 		}
 		words = words[1:]
@@ -629,7 +630,7 @@ func checkCommand(words simple, groups []Group, depth int, pess, ps bool, tried 
 				return &Refusal{Group: "guard", Rule: setupKeyFile, Command: "> " + strings.TrimPrefix(w, unreadable)}
 			}
 		}
-		if r := gitFolderRefusal(groups, "", words[1:]); r != nil {
+		if r := gitFolderRefusal(groups, "", words[1:], nil); r != nil {
 			r.Command = "> " + r.Command
 			return r
 		}
@@ -692,8 +693,13 @@ func checkCommand(words simple, groups []Group, depth int, pess, ps bool, tried 
 			return &Refusal{Group: "guard", Rule: gitUnknownRule, Command: strings.Join(unmark(words), " "), Why: gitUnknownWhy}
 		}
 	}
-	// A path in a git folder, while the merge group is on (merge.go, N3).
-	if r := gitFolderRefusal(groups, name, words); r != nil {
+	// A path in a git folder, while the merge group is on (merge.go, N3). No raw words for gm's text after an
+	// assignment but a SMOLCORP_ setting (smolcorpSetting).
+	dataRaw := raw
+	if !settings {
+		dataRaw = nil
+	}
+	if r := gitFolderRefusal(groups, name, words, dataRaw); r != nil {
 		return r
 	}
 	// find's and git's own patterns (RWIN9 B6).

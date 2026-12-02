@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -179,8 +181,8 @@ func (d *Deck) gmHire(w http.ResponseWriter, r *request) {
 		reply(status, why)
 		return
 	}
-	defer source.Close() // the engine closes it once copied; this, on every other way out
 	if t3 {
+		defer source.Close()
 		// T3 Code works on its own account: what was named is kept for its own refusal, as setup's hire does.
 		d.gmHireIntoT3(w, setupHire{Role: role, Folder: folder, Floor: int(floor), Answers: []string{}, Worktree: true, T3: true,
 			Account: named, Task: briefTask(task), Model: model, Nickname: nickname, byGM: true, gmToken: r.caller == callerGM})
@@ -190,11 +192,74 @@ func (d *Deck) gmHire(w http.ResponseWriter, r *request) {
 	// Where it works, as this hire alone set it (hireSpec.placed): an owner's hire made meanwhile doesn't change it.
 	var place hiredPlace
 	asked := verdict{kind: verdictRefuse} // until the owner is asked (hireSpec.asked)
-	// The account goes to hireWith, which asks which with more than one saved (as the Mac's route), and finds
-	// its folder; a GM held to one project has its own filled in (gmScopeRefusal).
-	if status, text := d.hireWith(hireSpec{roleID: role, floor: int(floor), fromSetup: true, folder: folder, fenced: true, seat: &seat,
+	// The hire is the core's from here, never this request's (FXGMHIRETIMEOUT): it runs in the deck's own watching group,
+	// and this request only waits for what to answer. A GM that hangs up, or a client that stops waiting, neither stops
+	// it half made nor leaves it unwatched: it goes on to its start and its watch, or refuses and takes back what it made,
+	// and the GM's inbox says a refusal nobody was answered (tellHire). hireWith closes the conversation it carries on.
+	started, finished := make(chan Hire, 1), make(chan struct{})
+	var outcome struct {
+		sync.Mutex
+		left   bool // the request stopped waiting
+		status int
+		text   string
+	}
+	spec := hireSpec{roleID: role, floor: int(floor), fromSetup: true, folder: folder, fenced: true, seat: &seat,
 		account: named, task: briefTask(task), model: model, nickname: nickname, held: r.heldTo, placed: &place,
-		resume: source, grant: grant, asker: asker, asked: &asked}); status != http.StatusNoContent {
+		resume: source, grant: grant, asker: asker, asked: &asked, answered: func(h Hire) {
+			select {
+			case started <- h:
+			default: // said once: a second start of the same request has nobody waiting
+			}
+		}}
+	d.watching.Add(1)
+	go func() {
+		defer d.watching.Done()
+		status, text := d.hireWith(spec)
+		outcome.Lock()
+		defer outcome.Unlock()
+		if outcome.left {
+			if status != http.StatusNoContent {
+				d.tellHire(folder, "The General Manager's "+hired.Name+" hire didn't go ahead: "+text)
+			}
+			return
+		}
+		outcome.status, outcome.text = status, text
+		close(finished)
+	}()
+	// What to answer: the hire's own answer when it ends in time, else, once its start is under way (its checks, its
+	// worktree and its start ticket done), its id and "starting", gmHireAnswerWait later at most.
+	var hire Hire
+	early := false
+	select {
+	case <-finished:
+	case hire = <-started:
+		select {
+		case <-finished:
+		case <-time.After(gmHireAnswerWait):
+			early = true
+		case <-r.Context().Done():
+		}
+	case <-r.Context().Done():
+	}
+	outcome.Lock()
+	ended := outcome.status != 0
+	outcome.left = !ended
+	status, text := outcome.status, outcome.text
+	outcome.Unlock()
+	if !ended && !early {
+		return // nobody is waiting for the answer any more
+	}
+	if !ended {
+		writeJSON(w, http.StatusOK, gmHireAnswer(seat, int(floor), hire.ID, hiredPlaceOf(hire)))
+		return
+	}
+	if hire.ID == "" {
+		select {
+		case hire = <-started:
+		default:
+		}
+	}
+	if status != http.StatusNoContent {
 		// Waiting for the owner: the GM is told the ask's id and its brief, never what the owner is shown.
 		if asked.kind == verdictAskOwner {
 			writeJSON(w, http.StatusForbidden, map[string]any{"error": text, "waitsForOwner": true, "ask": asked.ask, "brief": asked.brief})
@@ -208,11 +273,25 @@ func (d *Deck) gmHire(w http.ResponseWriter, r *request) {
 		reply(status, text)
 		return
 	}
-	// Where it works is said, so nobody assumes it is the folder asked for: with a worktree of its own, that is
-	// the worktree (on a Mac in ~/.smolcorp/worktrees, on its branch), not the folder given.
+	writeJSON(w, http.StatusOK, gmHireAnswer(seat, int(floor), hire.ID, place))
+}
+
+// gmHireAnswerWait is how long the GM route waits, once a hire's start is under way, for its tmux and its window
+// before it answers with the hire's id and "starting" (FXGMHIRETIMEOUT): a start that ends in this time is answered
+// as it ended, a refusal as a refusal.
+const gmHireAnswerWait = time.Second
+
+// gmHireAnswer is the GM route's answer to a hire made, or whose start is under way: the desk (upstairs, the floor, as
+// the Mac's), and, from the engine, the hire's id and "starting", which its row stays until it reports (`smolcorp gm
+// hire --wait` waits for that). Where it works is said, so nobody assumes it is the folder asked for: with a worktree of
+// its own, that is the worktree (on a Mac in ~/.smolcorp/worktrees, on its branch), not the folder given.
+func gmHireAnswer(seat, floor int, id string, place hiredPlace) map[string]any {
 	answer := map[string]any{"ok": true, "desk": seat, "session": nil}
-	if floor > 0 { // upstairs the answer is the floor, as the Mac's
-		answer = map[string]any{"ok": true, "desk": nil, "floor": int(floor), "session": nil}
+	if floor > 0 {
+		answer = map[string]any{"ok": true, "desk": nil, "floor": floor, "session": nil}
+	}
+	if id != "" {
+		answer["id"], answer["state"] = id, "starting"
 	}
 	if place.WorksIn != "" {
 		answer["worksIn"] = place.WorksIn
@@ -224,7 +303,17 @@ func (d *Deck) gmHire(w http.ResponseWriter, r *request) {
 	if place.Note != "" {
 		answer["note"] = place.Note
 	}
-	writeJSON(w, http.StatusOK, answer)
+	return answer
+}
+
+// eventKindHireStart is the office's line about a desk's start that whoever asked for it may not have been told: a GM
+// route's refusal nobody was answered, a desk kept starting past hireStartWithin, its first word after that, or one
+// cleaned up for never starting. The GM reads it in its inbox (FXGMHIRETIMEOUT).
+const eventKindHireStart = "hirestart"
+
+// tellHire writes line in the office's record, for the GM's inbox.
+func (d *Deck) tellHire(folder, line string) {
+	d.events.append(eventEntry{At: time.Now().UnixMilli(), Kind: eventKindHireStart, Folder: folder, Detail: cutEventDetail(line)})
 }
 
 // gmHireIntoT3 is the route's hire into T3 Code: Setup's own lane, which refuses as the Mac does (the role, hiring

@@ -782,6 +782,20 @@ func (c *resumeStartChecks) heardAt(desk, event, id, cwd, place string, own bool
 	}
 }
 
+// stop refuses hire hireID's check in words while it still waits, as if its start had: its watch takes it back at its
+// next look (a GM's bring back at a clean stop, or its "Stop it now", FXBRINGBACKWAIT R1). False when none waits: one
+// passed or refused stays as it went.
+func (c *resumeStartChecks) stop(hireID, words string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	check := c.byDesk[hireID]
+	if check == nil || check.passed || check.refused != "" {
+		return false
+	}
+	check.refused = words
+	return true
+}
+
 // verdict is how hire hireID's resumed start went: passed, or refused and why. A hire with no check waiting has
 // passed: nothing of its start is checked here.
 func (c *resumeStartChecks) verdict(hireID string) (passed bool, refused string) {

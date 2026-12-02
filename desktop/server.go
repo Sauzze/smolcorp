@@ -2490,7 +2490,12 @@ func (rt *router) setup(w http.ResponseWriter, r *request) {
 	case r.Method == http.MethodGet && path == "/setup/gm/bring-back":
 		writeJSON(w, http.StatusOK, d.gmBringBackOffer())
 	case r.Method == http.MethodPost && path == "/setup/gm/bring-back":
-		status, answer := d.bringBackGM(query.Get("id"))
+		status, answer := 0, any(nil)
+		if query.Get("stop") != "" {
+			status, answer = d.stopBringBackNow() // its "Stop it now" (FXBRINGBACKWAIT R1 N3)
+		} else {
+			status, answer = d.bringBackGM(query.Get("id"))
+		}
 		if words, ok := answer.(string); ok {
 			writeStatus(w)(status, words)
 			return

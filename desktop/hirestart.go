@@ -355,30 +355,3 @@ func startOneLine(text string) string {
 // resumeScriptPrefix starts the name of a start script that resumes a hire handed back from T3 Code
 // (t3ResumeInTmux): one left behind is that hire's, never a new hire's (removeLeftStartScripts).
 const resumeScriptPrefix = "hire-resume-"
-
-// writeHireStartScript writes script into folder (made 0700 if need be) as a
-// file only its owner can read or run, and returns its path.
-func writeHireStartScript(folder, script string) (string, error) {
-	return writeStartScriptAs(folder, "hire-*.sh", script)
-}
-
-// writeStartScriptAs is writeHireStartScript with the file named after pattern (os.CreateTemp's).
-func writeStartScriptAs(folder, pattern, script string) (string, error) {
-	if err := os.MkdirAll(folder, 0o700); err != nil {
-		return "", err
-	}
-	file, err := os.CreateTemp(folder, pattern)
-	if err != nil {
-		return "", err
-	}
-	defer file.Close()
-	if err := file.Chmod(0o700); err != nil {
-		os.Remove(file.Name())
-		return "", err
-	}
-	if _, err := file.WriteString(script); err != nil {
-		os.Remove(file.Name())
-		return "", err
-	}
-	return file.Name(), nil
-}
