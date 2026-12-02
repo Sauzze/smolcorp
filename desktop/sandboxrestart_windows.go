@@ -22,5 +22,12 @@ func (d *Deck) bringBackGM(string) (int, any) {
 
 // gmBringBackOffer: none here.
 func (d *Deck) gmBringBackOffer() map[string]any {
-	return map[string]any{"offer": nil, "refused": "", "running": false, "said": ""}
+	return map[string]any{"offer": nil, "refused": "", "running": false, "said": "", "back": false}
 }
+
+// stopBringBackNow, bringBackKept, takeBackBringBacksLeft: no bring back runs here, so none is stopped, kept or left.
+func (d *Deck) stopBringBackNow() (int, any) {
+	return http.StatusConflict, "No General Manager is being brought back here."
+}
+func bringBackKept(string) bool                        { return false }
+func (d *Deck) takeBackBringBacksLeft(o engineOptions) {}

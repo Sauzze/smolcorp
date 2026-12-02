@@ -540,7 +540,7 @@ func TestBringBacksRoutesAreThePagesAlone(t *testing.T) {
 			}
 			if who == callerPage && method == "GET" {
 				var answer map[string]any
-				if json.Unmarshal(w.Body.Bytes(), &answer) != nil || len(answer) != 4 {
+				if json.Unmarshal(w.Body.Bytes(), &answer) != nil || len(answer) != 5 {
 					t.Errorf("GET's answer: %s", w.Body)
 				}
 			}

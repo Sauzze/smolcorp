@@ -169,7 +169,14 @@ func TestSendRefusalsShowTheAppsWords(t *testing.T) {
 func TestMailUsageErrors(t *testing.T) {
 	app := newFakeApp(t, serve(nil, 200))
 	env := app.env(t, withToken())
+	// send decides by the flags given too: --text with --file is refused whatever their values (RTGUARDTEXT B1).
+	f := filepath.Join(t.TempDir(), "m.txt")
+	if err := os.WriteFile(f, []byte("from a file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, args := range [][]string{
+		{"send", "Rev", "--text", "", "--file", f}, {"send", "Rev", "--file", f, "--text", ""},
+		{"send", "Rev", "--text", "a", "--file", ""},
 		{"send"}, {"send", "Rev"}, {"send", "Rev", "--text", "a", "--file", "b"}, {"send", "Rev", "--text", " "},
 		{"send", "Rev", "--text", "a", "--id", "a b"}, {"send", "Rev", "--text", "a", "--id", strings.Repeat("a", 65)},
 		{"send", "Rev", "Bob", "--text", "a"}, {"send", "Rev", "--file", "/no/such/file"},

@@ -1,12 +1,14 @@
 package gm
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -53,9 +55,15 @@ func (o HireOptions) body() map[string]any {
 	return m
 }
 
-// Hire asks the app to hire; raw is its answer as served.
+// Hire asks the app to hire, waiting hireTimeout for its answer; raw is its answer as served. An answer that doesn't
+// come in time never says the hire failed: its desk may still be starting.
 func Hire(c *Client, o HireOptions) ([]byte, error) {
-	return c.Post("/setup/gm/hire", nil, o.body())
+	raw, err := c.postWithin("/setup/gm/hire", nil, o.body(), hireTimeout)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil, &Error{Code: exitApp, Cause: err, Msg: fmt.Sprintf("%s didn't answer the hire in %d seconds, so its desk may still be starting: "+
+			"look at `smolcorp gm team` before you hire again.", appName, int(hireTimeout/time.Second))}
+	}
+	return raw, err
 }
 
 // The wait for the owner's OK to a hire that carries on one of their conversations (`gm hire --resume … --wait S`):
@@ -83,20 +91,90 @@ func ownersAsk(err error) (id, brief string, waits bool) {
 }
 
 // hireWaiting is Hire for a hire that may wait for the owner's OK: asked again every resumeWaitEvery while the app says
-// it waits, for wait at most, then said in words that name the ask, so the GM can run the same command again.
-func hireWaiting(c *Client, o HireOptions, wait time.Duration) ([]byte, error) {
-	for waited := time.Duration(0); ; waited += resumeWaitEvery {
+// it waits, for wait at most, then said in words that name the ask, so the GM can run the same command again. waited is
+// how long it waited.
+func hireWaiting(c *Client, o HireOptions, wait time.Duration) (raw []byte, waited time.Duration, err error) {
+	for ; ; waited += resumeWaitEvery {
 		raw, err := Hire(c, o)
 		id, brief, waits := ownersAsk(err)
 		if !waits {
-			return raw, err
+			return raw, waited, err
 		}
 		if waited+resumeWaitEvery > wait {
-			return nil, &Error{Code: exitApp, Status: 403, Msg: fmt.Sprintf("Waiting for the owner's OK in Setup or on their phone (ask %s): %s "+
+			return nil, waited, &Error{Code: exitApp, Status: 403, Msg: fmt.Sprintf("Waiting for the owner's OK in Setup or on their phone (ask %s): %s "+
 				"Run the same command again once they've answered.", oneLine(id), oneLine(brief))}
 		}
 		resumeSleep(resumeWaitEvery)
 	}
+}
+
+// startLookEvery is how often `gm hire --wait S` asks the app whether the desk it hired has reported. A var, for the
+// tests (which stub resumeSleep, the wait between looks).
+var startLookEvery = 2 * time.Second
+
+// waitHeardFrom is the rest of `gm hire --wait S` once the app has answered with the hire's id: the team asked every
+// startLookEvery, for wait at most, until that desk is heard from (working, or a session of its own), fails, or the
+// wait runs out, when it is said to be still starting, never failed (FXGMHIRETIMEOUT). A look the app doesn't answer
+// is looked again, within the same wait: the hire was made (R1). An answer with no id (an app that answers once the
+// desk has started) has nothing to wait for. quiet says nothing on stdout (--json).
+func waitHeardFrom(c *Client, raw []byte, wait time.Duration, quiet bool, stdout io.Writer) error {
+	var a struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(raw, &a) != nil || a.ID == "" {
+		return nil
+	}
+	say := func(format string, args ...any) {
+		if !quiet {
+			fmt.Fprintf(stdout, format+"\n", args...)
+		}
+	}
+	name := oneLine(a.ID)
+	for waited := time.Duration(0); ; waited += startLookEvery {
+		t, _, err := Team(c)
+		if err == nil {
+			i := slices.IndexFunc(t.Team, func(m Member) bool { return m.ID == a.ID })
+			if i < 0 {
+				return &Error{Code: exitApp, Msg: fmt.Sprintf("%s didn't start, and %s took back what it made for it: `smolcorp gm inbox` says why.", oneLine(a.ID), appName)}
+			}
+			m := t.Team[i]
+			name = m.displayName()
+			switch {
+			case m.State == "working" || m.SessionID != "":
+				say("%s has reported and is working.", name)
+				return nil
+			case m.State == "failed" || m.State == "fired":
+				return &Error{Code: exitApp, Msg: fmt.Sprintf("%s didn't start: it's %s. %s", name, oneLine(m.State), oneLine(m.Notes))}
+			}
+		}
+		if waited+startLookEvery > wait {
+			unanswered := ""
+			var refused *Error
+			switch {
+			case errors.As(err, &refused) && refused.Status >= 400 && refused.Status < 500:
+				// Answered, but refused: in its own words (R2's O4).
+				words := refused.Msg
+				if refused.Reason != "" {
+					words = truncate(oneLine(refused.Reason), 300)
+				}
+				unanswered = " (" + appName + " refused the last look: " + strings.TrimSuffix(words, ".") + ")"
+			case err != nil:
+				unanswered = " (" + appName + " didn't answer the last look)"
+			}
+			say("%s is still starting after %d seconds%s: `smolcorp gm team` shows when it reports.", name, int(wait/time.Second), unanswered)
+			return nil
+		}
+		resumeSleep(startLookEvery)
+	}
+}
+
+// startingNote is " Its id is ID, and it's starting." from the hire's answer, when it says so.
+func startingNote(raw []byte) string {
+	var a struct{ ID, State string }
+	if json.Unmarshal(raw, &a) != nil || a.ID == "" || a.State != "starting" {
+		return ""
+	}
+	return " Its id is " + oneLine(a.ID) + ", and it's starting."
 }
 
 // resolveHire turns what was typed into a hire's id: an id as it is, else the
@@ -290,6 +368,8 @@ func runDesk(cmd string, args []string, env Env, stdout, stderr io.Writer) int {
 		}
 		return usageError(stderr, err.Error())
 	}
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
 	if fs.NArg() > 0 {
 		return usageError(stderr, fmt.Sprintf("%s takes no argument %q", cmd, fs.Arg(0)))
 	}
@@ -323,11 +403,10 @@ func runDesk(cmd string, args []string, env Env, stdout, stderr io.Writer) int {
 		if wait < 0 || time.Duration(wait)*time.Second > resumeWaitMost {
 			return usageError(stderr, fmt.Sprintf("--wait is 0 to %d seconds", int(resumeWaitMost/time.Second)))
 		}
-		if wait > 0 && strings.TrimSpace(o.Resume) == "" {
-			return usageError(stderr, "--wait goes with --resume")
-		}
 	case "brief":
-		if (text == "") == (file == "") {
+		// By the flags given, as send decides (RTGUARDTEXT B1): --text "" --file P is no brief from P. PowerShell
+		// passes an array's items as words of their own, so --text '','--file','P' runs as just that line.
+		if given["text"] == given["file"] {
 			return usageError(stderr, "brief needs --text or --file, one of them")
 		}
 		if file != "" {
@@ -357,11 +436,16 @@ func runDesk(cmd string, args []string, env Env, stdout, stderr io.Writer) int {
 		}), stderr)
 	}
 	if cmd == "hire" {
-		raw, err := hireWaiting(c, o, time.Duration(wait)*time.Second)
-		return finish(show(err, *asJSON, stdout, raw, func() error {
-			_, err := fmt.Fprintf(stdout, "Hired a %s.%s%s\n", oneLine(o.Role), deskNote(raw), worksNote(raw))
+		raw, waited, err := hireWaiting(c, o, time.Duration(wait)*time.Second)
+		code := finish(show(err, *asJSON, stdout, raw, func() error {
+			_, err := fmt.Fprintf(stdout, "Hired a %s.%s%s%s\n", oneLine(o.Role), deskNote(raw), worksNote(raw), startingNote(raw))
 			return err
 		}), stderr)
+		// --wait: then until the desk reports, with what's left of the wait (FXGMHIRETIMEOUT).
+		if code != exitOK || wait == 0 {
+			return code
+		}
+		return finish(waitHeardFrom(c, raw, time.Duration(wait)*time.Second-waited, *asJSON, stdout), stderr)
 	}
 	id, err := resolveHire(c, ref)
 	if err != nil {

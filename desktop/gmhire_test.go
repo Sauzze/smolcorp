@@ -89,15 +89,16 @@ func TestTheGMHireAnswersAndRefusesAsTheFixtureDoes(t *testing.T) {
 	code, text := postGMHire(t, d, asGMCaller, token, `{"role":"janitor"}`)
 	var got map[string]any
 	json.Unmarshal([]byte(text), &got)
-	// The fixture's keys, and the two the Go core adds to say where the hire works (worksIn, branch).
+	// The fixture's keys, the two the Go core adds to say where the hire works (worksIn, branch), and the two that say
+	// which hire it is and that it's starting (id, state: FXGMHIRETIMEOUT).
 	extra := 0
 	for key := range got {
 		if _, inFixture := f.Answer.Body[key]; !inFixture {
 			extra++
 		}
 	}
-	if hires := registered(t); code != f.Answer.Status || len(got) != len(f.Answer.Body)+extra || extra > 2 || got["ok"] != true || got["session"] != nil || got["desk"] != 0.0 ||
-		len(hires) != 1 || hires[0].Role != "janitor" || hires[0].Worktree.none() || !r.tmux.ran("new-session") {
+	if hires := registered(t); code != f.Answer.Status || len(got) != len(f.Answer.Body)+extra || extra > 4 || got["ok"] != true || got["session"] != nil || got["desk"] != 0.0 ||
+		len(hires) != 1 || got["id"] != hires[0].ID || got["state"] != "starting" || hires[0].Role != "janitor" || hires[0].Worktree.none() || !r.tmux.ran("new-session") {
 		t.Errorf("answer %d %q, registry %+v: want %d, ok, desk 0, no session, a worktree hire by the engine", code, text, hires, f.Answer.Status)
 	}
 }
@@ -211,7 +212,7 @@ func TestTheGMHireFieldsAndFloor(t *testing.T) {
 		}
 	}
 	nothingMade(t, r, h)
-	if code, text := postGMHire(t, d, asGMCaller, token, `{"role":"janitor","apiKey":false,"worktree":true,"task":"","answers":[],"account":null,"engine":"terminal","floor":2}`); code != http.StatusOK || !strings.HasPrefix(text, `{"branch":"hire/`) || !strings.Contains(text, `/janitor-`) || !strings.Contains(text, `"desk":null,"floor":2,"ok":true,"session":null,"worksIn":"`) {
+	if code, text := postGMHire(t, d, asGMCaller, token, `{"role":"janitor","apiKey":false,"worktree":true,"task":"","answers":[],"account":null,"engine":"terminal","floor":2}`); code != http.StatusOK || !strings.HasPrefix(text, `{"branch":"hire/`) || !strings.Contains(text, `/janitor-`) || !strings.Contains(text, `"desk":null,"floor":2,"id":"`+registered(t)[0].ID+`","ok":true,"session":null,"state":"starting","worksIn":"`) {
 		t.Fatalf("what is already so, on floor 2: %d %q", code, text)
 	}
 	d.mu.Lock()

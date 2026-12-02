@@ -39,6 +39,8 @@ type Member struct {
 	Live        bool    `json:"live"`
 	LiveState   string  `json:"liveState"`
 	State       string  `json:"state"`
+	Notes       string  `json:"notes"`
+	SessionID   string  `json:"sessionId"`
 	Status      string  `json:"status"`
 	IdleFor     *Millis `json:"idleFor"`
 	LastEventAt *Millis `json:"lastEventAt"`

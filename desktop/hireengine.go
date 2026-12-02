@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -54,6 +56,11 @@ type engineOptions struct {
 	// EndOnly: a send with images left the desk's box under a late mark (photolate.go), where a read may still be
 	// open: the fire types no « /exit » and only ends its server (RT126IMG3D O2).
 	EndOnly bool
+	// KeptMost is how long past Within a desk whose start pane still runs is kept starting while it isn't heard from
+	// (watchManagedHire); zero is hireStartKeptMost.
+	KeptMost time.Duration
+	// Tell writes a line about a desk's start for the GM's inbox (Deck.tellHire); nil writes none.
+	Tell func(folder, line string)
 }
 
 // sandboxing is whether the engine starts this desk in its sandbox: on a Mac with the real tmux (deskSandboxed), or
@@ -134,6 +141,9 @@ func (o engineOptions) withDefaults() engineOptions {
 	}
 	if o.HeardFrom == nil {
 		o.HeardFrom = func(Hire) bool { return false }
+	}
+	if o.KeptMost == 0 {
+		o.KeptMost = hireStartKeptMost
 	}
 	return o
 }
@@ -506,6 +516,11 @@ func runManagedHire(r engineRequest, o engineOptions) (Hire, error) {
 		deskStarts.forget(id)
 		undoIssued()
 	}
+	// Its start is under way: whoever waits on this hire may be answered now, with its id and its row's "starting" (the
+	// GM route, FXGMHIRETIMEOUT). What follows (its tmux, its window, its first word) goes on without them.
+	if r.Answered != nil {
+		r.Answered(hire)
+	}
 	agentMayHaveRun = true // its pane is asked for now: from here its agent may have worked in its tree
 	paneID, socket, started, err := tmux.start(place.Folder, command)
 	if err != nil {
@@ -572,36 +587,203 @@ func runManagedHire(r engineRequest, o engineOptions) (Hire, error) {
 		}
 	}
 	made = true
+	// Watched from here, before its start's under-way mark ends, so the team never sees a gap between the two (R2's
+	// O3): its watch (watchManagedHire) ends the mark.
+	watchHire(id)
 	return hire, nil
 }
 
-// watchManagedHire waits for hire to report, marks it working, or cleans it up.
+// hireStartKeptMost is how long past hireStartWithin a desk whose start pane still runs is kept starting while it isn't
+// heard from (FXGMHIRETIMEOUT): ten minutes covers a first start on a computer as loaded as the one that killed
+// running desks at 45 s, with its sandbox, its MCP servers and its plugins to start; one still silent after that is
+// stuck where nobody sees it (a question in its window, say), and holds its worktree and ports for nothing. The GM
+// is told at 45 s that it's kept, and can fire it sooner.
+const hireStartKeptMost = 10 * time.Minute
+
+// tell writes line for the GM's inbox, when the engine was given a way to.
+func (o engineOptions) tell(folder, line string) {
+	if o.Tell != nil {
+		o.Tell(folder, line)
+	}
+}
+
+// startPaneRuns is whether desk h's start pane still runs the process its start made, on the row as its start left
+// it: deskPaneRuns's kernel look (that pid there, started when its row says), and, when its own tmux answers, that
+// server's pane runs that very pid. A tmux that can't be asked under load, or whose guard refuses, leaves it to the
+// kernel's look (FXDESKPRUNE); nothing recorded is no.
+func startPaneRuns(h Hire, tmux *hireTmux) bool {
+	if tmux == nil || h.TmuxPane <= 1 || h.TmuxPaneStarted == 0 || processGone(h.TmuxPane) || paneStartedAt(h.TmuxPane) != h.TmuxPaneStarted {
+		return false
+	}
+	out, status, ran := tmux.run(tmux.command("display-message", "-p", "-t", hirePane, "#{pane_pid}"))
+	if !ran || status == tmuxGuardRefused || status == tmuxGuardPeer {
+		return true
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(out))
+	return status == 0 && err == nil && pid == h.TmuxPane
+}
+
+// hiresWatched are the hires whose start this core watches now (watchManagedHire): the team says a "starting" row is
+// starting only while its start is under way, watched, or its start pane runs, never one whose watch a quit cut
+// (FXGMHIRETIMEOUT R1). fired are the watched hires a fire marked fired (fireMarksWatched), so their watch leaves
+// them to it.
+var hiresWatched = struct {
+	sync.Mutex
+	ids   map[string]int
+	fired map[string]bool
+}{ids: map[string]int{}, fired: map[string]bool{}}
+
+// hireWatched is whether this core watches hire id's start now.
+func hireWatched(id string) bool {
+	hiresWatched.Lock()
+	defer hiresWatched.Unlock()
+	return hiresWatched.ids[id] > 0
+}
+
+// watchHire marks hire id's start watched: runManagedHire, as its start ends, for the watch that follows.
+func watchHire(id string) {
+	hiresWatched.Lock()
+	hiresWatched.ids[id]++
+	hiresWatched.Unlock()
+}
+
+// unwatchHire ends a mark of watchHire's: its watch, as it ends.
+func unwatchHire(id string) {
+	hiresWatched.Lock()
+	if hiresWatched.ids[id]--; hiresWatched.ids[id] <= 0 {
+		delete(hiresWatched.ids, id)
+		delete(hiresWatched.fired, id)
+	}
+	hiresWatched.Unlock()
+}
+
+// fireMarksWatched notes that a fire is marking hire id fired (hirefire.go), when this core watches its start: its
+// watch then leaves the rest to the fire, and tells a fire's mark from an edit's (R2's O1).
+func fireMarksWatched(id string) {
+	hiresWatched.Lock()
+	if hiresWatched.ids[id] > 0 {
+		hiresWatched.fired[id] = true
+	}
+	hiresWatched.Unlock()
+}
+
+// startStillOurs says whether a "starting" row's start is still this core's: under way, watched, or its start pane
+// still runs, on the engine's tmux. A row whose watch ended with the app that ran it is gone, as before. Without the
+// deck's lock held.
+func (d *Deck) startStillOurs() func(Hire) bool {
+	d.mu.Lock()
+	run := d.engine.Tmux
+	d.mu.Unlock()
+	testPort := testCopyPort()
+	return func(h Hire) bool {
+		return startUnderWay(h.ID) || hireWatched(h.ID) || startPaneRuns(h, hireOwnTmux(h, testPort, run))
+	}
+}
+
+// waitKeepingARunningStart waits for desk h's first word (heard), as waitForStart does over o.Within, and says how
+// it went: started, or why not; whether its wait ran out with no word (timedOut), and for how long past Within it was
+// kept. Only a wait that ran out lets its caller put a check's words in place of its reason: a tmux session that
+// ended says so (RT126GMRES-R1BR1 O4′).
+//
+// A desk whose start pane still runs isn't given up for not being heard from yet (FXGMHIRETIMEOUT: on a busy computer
+// a desk can take longer than hireStartWithin to say its first word, and was killed running): it's kept starting,
+// onKept is told once, and it's looked at again each Within, for o.KeptMost at most. A start the core refused (its
+// ticket, its program, Smolcorp's own files), a resumed start its check refused, or one whose row isn't its watch's
+// any more (stillOurs, asked first: fired, or edited, FXGMHIRETIMEOUT R1 N1 and R2) isn't kept, and a check that
+// refuses it while it's kept ends the wait at once: its check stays armed, and waits for its first SessionStart, the
+// whole time. Its hire watch and a GM's bring back (watchBroughtBack, FXBRINGBACKWAIT) both wait so.
+func waitKeepingARunningStart(h Hire, testPort int, o engineOptions, heard, stillOurs func() bool, onKept func()) (started bool,
+	reason string, timedOut bool, kept time.Duration) {
+	alive := func() (bool, bool) {
+		if _, refused := resumeStarts.verdict(h.ID); refused != "" {
+			return false, true
+		}
+		if t := hireOwnTmux(h, testPort, o.Tmux); t != nil {
+			return t.alive()
+		}
+		return false, false
+	}
+	noWord := func(within time.Duration) string {
+		return fmt.Sprintf("no word from it in %d seconds", int(within.Seconds()))
+	}
+	keeps := func() bool {
+		if !stillOurs() {
+			return false
+		}
+		_, refused := resumeStarts.verdict(h.ID)
+		return refused == "" && !deskStarts.refusedYet(h.ID) && startPaneRuns(h, hireOwnTmux(h, testPort, o.Tmux))
+	}
+	started, reason = waitForStart(alive, heard, o.Within, o.Every, o.Now, o.Pause)
+	timedOut = reason == noWord(o.Within)
+	for !started && timedOut && kept < o.KeptMost && keeps() {
+		if kept == 0 {
+			onKept()
+		}
+		round := min(o.Within, o.KeptMost-kept)
+		started, reason = waitForStart(alive, heard, round, o.Every, o.Now, o.Pause)
+		kept += round
+		timedOut = reason == noWord(round)
+	}
+	if kept > 0 && timedOut {
+		reason = fmt.Sprintf("no word from it in %s, though its window ran", (o.Within + kept).Round(time.Second))
+	}
+	return started, reason, timedOut, kept
+}
+
+// watchManagedHire waits for hire to report, marks it working, or cleans it up. A row a fire marked fired is left to
+// the fire; one an edit marked gone gets its clean-up, with no line for the GM and its row as the edit left it
+// (FXGMHIRETIMEOUT R1, R2). It ends the watched mark runManagedHire took.
 func watchManagedHire(hire Hire, testPort int, o engineOptions) {
 	o = o.withDefaults()
+	defer unwatchHire(hire.ID)
 	// A resumed start counts as started only once its first SessionStart passed its check (hiresessions.go); one
 	// refused ends the wait, and the desk is stopped below as any start that failed, the check's words its reason.
 	defer resumeStarts.forget(hire.ID)
-	started, reason := waitForStart(
-		func() (bool, bool) {
-			if _, refused := resumeStarts.verdict(hire.ID); refused != "" {
-				return false, true
+	name, folder := calledHire(hire), projectFolder(hire)
+	heard := func() bool { passed, _ := resumeStarts.verdict(hire.ID); return passed && o.HeardFrom(hire) }
+	// A fire holds its hire in firing.ids from before it ends the session until it's done, and marks its row only after
+	// its git (hirefire.go): the row is read once no fire holds it, so a session a fire ended is never taken for a start
+	// that ended (R2's B1). A fire that refused leaves the row "starting", and this watch goes on.
+	stillStarting := func() bool {
+		for {
+			firing.Lock()
+			held := firing.ids[hire.ID]
+			firing.Unlock()
+			if !held {
+				break
 			}
-			if t := hireOwnTmux(hire, testPort, o.Tmux); t != nil {
-				return t.alive()
-			}
-			return false, false
-		},
-		func() bool { passed, _ := resumeStarts.verdict(hire.ID); return passed && o.HeardFrom(hire) }, o.Within, o.Every, o.Now, o.Pause)
+			o.Pause(o.Every)
+		}
+		now, found := hireByID(hire.ID)
+		return found && now.State == "starting"
+	}
+	started, reason, timedOut, kept := waitKeepingARunningStart(hire, testPort, o, heard, stillStarting, func() {
+		o.tell(folder, fmt.Sprintf("%s hasn't reported in %d seconds, but its window still runs: Smolcorp keeps it starting, "+
+			"and looks again.", name, int(o.Within.Seconds())))
+	})
 	if started {
-		setHire(hire.ID, "working", hire.Notes)
+		if setHire(hire.ID, "working", hire.Notes) && kept > 0 {
+			o.tell(folder, name+" reported, after it was kept starting.")
+		}
 		return
 	}
-	// Only a wait that ran out puts the check's words in its place below: a tmux session that ended says so
-	// (RT126GMRES-R1BR1 O4′).
-	timedOut := reason == fmt.Sprintf("no word from it in %d seconds", int(o.Within.Seconds()))
 	// Its ticket goes; a start the core refused (its ticket, its program, Smolcorp's own files) says why, and so does
-	// a resumed start its check refused.
-	if refused := deskStarts.forget(hire.ID); refused != "" {
+	// a resumed start its check refused. A desk its fire marked fired meanwhile is the fire's to clean up, not this
+	// watch's. One an edit marked gone (once its session ended) is cleaned up here, as before, but its row stays as the
+	// edit left it and the GM isn't told (R2's O1).
+	refused := deskStarts.forget(hire.ID)
+	edited := false
+	if !stillStarting() {
+		hiresWatched.Lock()
+		fired := hiresWatched.fired[hire.ID]
+		hiresWatched.Unlock()
+		// A row edited to working or idle is the owner's now, and left alone.
+		if now, found := hireByID(hire.ID); fired || !found || now.State != "fired" && now.State != "failed" {
+			return
+		}
+		edited = true
+	}
+	if refused != "" {
 		reason = strings.TrimSuffix(refused, ".")
 	}
 	if _, refused := resumeStarts.verdict(hire.ID); refused != "" {
@@ -610,7 +792,11 @@ func watchManagedHire(hire Hire, testPort int, o engineOptions) {
 		reason = words // heard from, but never a start that passed its check
 	}
 	cleanUpHire(hire, reason, hireOwnTmux(hire, testPort, o.Tmux), removeHireWorktree(o.Git, testPort, o.Worktrees),
-		func(id, why string) { setHire(id, "failed", firstRunes(why, longestNotes)) })
+		func(id, why string) {
+			if !edited && setHire(id, "failed", firstRunes(why, longestNotes)) {
+				o.tell(folder, name+": "+why)
+			}
+		})
 	// Its windows' records go too, as a fired hire's do (hirewindows.go).
 	forgetHireWindows(hire.ID, windowsOfHire(hire.ID))
 	// Its sandbox, and a sandboxed desk's socket folder once nothing answers there. One with a program still running
@@ -665,6 +851,9 @@ func (d *Deck) managedHireWith(roleID, folder, picked string, terminal hireOpene
 	}
 	if options.HeardFrom == nil {
 		options.HeardFrom = d.hireHeardFrom
+	}
+	if options.Tell == nil {
+		options.Tell = d.tellHire
 	}
 	// The window shown, by its terminal's record (a Mac's): kept for the hire once it's made.
 	window := ""

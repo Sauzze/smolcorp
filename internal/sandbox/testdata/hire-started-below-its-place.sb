@@ -686,6 +686,7 @@
 (deny file-write-create (require-all (subpath "/private/tmp/smolcorp-501") (vnode-type SYMLINK))) ; no links anywhere in the socket folder
 (deny file-write* file-link (subpath "/private/tmp/tmux-501")) ; tmux's own folder
 (deny file-read-data file-read-xattr file-write* file-link network-outbound (subpath "/private/tmp/claude-501")) ; Claude Code's shared temp folder, whole
+(deny file-read-data file-read-xattr file-write* file-link (regex "^/private/var/folders/x8/abcd1234/T/smolcorp-test-[^/]*(/.*)?$")) ; a test copy's folder in the user's temp folder
 (deny file-read-data file-read-xattr file-write* file-link network-outbound (subpath "/Users/ada/Library/Application Support/Smolcorp")) ; the support folder by its other name, whole
 (deny file-write* file-link (regex "^/Users/ada/Library/Application Support/AgentDeck/hires/h1/BRIEF[^/]*\\.md$")) ; its brief and its fence
 (deny file-write* file-link (regex "^/Users/ada/Library/Application Support/AgentDeck/hires/h1/settings\\.json$")) ; its brief and its fence
@@ -1524,6 +1525,14 @@
 (deny file-write-create (require-all (literal "/private/tmp/tmux-501") (vnode-type SYMLINK))) ; the folders above a denied place can't be moved or removed
 (deny file-write-unlink file-write-mode file-write-flags file-write-acl file-write-owner file-link (literal "/private/tmp/claude-501")) ; the folders above a denied place can't be moved or removed
 (deny file-write-create (require-all (literal "/private/tmp/claude-501") (vnode-type SYMLINK))) ; the folders above a denied place can't be moved or removed
+(deny file-write-unlink file-write-mode file-write-flags file-write-acl file-write-owner file-link (literal "/private/var/folders/x8/abcd1234/T")) ; the folders above a denied place can't be moved or removed
+(deny file-write-create (require-all (literal "/private/var/folders/x8/abcd1234/T") (vnode-type SYMLINK))) ; the folders above a denied place can't be moved or removed
+(deny file-write-unlink file-write-mode file-write-flags file-write-acl file-write-owner file-link (literal "/private/var/folders/x8/abcd1234")) ; the folders above a denied place can't be moved or removed
+(deny file-write-create (require-all (literal "/private/var/folders/x8/abcd1234") (vnode-type SYMLINK))) ; the folders above a denied place can't be moved or removed
+(deny file-write-unlink file-write-mode file-write-flags file-write-acl file-write-owner file-link (literal "/private/var/folders/x8")) ; the folders above a denied place can't be moved or removed
+(deny file-write-create (require-all (literal "/private/var/folders/x8") (vnode-type SYMLINK))) ; the folders above a denied place can't be moved or removed
+(deny file-write-unlink file-write-mode file-write-flags file-write-acl file-write-owner file-link (literal "/private/var/folders")) ; the folders above a denied place can't be moved or removed
+(deny file-write-create (require-all (literal "/private/var/folders") (vnode-type SYMLINK))) ; the folders above a denied place can't be moved or removed
 (deny file-write-unlink file-write-mode file-write-flags file-write-acl file-write-owner file-link (literal "/Users/ada/Library/Application Support/Smolcorp")) ; the folders above a denied place can't be moved or removed
 (deny file-write-create (require-all (literal "/Users/ada/Library/Application Support/Smolcorp") (vnode-type SYMLINK))) ; the folders above a denied place can't be moved or removed
 (deny file-write-unlink file-write-mode file-write-flags file-write-acl file-write-owner file-link (literal "/Users/ada/Library/Application Support/AgentDeck/hires/h1")) ; the folders above a denied place can't be moved or removed

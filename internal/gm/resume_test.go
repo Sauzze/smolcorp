@@ -101,7 +101,7 @@ func TestHireResumeStopsWaitingAtItsWaitOrAtTheOwnersNo(t *testing.T) {
 
 func TestHireResumesWaitIsBounded(t *testing.T) {
 	app, bodies := resumeApp(t, hired)
-	for _, args := range [][]string{{"--wait", "91", "--resume", "c1"}, {"--wait", "-1", "--resume", "c1"}, {"--wait", "5"}} {
+	for _, args := range [][]string{{"--wait", "91", "--resume", "c1"}, {"--wait", "-1", "--resume", "c1"}, {"--wait", "91"}} {
 		if code, _, errOut := runGM(app.env(t, withToken()), append([]string{"hire", "--role", "janitor"}, args...)...); code != exitUsage ||
 			!strings.Contains(errOut, "--wait") {
 			t.Errorf("%v: exit %d %q", args, code, errOut)

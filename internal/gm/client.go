@@ -64,6 +64,11 @@ const (
 	maxBody        = 16 << 20
 )
 
+// hireTimeout is a hire's own wait for its answer (FXGMHIRETIMEOUT): the app answers once the desk's start is under
+// way, after its checks, its worktree and its start ticket, whose git alone it gives up to 45 s (desktop's
+// gmHireDeadline). Five seconds told the GM a hire had failed while its desk was still starting. A var, for the tests.
+var hireTimeout = 60 * time.Second
+
 // The app's name.
 const appName = "Smolcorp"
 
@@ -302,6 +307,11 @@ func (c *Client) Get(path string, query url.Values, timeout time.Duration) ([]by
 
 // Post sends body (JSON, or nil) to path, with the setup header the gate asks of every POST.
 func (c *Client) Post(path string, query url.Values, body any) ([]byte, error) {
+	return c.postWithin(path, query, body, requestTimeout)
+}
+
+// postWithin is Post, waiting timeout for the answer.
+func (c *Client) postWithin(path string, query url.Values, body any, timeout time.Duration) ([]byte, error) {
 	var data []byte
 	if body != nil {
 		var err error
@@ -309,7 +319,7 @@ func (c *Client) Post(path string, query url.Values, body any) ([]byte, error) {
 			return nil, &Error{Code: exitApp, Msg: "can't encode the request: " + err.Error()}
 		}
 	}
-	return c.do(http.MethodPost, path, query, data, requestTimeout)
+	return c.do(http.MethodPost, path, query, data, timeout)
 }
 
 func (c *Client) do(method, path string, query url.Values, body []byte, timeout time.Duration) ([]byte, error) {
@@ -385,7 +395,7 @@ func (c *Client) transportError(err error) error {
 	var oe *net.OpError
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
-		return &Error{Code: exitApp, Msg: fmt.Sprintf("%s didn't answer in time at %s.", appName, c.BaseURL)}
+		return &Error{Code: exitApp, Cause: err, Msg: fmt.Sprintf("%s didn't answer in time at %s.", appName, c.BaseURL)}
 	case errors.Is(err, syscall.ECONNREFUSED):
 		return notRunning
 	// On Windows a refused connection is WSAECONNREFUSED, which Go doesn't

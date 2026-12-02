@@ -584,7 +584,15 @@ func TestHireRefusalIsPrinted(t *testing.T) {
 func TestDeskUsageErrors(t *testing.T) {
 	app := newFakeApp(t, serve(nil, 204))
 	env := app.env(t, withToken())
+	// A file brief could be read from: --text with --file is refused by the flags given, whatever their values
+	// (RTGUARDTEXT B1, a PowerShell array --text '','--file',P).
+	f := filepath.Join(t.TempDir(), "brief.md")
+	if err := os.WriteFile(f, []byte("a brief from a file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, args := range [][]string{
+		{"brief", "ada", "--text", "", "--file", f}, {"brief", "ada", "--file", f, "--text", ""},
+		{"brief", "ada", "--text", "a", "--file", ""}, {"brief", "ada", "--text=", "--file=" + f},
 		{"hire"}, {"hire", "--role", "r", "--floor", "6"}, {"hire", "--role", "r", "--task", "a", "--task-file", "b"},
 		{"hire", "--role", "r", "--task-file", "/nonexistent/task"}, {"hire", "--role", "r", "extra"},
 		{"hire", "--role", "r", "--task", strings.Repeat("x", 8001)},
@@ -768,6 +776,40 @@ func TestBriefSendsIdAndTextAsTheFixtureHasThem(t *testing.T) {
 	want["id"], want["text"] = m.ID, "also check the exporter"
 	if err := json.Unmarshal(got, &have); err != nil || !reflect.DeepEqual(want, have) {
 		t.Errorf("body = %s want %v", got, want)
+	}
+}
+
+// --file alone is a brief from the file: deciding by the flags given (RTGUARDTEXT B1) refuses it only beside --text
+// (RTGUARDTEXT N5's B1c).
+func TestBriefFromAFileSendsTheFilesText(t *testing.T) {
+	team := teamAnswer(t)
+	var got []byte
+	app := newFakeApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			w.Write(team)
+			return
+		}
+		got, _ = io.ReadAll(r.Body)
+		w.Write([]byte(`{"ok":true,"file":"/s/hires/x/BRIEF.md","mail":{"id":"brief-1","state":"delivered"}}`))
+	})
+	var tm TeamReply
+	json.Unmarshal(team, &tm)
+	m := tm.Team[0]
+	f := filepath.Join(t.TempDir(), "brief.md")
+	if err := os.WriteFile(f, []byte("also check the exporter\nand its tests\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runGM(app.env(t, withToken()), "brief", m.ID, "--file", f)
+	if code != 0 || !strings.Contains(out, "Added to") || errOut != "" {
+		t.Fatalf("exit %d %q %q", code, out, errOut)
+	}
+	r := app.reqs[len(app.reqs)-1]
+	if r.Method != "POST" || r.Path != "/setup/gm/brief" {
+		t.Errorf("request = %+v", r)
+	}
+	var have map[string]any
+	if err := json.Unmarshal(got, &have); err != nil || have["id"] != m.ID || have["text"] != "also check the exporter\nand its tests" {
+		t.Errorf("body = %s, want the file's text", got)
 	}
 }
 

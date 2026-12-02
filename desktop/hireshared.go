@@ -78,6 +78,9 @@ type engineRequest struct {
 	NoWorktree  bool
 	AccountName string
 	Profiles    []claudeProfile
+	// Answered is told the hire's row once its start is under way: its checks, its worktree and its start ticket done,
+	// its tmux not yet started. The GM route answers then (gmhire.go, FXGMHIRETIMEOUT). nil for none.
+	Answered func(Hire)
 	// Scope: the project a General Manager is held to (gmscope.go), kept in its registry row; "" for none.
 	Scope string
 	// ScopeRoles: the roles a GM held to a demo's project may hire, kept in its registry row; nil for any other.
@@ -209,13 +212,15 @@ func failHire(id, notes string) {
 }
 
 // setHire gives hire id a state and its notes, only while it is still
-// "starting": a hire the owner fired or changed meanwhile, or one that failed, is left as it is.
-func setHire(id, state, notes string) {
-	_ = updateRegistry(func(f *registryFile) {
+// "starting": a hire the owner fired or changed meanwhile, or one that failed, is left as it is. It says whether it
+// moved the row.
+func setHire(id, state, notes string) (moved bool) {
+	err := updateRegistry(func(f *registryFile) {
 		if i := slices.IndexFunc(f.hires, func(h Hire) bool { return h.ID == id && h.State == "starting" }); i >= 0 {
-			f.hires[i].State, f.hires[i].Notes = state, notes
+			f.hires[i].State, f.hires[i].Notes, moved = state, notes, true
 		}
 	})
+	return moved && err == nil
 }
 
 // hireHeardFrom is whether a Claude session has started in the hire's folder
@@ -235,18 +240,25 @@ func (d *Deck) hireHeardFrom(h Hire) bool {
 // Note is gmFolderLine for a hire placed in a General Manager's own folder (hiregmfolder.go), else "".
 type hiredPlace struct{ WorksIn, Branch, Note string }
 
+// hiredPlaceOf is where hire h works, as its row keeps it: also what the GM route answers of a hire whose start is
+// under way (FXGMHIRETIMEOUT).
+func hiredPlaceOf(h Hire) hiredPlace {
+	p := hiredPlace{WorksIn: h.storedStart()}
+	if placedInGMFolder(h.Notes) {
+		p.Note = gmFolderLine
+	}
+	if !h.Worktree.none() {
+		p.Branch = h.Branch
+	}
+	return p
+}
+
 // hiredInto is what the Mac's Deck.open keeps of a hire that started, with the lock held: the folder it
 // started in, first among setup's recent ones (Config.noteHire), and, for a hire in a worktree of its own,
 // its nickname on its desk, which the office names by that folder's name (Deck.nicknamed).
 func (d *Deck) hiredInto(h Hire) {
 	folder := h.storedStart() // its folder's name, for the recent folders and its desk: nothing is done there
-	d.lastPlace = hiredPlace{WorksIn: folder}
-	if placedInGMFolder(h.Notes) {
-		d.lastPlace.Note = gmFolderLine
-	}
-	if !h.Worktree.none() {
-		d.lastPlace.Branch = h.Branch
-	}
+	d.lastPlace = hiredPlaceOf(h)
 	d.config.noteHireFolder(folder)
 	if name := firstRunes(trimSwiftSpace(h.Nickname), nicknameLimit); !h.Worktree.none() && name != "" {
 		team := maps.Clone(d.config.Layout.Room.Team)
@@ -302,6 +314,11 @@ func beingBroughtBack(id string) bool {
 func beingFiredAlready(h Hire) string {
 	if firing.restarting[h.ID] {
 		return calledHire(h) + " is being restarted in its sandbox right now, so it wasn't fired: try again once that's done."
+	}
+	if firing.bringingBack[h.ID] && bringBackKept(h.ID) {
+		// Kept while its window runs, for up to hireStartKeptMost more (FXBRINGBACKWAIT R1 N3).
+		return calledHire(h) + " is being brought back right now, its start kept while its window runs, so it wasn't fired: " +
+			"try again in a few minutes (at most 10), or stop the bring back on Setup."
 	}
 	if firing.bringingBack[h.ID] {
 		return calledHire(h) + " is being brought back right now, so it wasn't fired: try again once that's done."
@@ -600,10 +617,30 @@ func removeLeftCanaries() {
 // A hire that hasn't started by then is left to the next start, which takes its script away.
 const hireStopWait = 5 * time.Second
 
+// bringBackQuit is why a bring back whose check hadn't passed was taken back at a clean stop (FXBRINGBACKWAIT R1 N2).
+const bringBackQuit = "Smolcorp quit before its first words were checked"
+
+// stopBringBacks has a clean stop take back every GM being brought back whose check hasn't passed: its check is
+// refused (resumeStarts.stop), so its watch takes it back (undoBringBack) at its next look, as for any refusal, well
+// within hireStopWait. A check that has passed is left alone. A bring back whose watch starts after this is refused
+// at its start (d.stopping).
+func (d *Deck) stopBringBacks() {
+	d.mu.Lock()
+	d.stopping = true
+	d.mu.Unlock()
+	firing.Lock()
+	ids := slices.Collect(maps.Keys(firing.bringingBack))
+	firing.Unlock()
+	for _, id := range ids {
+		resumeStarts.stop(id, bringBackQuit)
+	}
+}
+
 // waitForHires waits up to within for the hires the deck is still watching to finish (the
 // watchers clean up a hire that never started, scripts included): on a clean stop, so a hire
 // in the middle of cleaning isn't cut off. False when some were still going.
 func (d *Deck) waitForHires(within time.Duration) bool {
+	d.stopBringBacks()
 	done := make(chan struct{})
 	go func() {
 		d.watching.Wait()

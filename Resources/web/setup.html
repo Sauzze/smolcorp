@@ -875,6 +875,7 @@
       <div class="first-gm-go" id="gm-bring-back" hidden>
         <button class="btn primary" id="gm-bring-back-go">Bring back your General Manager, keeping its conversation</button>
         <span class="text">or fire it and hire another</span>
+        <button class="btn" id="gm-bring-back-stop" hidden>Stop it now</button>
       </div>
       <p class="said" id="gm-bring-back-said" role="status" hidden></p>
       <p class="said" id="first-gm-why" hidden></p>
@@ -2623,26 +2624,36 @@
     if (offer) $('gm-bring-back-go').textContent = `Bring back ${offer.name}, keeping its conversation`;
     $('gm-bring-back-go').setAttribute('aria-busy', String(!!b.running));
     $('gm-bring-back-go').setAttribute('aria-disabled', String(!!b.running || !!b.refused));
-    const said = b.running ? 'Bringing back your General Manager: its conversation goes on where it stopped.' : b.refused || b.said || '';
+    // While it runs, the core's words when it has any (a start kept while its window runs, FXBRINGBACKWAIT).
+    const said = b.running ? b.said || 'Bringing back your General Manager: its conversation goes on where it stopped.' : b.refused || b.said || '';
     $('gm-bring-back-said').hidden = !said;
     $('gm-bring-back-said').textContent = said;
+    // While its start is kept (the core's words while it runs), it can be stopped now (FXBRINGBACKWAIT R1).
+    $('gm-bring-back-stop').hidden = !b.running || !b.said;
   }
+  $('gm-bring-back-stop').onclick = async () => {
+    const res = await fetch('/setup/gm/bring-back?stop=1', { method: 'POST', headers: setupHeaders(true) }).catch(() => null);
+    if (res && !res.ok) gmBringBack = { ...gmBringBack, said: await res.text() };
+    renderGmBringBack();
+  };
   $('gm-bring-back-go').onclick = async () => {
     const b = gmBringBack;
     if (!b || !b.offer || b.running || b.refused) return;
-    gmBringBack = { ...b, running: true };
+    gmBringBack = { ...b, running: true, said: '' };
     renderGmBringBack();
     const res = await fetch(`/setup/gm/bring-back?id=${encodeURIComponent(b.offer.id)}`, { method: 'POST', headers: setupHeaders(true) }).catch(() => null);
     if (!res || !res.ok) {
       gmBringBack = { ...b, running: false, said: res ? await res.text() : "Can't reach Smolcorp on this computer." };
       return renderGmBringBack();
     }
-    // Started: its first words are checked, and the row says how that went, for up to a minute.
-    for (let i = 0; i < 30 && gmBringBack && gmBringBack.running; i++) {
+    // Started: its first words are checked, and the row says how that went, for as long as the core may keep its start
+    // waiting while its window runs (45 s, then up to 10 minutes more: hireStartKeptMost).
+    for (let i = 0; i < 330 && gmBringBack && gmBringBack.running; i++) {
       await new Promise((resolve) => setTimeout(resolve, 2000));
       await readGmBringBack();
     }
-    if (gmBringBack && !gmBringBack.offer && !gmBringBack.running && !gmBringBack.said) {
+    // Back only when the core says its check passed (back): never inferred from a row that says nothing.
+    if (gmBringBack && gmBringBack.back === true && !gmBringBack.running) {
       $('gm-bring-back-said').hidden = false;
       $('gm-bring-back-said').textContent = `${b.offer.name} is back at its desk, going on with its conversation.`;
     }

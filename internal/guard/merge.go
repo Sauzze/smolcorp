@@ -1086,15 +1086,15 @@ func mergePlace(groups []Group) (*Place, bool) {
 }
 
 // gitFolderRefusal is the merge group's refusal of a command (name and its words; "" for an output redirection's
-// target) that names a path in a git folder, or nil.
-func gitFolderRefusal(groups []Group, name string, words []string) *Refusal {
+// target) that names a path in a git folder, or nil. raw is words with their marks, for dataArgs (nil: none).
+func gitFolderRefusal(groups []Group, name string, words, raw []string) *Refusal {
 	p, on := mergePlace(groups)
 	if !on || name != "" && gitFolderReaders[name] && !(name == "less" && lessWrites(words[1:])) {
 		return nil
 	}
 	var data, code []bool // a git message's text names no path (dataArgs); an interpreter's code is no path glob (codeArgs)
 	if name != "" && name != "=" && len(words) > 1 {
-		data = append([]bool{false}, dataArgs(name, unmark(words[1:]))...)
+		data = append([]bool{false}, dataArgs(name, unmark(words[1:]), raw)...)
 		code = append([]bool{false}, codeArgs(name, unmark(words[1:]))...)
 	}
 	for i, w := range words {

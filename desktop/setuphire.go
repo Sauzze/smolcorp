@@ -68,6 +68,8 @@ type setupHire struct {
 	// the route for the owner's page alone (DSGMRESUME §2.1). Nothing but the engine carries it (hireWith).
 	Resume string
 	resume *resumeSource
+	// answered: the GM route's hireSpec.answered, for the engine (engineRequest.Answered); nil for any other.
+	answered func(Hire)
 }
 
 // apply puts what setup asked for into an engine hire's request. Its worktree
@@ -81,6 +83,7 @@ func (h *setupHire) apply(r *engineRequest, managerOn bool) {
 	r.Scope, r.ScopeRoles = h.Scope, h.ScopeRoles
 	r.Held = h.held
 	r.Resume = h.resume
+	r.Answered = h.answered
 	if h.Model != "" {
 		r.Role.Model = h.Model
 	}
