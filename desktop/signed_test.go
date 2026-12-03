@@ -571,6 +571,8 @@ var phoneRoutes = map[string]bool{
 	"/push": false, "/push/off": false,
 	// How many notes the GM proposed wait (FXMEMKEEP, memoryowner.go): the office's own window alone, a count, no text.
 	"/memory/waiting": false,
+	// The owner's board's Done and Open (OB1 R1, ownerboard.go): a card's id in the query, no body, no text.
+	"/owner/done": false, "/owner/open": false,
 }
 
 // phoneRouteCode is one route's code as this test reads it: its paths, its code, and whether only the window reaches it.

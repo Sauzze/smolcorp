@@ -261,15 +261,17 @@ func TestSayOpenAndHireAreRefusedInOneLineAndTouchNothing(t *testing.T) {
 
 // A hire's key in the environment is a polite refusal for status and desks, with no key read and no ask made. It is
 // not a fence (the variable can be emptied: the guard stands in the way of that), so what an emptied one does is only
-// what a person's does: ask, and wait for the owner's Allow with the code.
+// what a person's does: ask, and wait for the owner's Allow with the code. The refusal names what a hire can run, the
+// commands on NewSendClient: send, preview and owner propose, as the GM's commands' refusal does.
 func TestAHireIsRefusedStatusAndDesksPolitelyAndNoKeyIsReadForIt(t *testing.T) {
 	app := newFakeApp(t, (&standIn{}).handler(t))
 	env := personEnv(t, app, map[string]string{hireKeyEnv: "fake-hire-key-89"}, bothKeys())
 	read := false
 	env.ReadFile = func(string) ([]byte, error) { read = true; return nil, os.ErrNotExist }
+	const canRun = "A hire can only `smolcorp gm send`, `smolcorp gm preview` and `smolcorp gm owner propose`."
 	for _, args := range [][]string{{"status"}, {"desks"}} {
 		code, out, errOut := runPeopleCmd(env, args...)
-		if code != 1 || out != "" || !strings.Contains(errOut, "not for a hire") {
+		if code != 1 || out != "" || !strings.Contains(errOut, "not for a hire") || !strings.Contains(errOut, canRun) {
 			t.Errorf("%v: exit %d %q %q", args, code, out, errOut)
 		}
 	}

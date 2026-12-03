@@ -84,7 +84,7 @@ func TestTheAntColonyIsInEveryList(t *testing.T) {
 		t.Error("setup.html shelves the antcolony style nowhere: it belongs among the Places")
 	}
 	for _, id := range antColonyOutfits {
-		// Public ids: the team's own prefix, none of the private ones that scripts/check-public.sh refuses
+		// Public ids: the team's own prefix (scripts/check-public.sh refuses any word starting with a private pack's id)
 		if !strings.HasPrefix(id, "antcolony") {
 			t.Errorf("%s does not start with antcolony", id)
 		}

@@ -460,6 +460,25 @@
     // same setting (Settings' hires in the background, on a Mac)
     // postBytes: an image pasted or dropped in a bubble, kept by the computer until Send (talk/photo.js)
     ...(talkHere ? { talk: { get, post, flash, tick, openInTerminal: { shown: () => windowKey, open: (id) => openHireWindow(id) }, postBytes } } : {}),
+    // The owner board (1.26.4), on the pages its cards reach: the Mac's own window and a paired phone, never the screen
+    // saver. Done takes a card down at once, and the computer tells the GM: whether it went. The card's id goes in the
+    // signed address, with no body, as the phone table's routes read it.
+    ...(saver ? {} : {
+      async ownerDone(id) {
+        tick();
+        return ownerSaid(await post(OWNER_DONE, { id }));
+      },
+      // Open the page: in the computer's own window, the computer opens it with its browser opener, as a pull request
+      // (Windows' WebView2 would open window.open in a bare window of its own), and only the Mac's opens a file, its
+      // path checked again first (ownerPaths); anywhere else, a web page in a tab of its own.
+      async ownerOpen(id, page) {
+        tick();
+        if (ownWindow) return ownerSaid(await post(OWNER_OPEN, { id }));
+        if (/^https:\/\/\S+$/.test(page)) window.open(page, '_blank', 'noopener,noreferrer');
+        return true;
+      },
+      ownerPaths: bare,
+    }),
     select(id) {
       tick();
       selected = id;
@@ -1288,6 +1307,16 @@
     if (!selected) return;
     unscrolled = 0;
     send('/act', { session: selected, action: 'scroll', to: 'bottom' });
+  }
+
+  /** The owner board's two routes, each with a card's id in the address: Done, and Open the page in the computer's own window. */
+  const OWNER_DONE = '/owner/done', OWNER_OPEN = '/owner/open';
+  /** An owner board answer: whether it went, anything else said on the status line. */
+  async function ownerSaid(res) {
+    if (res && res.ok) return true;
+    if (res && res.status === 401) unpaired();
+    flash(!res ? "Can't reach your computer" : res.timedOut ? NO_ANSWER : (await res.text().catch(() => '')) || `failed (${res.status})`);
+    return false;
   }
 
   /**
@@ -2311,12 +2340,14 @@
       const does = !b ? 'presses a button' : b.text ? `types ${b.text}` : b.key ? `presses ${KEY_NAMES[b.key]}` : 'types nothing yet';
       return `${does}${name}`;
     }
+    // The role a hire is for, after "a" or "an" by its first letter: "hires an API checker".
+    const hired = params.role ? (roles.find((r) => r.id === params.role) || { name: 'role' }).name : '';
     const words = {
       accept: 'accepts', reject: 'rejects', esc: 'interrupts', send: 'presses Return',
       clear: 'starts a fresh conversation', up: 'moves up', down: 'moves down',
       mic: params.phase === 'down' ? 'starts listening' : 'stops listening',
       effort: `sets effort to ${params.level}`, scroll: 'scrolls',
-      fire: 'fires', hire: params.role ? `hires a ${(roles.find((r) => r.id === params.role) || { name: 'role' }).name}` : 'hires a new agent', swap: 'swaps two desks', style: 'changes the office\'s style',
+      fire: 'fires', hire: params.role ? `hires ${/^[aeiou]/i.test(hired) ? 'an' : 'a'} ${hired}` : 'hires a new agent', swap: 'swaps two desks', style: 'changes the office\'s style',
       seen: 'marks its news seen',
       cleanup: `turns dictation's clean-up ${String(params.on) === '1' ? 'on' : 'off'}`,
       music: params.do === 'volume' ? `sets the volume to ${params.level}`

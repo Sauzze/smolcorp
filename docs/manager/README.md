@@ -38,6 +38,7 @@ On a Mac with the sandbox on, the GM keeps its plans in a folder of its own insi
 - Ask Smolcorp to watch a file, a time, or a hire going idle, and be told when it happens.
 - Tile the team's windows on a screen (on the Mac).
 - Keep notes on each employee.
+- Pin what waits on you to [your board](#the-owners-board), and take it down once it's done.
 
 ## What the GM can't do
 
@@ -75,6 +76,33 @@ Detach with your tmux prefix, then `d` (Ctrl-b d unless you changed it): the GM 
 ## The phone's waiting list
 
 Everything that waits for your answer shows on your phone: a hire's question or permission prompt. The list is read-only: you answer in the hire's own window, never through the GM. When a hire writes `NEEDS-REVIEW:`, your phone gets a "Ready for review" card and a notice. Messages sent to a hire that is at a question, a menu, a half-typed draft or at work are not typed in; they wait, and the GM sees in its outbox any that were given up on.
+
+## The owner's board
+
+The board on the office's ground floor is what waits on you ([Your board](../office.md#your-board-waiting-on-you)). The GM keeps it, with `smolcorp gm owner` or the MCP tools of the same names:
+
+| Command | MCP tool | Does |
+|---|---|---|
+| `smolcorp gm owner list [--json]` | `owner_list` | The cards, oldest first, and the employees' proposals waiting. |
+| `smolcorp gm owner add --kind K --project P --title T [--detail D] [--page P]` | `owner_add` | Puts a card up. |
+| `smolcorp gm owner add --proposal ID` | `owner_add` with `proposal` | Puts an employee's proposal up as it is. |
+| `smolcorp gm owner done <id>` | `owner_done` | Takes a card down. |
+| `smolcorp gm owner decline <id> [--reason R]` | `owner_decline` | Turns a proposal down; the reason (200 characters at most) goes to the employee as mail. |
+
+**A card holds** its kind, its project, its title, a detail if it needs one and a page if there is one. Smolcorp adds its id, when it went up (`since`) and who it's from: the GM, or the employee whose proposal the GM took.
+
+- **Kind:** `sign`, `look`, `decide`, `install`, `run`, `write`, `sign-in`, `tidy` or `other`.
+- **Words:** the project is 1 to 40 characters, the title 1 to 120, the detail up to 600, counted in characters and trimmed at both ends. A line break is taken in the detail alone. No control characters, no invisible marks (no soft hyphens, no joined emoji) and no line separators. Text is shown as text: never markup, never a web page's code.
+- **Page:** an `https://` address (500 characters at most), or a file in your home folder ending in `.md`, `.txt`, `.pdf`, `.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`. An address can't name this computer or your local network: no `localhost`, no `.local`, `.lan`, `.internal` or `home.arpa` name, no name without a dot, and no loopback, private or link-local address. Its host is plain ASCII: an international name goes in its `xn--` form. Names are checked as they're written and never looked up. A file is checked again when you open it.
+- **At most 50 cards** on the board, and **50 proposals** waiting, 10 of them from one employee at most. Past that, an add or a proposal is refused with a sentence saying so: nothing is dropped.
+
+**Employees only propose.** An employee asks with `smolcorp gm owner propose` (same flags as `add`; it has no MCP tool), and the GM's inbox hears `owner-proposal`, with the proposal whole. The GM puts it up as it is (`owner add --proposal`) or turns it down (`owner decline`). To write its own card instead, the GM adds that card, then turns the proposal down, so it stops waiting. A proposal crosses the sandbox only where mail does. From a terminal, write a card's words with straight quotes and plain dashes, in an `owner add` as in an `owner propose`: Smolcorp's guard reads them as a command's words, and refuses any sign outside plain ASCII there (curly quotes, « », long dashes, ellipses, no-break spaces) and any letter of another alphabet, as a command not written plainly. Accented Latin letters such as é are fine.
+
+**When you tap Done,** the card goes at once, and the GM's inbox hears `owner-done` with its id and title. The GM hears nothing of its own adds and dones.
+
+- The GM's list holds the board's own cards. Cards from a list file you add in Setup show in the office beside them, but the GM never sees them and can't mark them done.
+- A GM held to one project reads the board, but can't change it.
+- A card isn't memory and isn't a brief. Smolcorp never turns one into memory or puts it in a hire's brief, and the GM shouldn't either.
 
 ## More
 

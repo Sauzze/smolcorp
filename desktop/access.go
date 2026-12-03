@@ -611,6 +611,13 @@ func (p *Phones) orEmpty() []PairedPhone {
 	return p.All
 }
 
+// The Mac's screen saver pairs as a phone: the program it asks with, and the name it's paired under. The owner's
+// board never reaches it (ownerboard.go).
+const (
+	screenSaverAgent = "SauzzeDeckScreenSaver"
+	screenSaverName  = "Screen saver"
+)
+
 // phoneName is what the setup page calls a phone. The User-Agent is all
 // there is to go on, and a broad name is all it can honestly give.
 func phoneName(userAgent string) string {
@@ -620,8 +627,8 @@ func phoneName(userAgent string) string {
 	case strings.Contains(userAgent, "AgentOffice"), strings.Contains(userAgent, "Agent%20Office"):
 		return "Agent Office"
 	// So does the Mac's screen saver, from its Options (ScreenSaver/Pairing.swift).
-	case strings.Contains(userAgent, "SauzzeDeckScreenSaver"):
-		return "Screen saver"
+	case strings.Contains(userAgent, screenSaverAgent):
+		return screenSaverName
 	case strings.Contains(userAgent, "iPhone"):
 		return "iPhone"
 	case strings.Contains(userAgent, "iPad"):

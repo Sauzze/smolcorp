@@ -13,8 +13,8 @@ import (
 // The release this tree is, and its Mac app's build number. A release's bump changes both, with every string
 // TestReleaseVersionStringsNameThisRelease reads, and moves the release before it into releaseBuildsGivenOut.
 const (
-	thisRelease      = "1.26.3"
-	thisReleaseBuild = 48
+	thisRelease      = "1.26.4"
+	thisReleaseBuild = 49
 )
 
 // releaseBuildsGivenOut: Mac builds that went out already, each with the version it says. Smolcorp has no update check
@@ -29,7 +29,7 @@ const (
 var releaseBuildsGivenOut = []struct {
 	version string
 	build   int
-}{{"1.26.0", 41}, {"1.26.1", 43}, {"1.26.1", 44}, {"1.26.2", 45}, {"1.26.2", 47}}
+}{{"1.26.0", 41}, {"1.26.1", 43}, {"1.26.1", 44}, {"1.26.2", 45}, {"1.26.2", 47}, {"1.26.3", 48}}
 
 // FXVERSION1262: every string that states the release's version says thisRelease in the tree that gets signed, so what
 // is signed is what ships, with nothing changed at publish time: the Mac app's short version and build number

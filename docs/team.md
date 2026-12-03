@@ -16,7 +16,8 @@ company of dozens of agents.
 **Hire by role.** Hold any free desk, and pick who to hire:
 a **Reviewer**, a **Tester**, a **Bug hunter**, a **Docs writer**, a
 **Refactorer**, a **Writer** for your captions, newsletters or a course's
-texts, seventeen more from an Art Director to a Mini Manager, or any role
+texts, seventeen more from an Art Director to a Mini Manager, twelve from
+the brief library (a Fixer, a Test writer, a Planner and the rest), or any role
 of your own, as many as you like. Each role has its own instructions, agent, model and
 effort, and comes in wearing its badge, like the Reviewer's glasses and red pen,
 and many dress for the job. A role never guesses what to work on: its first
@@ -187,7 +188,9 @@ Add `--json` to get the answers as Smolcorp serves them, and `smolcorp status
   Settings and limited to what you tick. Until then they answer in one line and
   do nothing: type to a desk, bring its terminal forward and hire from the
   office, and hire from setup too.
-- **A hire can't use them.** A hire can only `smolcorp gm send`.
+- **A hire can't use them.** A hire can only `smolcorp gm send`, and
+  `smolcorp gm owner propose` to ask the General Manager for a card on
+  [your board](office.md#your-board-waiting-on-you).
 
 ## The fence, and who gets it
 

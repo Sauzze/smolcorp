@@ -102,6 +102,9 @@ var everyPhoneRoute = [][2]string{
 	// How many notes the GM proposed wait for the owner, for the office window's badge (memoryowner.go, FXMEMKEEP),
 	// and its wrong method.
 	{"GET", "/memory/waiting"}, {"POST", "/memory/waiting"},
+	// The owner's board's Done, the office's window and every paired device, and its Open, the window alone
+	// (ownerboard.go, OB1 R1), and their wrong methods.
+	{"POST", "/owner/done"}, {"POST", "/owner/open"}, {"GET", "/owner/done"}, {"GET", "/owner/open"},
 }
 
 // probeRoute asks one route as one caller, through the whole router, and says the status and the text.
@@ -312,6 +315,11 @@ func dumpPhoneRoutes(t *testing.T) string {
 // /t3code, takeover and handback), every phone column and window-device-proxied don't move.
 // Stacked with FXMEMKEEP (FXSTACKG), GET /memory/waiting is the window's 13th route of that class and moves with them:
 // window-device gets its count, 200, as at GET /talk/asking. Its POST, not a route, doesn't move.
+// OB1 R1 adds four lines at the end, and moves no cell: POST /owner/done, the owner's board's Done, lets in every
+// caller that reaches the table (accessOffice: the window and every paired device; 404 here, no card has that id),
+// so it answers as POST /memory/waiting's line does; POST /owner/open, the window alone, answers as POST /desk/pr/open;
+// their GETs, which aren't routes, answer as POST /memory/waiting. The screen saver, no caller here, is refused by
+// /owner/done itself (ownerboard_test.go).
 func TestEveryRouteKeepsItsAccessThroughTheMove(t *testing.T) {
 	// Each row's class, as it is with the features this version leaves off turned on (dormant.go): off, they're
 	// unknown to everyone (dormant_test.go).
@@ -334,6 +342,8 @@ var classLetsIn = map[access][]string{
 	accessPhoneSecure: {"phone-wireguard", "phone-serve-mac", "phone-serve-linux", "phone-serve-windows"},
 	accessOwnerTap:    {"phone-wireguard", "phone-serve-mac", "phone-serve-linux", "phone-serve-windows"},
 	accessPeer:        nil,
+	// Every caller that reaches the table (the screen saver, which none of these is, is refused by its route itself).
+	accessOffice: {"phone-wifi", "phone-wireguard", "phone-serve-mac", "phone-serve-linux", "phone-serve-windows", "spoof-proto-wifi", "phone-here", "window", "window-device"},
 }
 
 // reachTheTable are the callers the router's own checks let reach the table: the rest are refused before it.
@@ -350,9 +360,10 @@ func TestEachRowLetsInItsClassOnly(t *testing.T) {
 	// the dictation service (FD1) POST /talk/listen, and the pull request badge's click POST /desk/pr/open (R2);
 	// floors from other Macs, GET /peer/hello (M1); FS2 adds GET /grants and POST /grants/answer; the TV's preview
 	// GET and POST /desk/preview (V1); PH1 POST /photo and POST /talk/photo; PUSH1 GET and POST /push, POST /push/off;
-	// another Mac's feed, GET /peer/events (FL1); OLD-TAP1 POST /grants/setup; FXMEMKEEP GET /memory/waiting.
-	if len(phoneRouteTable) != 27 {
-		t.Errorf("%d rows; want 27", len(phoneRouteTable))
+	// another Mac's feed, GET /peer/events (FL1); OLD-TAP1 POST /grants/setup; FXMEMKEEP GET /memory/waiting; OB1 R1
+	// POST /owner/done and POST /owner/open.
+	if len(phoneRouteTable) != 29 {
+		t.Errorf("%d rows; want 29", len(phoneRouteTable))
 	}
 	for key, row := range phoneRouteTable {
 		if !slices.ContainsFunc(everyPhoneRoute, func(route [2]string) bool {
@@ -607,6 +618,10 @@ POST /grants/setup: 401 403 400 400 403 400 403 403 400 403 403 403 403 403 403 
 GET /grants/setup: 401 404 404 404 403 404 403 403 404 403 403 404 403 403 403 404 404 403 401 404 403; let in: phone-wifi, phone-wireguard, phone-serve-mac, phone-serve-linux, phone-serve-windows, spoof-proto-wifi, phone-here, window, window-device
 GET /memory/waiting: 401 403 403 403 403 403 403 403 403 403 403 403 403 403 403 403 200 403 401 200 403; let in: window, window-device
 POST /memory/waiting: 401 404 404 404 403 404 403 403 404 403 403 404 403 403 403 404 404 403 401 404 403; let in: phone-wifi, phone-wireguard, phone-serve-mac, phone-serve-linux, phone-serve-windows, spoof-proto-wifi, phone-here, window, window-device
+POST /owner/done: 401 404 404 404 403 404 403 403 404 403 403 404 403 403 403 404 404 403 401 404 403; let in: phone-wifi, phone-wireguard, phone-serve-mac, phone-serve-linux, phone-serve-windows, spoof-proto-wifi, phone-here, window, window-device
+POST /owner/open: 401 403 403 403 403 403 403 403 403 403 403 403 403 403 403 403 404 403 401 404 403; let in: window, window-device
+GET /owner/done: 401 404 404 404 403 404 403 403 404 403 403 404 403 403 403 404 404 403 401 404 403; let in: phone-wifi, phone-wireguard, phone-serve-mac, phone-serve-linux, phone-serve-windows, spoof-proto-wifi, phone-here, window, window-device
+GET /owner/open: 401 404 404 404 403 404 403 403 404 403 403 404 403 403 403 404 404 403 401 404 403; let in: phone-wifi, phone-wireguard, phone-serve-mac, phone-serve-linux, phone-serve-windows, spoof-proto-wifi, phone-here, window, window-device
 `
 
 // MARK: The switch's route set (FR1's review, N1)

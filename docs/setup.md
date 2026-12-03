@@ -54,6 +54,14 @@ What Smolcorp sends and never sends, how it keeps strangers out, and using setup
 - **The office says what your agents are doing in a few words.** They're made
   from a file's name, a web page's site or the description the agent gave a
   step, never from a command or a file's path.
+- **Your board's cards reach only you.** What your General Manager pins on
+  [your board](office.md#your-board-waiting-on-you) goes to the office on this
+  computer and your paired phones, never to the screen saver, a tool or an
+  employee. A card is shown as plain text. Its web page can't name this
+  computer or your local network (an address is checked as it's written, never
+  looked up), and its file opens as a read-only copy. A list file you add in
+  Setup is only ever read: your Done on one of its cards adds a line to a
+  `.done.jsonl` file beside it.
 - **Smolcorp listens on port 7710 on your network,** so your phone can
   reach it. Without a key, all another device gets is the pairing page. Its
   pages can't be shown inside other websites, and it turns away connections

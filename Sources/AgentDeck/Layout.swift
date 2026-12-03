@@ -259,7 +259,7 @@ struct Room: Codable, Equatable {
         // Each floor's own, by a number there is; one that isn't an arrangement at all is left out
         let floors = ((try? c?.decodeIfPresent([String: LooseFloorPlan].self, forKey: .floorPlans)) ?? nil) ?? [:]
         floorPlans = floors.reduce(into: [:]) { kept, floor in
-            if Room.floorPlanKeys.contains(floor.key), let plan = floor.value.plan { kept[floor.key] = plan }
+            if Room.floorPlanKeys.contains(floor.key), let plan = floor.value.plan { kept[floor.key] = plan.withoutOwnerBoard }
         }
     }
 
@@ -388,7 +388,10 @@ struct Plan: Codable, Equatable {
             let c = try? decoder.container(keyedBy: CodingKeys.self)
             func pieces(_ key: CodingKeys) -> [HungPiece]? {
                 guard let given = (try? c?.decodeIfPresent([LooseHung].self, forKey: key)) ?? nil else { return nil }
-                return Array(given.compactMap(\.piece).prefix(Plan.hungMost))
+                let pieces = given.compactMap(\.piece)
+                // The owner board's place, the first given, besides the wall's hungMost pieces
+                return Array(pieces.filter { $0.kind != Plan.ownerBoard }.prefix(Plan.hungMost))
+                    + pieces.filter { $0.kind == Plan.ownerBoard }.prefix(1)
             }
             wide = pieces(.wide)
             tall = pieces(.tall)
@@ -402,6 +405,18 @@ struct Plan: Codable, Equatable {
 
     /// The most pieces the back wall holds, in each shape.
     static let hungMost = 12
+    /// The owner board's place on the ground floor's wall, as Arrange put it (1.26.4): kept once in each shape,
+    /// besides the wall's pieces, and never on a floor upstairs. It isn't one of the wall's choices, so no wall gets
+    /// it from a choice, and an app before 1.26.4 leaves it out.
+    static let ownerBoard = "ownerboard"
+
+    /// The arrangement with no owner board on its wall: a floor upstairs, which never has one.
+    var withoutOwnerBoard: Plan {
+        var plan = self
+        plan.hung.wide = hung.wide?.filter { $0.kind != Plan.ownerBoard }
+        plan.hung.tall = hung.tall?.filter { $0.kind != Plan.ownerBoard }
+        return plan
+    }
     /// How far along the wall a piece can be, in the room's pixels: the back
     /// wall, and held upright, the lounge's own wall after it, 224 on.
     static let wallLength = 448
@@ -513,7 +528,8 @@ struct Plan: Codable, Equatable {
         private enum Keys: String, CodingKey { case kind, x }
         init(from decoder: Decoder) throws {
             guard let c = try? decoder.container(keyedBy: Keys.self),
-                  let kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? nil, Room.wallChoices.contains(kind), kind != "bare" else {
+                  let kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? nil,
+                  Room.wallChoices.contains(kind) || kind == Plan.ownerBoard, kind != "bare" else {
                 piece = nil
                 return
             }

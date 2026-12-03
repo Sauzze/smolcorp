@@ -225,6 +225,11 @@ func (d *Deck) decideRoute(a actor, r routeAsk) verdict {
 	if isMemoryRoute(r.path) && (a.kind() == "mcp" || a.kind() == "night") {
 		return refuse(http.StatusForbidden, memoryRouteRefusal)
 	}
+	// The owner's board is the GM's own to keep (ownerboard.go): an MCP key or a night job, held as the GM elsewhere,
+	// can't read it or write on it.
+	if isOwnerBoardRoute(r.path) && (a.kind() == "mcp" || a.kind() == "night") {
+		return refuse(http.StatusForbidden, ownerBoardRouteRefusal)
+	}
 	// A new project folder is the GM's own ask (gmproject.go): an MCP key or a night job, held as the GM elsewhere,
 	// makes none.
 	if r.path == gmProjectPath && (a.kind() == "mcp" || a.kind() == "night") {

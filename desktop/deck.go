@@ -203,6 +203,10 @@ type Deck struct {
 	owner ownerWords
 	// The GM's memory, a sealed record held from the start (memory.go): its own lock, taken with or without mu.
 	memory *gmMemory
+	// The owner's board, kept in the support folder (ownerboard.go): its own lock, taken with or without mu.
+	ownerBoard *ownerBoard
+	// The list file the board also shows, read-only (ownerfile.go): its own lock, taken with or without mu.
+	ownerList *ownerFileList
 	// A look in the bots' mailboxes is out (see botmailbox.go).
 	looking sync.Mutex
 	// What the GM asked the app to watch, kept in the support folder (see watchers.go).
@@ -323,6 +327,8 @@ func NewDeck() *Deck {
 	// Floors from other Macs: those paired here, from the support folder; those joined, in the secret store.
 	d.macPeers = loadMacPeers(macPeersFile())
 	d.memory = loadMemory(filepath.Join(supportDir, memoryFolder))
+	d.ownerBoard = loadOwnerBoard(filepath.Join(support, ownerBoardFile))
+	d.ownerList = newOwnerFileList(d.config.OwnerListFile) // first read by the rounds below, never on the start's path
 	// The night shift's jobs, a sealed record: read before the start's records settle, so a file whose seal didn't
 	// fit rotates them (nightshift.go). Its scheduler starts at the end, with the deck's rounds.
 	d.night = newNightShift(filepath.Join(support, nightFileName), nil)
@@ -395,6 +401,15 @@ func NewDeck() *Deck {
 		d.hold.key = newHoldKey()
 	}
 	d.rounds.every(holdLookEvery, func() { d.hold.look(time.Now()) })
+	// The owner's board's list file, looked at now and every 5 s, off the start's path, and the snapshot sent again when
+	// its cards change (ownerfile.go).
+	lookAtTheList := func() {
+		if d.ownerList.look(time.Now()) {
+			d.Refresh()
+		}
+	}
+	d.rounds.run(lookAtTheList)
+	d.rounds.every(ownerListEvery, lookAtTheList)
 	// The mail pump, after d.cloud is set; the watchers' stop ends it too, and the deck's rounds.
 	stopWatching := d.stopWatchers
 	stopMail, mailEnded := d.startMailPump()
@@ -785,8 +800,16 @@ func (d *Deck) changed() {
 	d.photoDesksMoved()
 	d.keepT3Seats()
 	state := d.snapshot()
+	var page []byte // with the owner's board, for the page's column alone (ownerboard.go)
 	for stream := range d.streams {
-		stream.send(state)
+		if stream.ownerBoard && page == nil {
+			page = d.withOwnerBoard(state)
+		}
+		if stream.ownerBoard {
+			stream.send(page)
+		} else {
+			stream.send(state)
+		}
 	}
 	d.sendPeers(state)
 	go d.OnChange()
@@ -1355,12 +1378,20 @@ func millisOrNull(at float64) any {
 
 // MARK: Phones
 
-func (d *Deck) attach(phone string) *eventStream {
+func (d *Deck) attach(phone string) *eventStream { return d.attachAs(phone, "") }
+
+// attachAs is attach for a stream asked with userAgent: the page's column's has the owner's board (readsOwnerBoard).
+func (d *Deck) attachAs(phone, userAgent string) *eventStream {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	stream := newEventStream()
+	stream.ownerBoard = d.readsOwnerBoard(phone, userAgent)
 	d.streams[stream] = phone
-	stream.send(d.snapshot())
+	state := d.snapshot()
+	if stream.ownerBoard {
+		state = d.withOwnerBoard(state)
+	}
+	stream.send(state)
 	return stream
 }
 

@@ -40,6 +40,9 @@ terminal. Free and open source (MIT).
    hunter, a Writer, or roles of your own), briefs each one, checks their
    proof, and has each change reviewed by a second agent.
 4. **Approve what ships.** Pushes, merges, releases and deploys wait for you.
+   The General Manager pins whatever waits on you to
+   [your board](docs/office.md#your-board-waiting-on-you), on the office's
+   ground floor.
 
 To watch all of this on a sample project first, in a folder of its own, run `smolcorp demo`: Smolcorp's Settings window opens at the demo for the one click that hires its General Manager ([The demo](docs/demo.md)). It's made for a Mac: on Windows with the WebView2 Runtime it runs too, but hiring from its page hasn't been tried there yet, and on Linux it says why it can't and stops.
 
@@ -99,7 +102,8 @@ install, building it yourself, and what each setup step does are in
 
 ## More
 
-- [The office](docs/office.md): floors, styles, outfits, arranging the room
+- [The office](docs/office.md): floors, styles, outfits, arranging the room,
+  your board
 - [Your team](docs/team.md): every role, hiring by hand, the General
   Manager's commands, the fence, T3 Code, the agents and terminals it works
   with

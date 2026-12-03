@@ -13,7 +13,8 @@ import (
 )
 
 // The Writer writes texts that aren't code (captions, a newsletter, a course's
-// texts) for the owner, in the owner's language and tone. It ships last, on
+// texts) for the owner, in the owner's language and tone. It ships last before
+// the library's roles of 1.26.4 (libraryRoles12), on
 // Claude Code (the agent Smolcorp fences), Sonnet at medium effort, wearing a
 // badge and an outfit the office already draws, never the Docs writer's quill.
 // It keeps the owner's style notes in its folder, waits for an OK on a first
@@ -21,8 +22,8 @@ import (
 // nothing itself. Its brief is the library's writer, whose questions are its own.
 func TestTheWriterShipsLastAndIsFenced(t *testing.T) {
 	i := slices.IndexFunc(shippedRoles, func(r Role) bool { return r.ID == "writer" })
-	if i != len(shippedRoles)-1 {
-		t.Fatalf("the Writer is shipped at %d of %d, want last", i, len(shippedRoles))
+	if i != len(shippedRoles)-len(libraryRoles12)-1 {
+		t.Fatalf("the Writer is shipped at %d of %d, want last before the library's %d", i, len(shippedRoles), len(libraryRoles12))
 	}
 	role := shippedRoles[i]
 	if role.Name != "Writer" || role.Agent != "claude" || role.Model != "sonnet" || role.Effort != "medium" || len(role.Questions) != 3 {
@@ -68,16 +69,18 @@ func TestTheWriterShipsLastAndIsFenced(t *testing.T) {
 			t.Errorf("the Writer's brief doesn't say %q", rule)
 		}
 	}
-	// A config from 1.26.0, before the Writer, is given it once, at the end; one you then delete isn't given back.
+	// A config from 1.26.0, before the Writer, is given it once, at the end (then the library's roles that came after
+	// it); one you then delete isn't given back.
 	isolate(t)
-	writeFile(t, configFile, `{"roles": [{"id": "tester", "name": "Tester"}], "rolesOffered": `+mustJSON(t, shippedRoleIDs()[:len(shippedRoleIDs())-1])+`}`)
+	writeFile(t, configFile, `{"roles": [{"id": "tester", "name": "Tester"}], "rolesOffered": `+mustJSON(t, shippedRoleIDs()[:i])+`}`)
 	config := loadConfig()
-	if len(config.Roles) != 2 || !config.Roles[1].sameAs(role) || !slices.Contains(config.RolesOffered, "writer") {
-		t.Fatalf("a config from 1.26.0 loads %+v, offered %v: want its tester and then the Writer", config.Roles, config.RolesOffered)
+	if len(config.Roles) != 2+len(libraryRoles12) || !config.Roles[1].sameAs(role) || !slices.Contains(config.RolesOffered, "writer") ||
+		!slices.Equal(roleIDs(config.Roles[2:]), libraryRoles12) {
+		t.Fatalf("a config from 1.26.0 loads %+v, offered %v: want its tester, the Writer, then the library's roles", config.Roles, config.RolesOffered)
 	}
-	config.Roles = config.Roles[:1]
+	config.Roles = slices.Delete(config.Roles, 1, 2)
 	config.save()
-	if roles := loadConfig().Roles; len(roles) != 1 || roles[0].ID != "tester" {
+	if roles := loadConfig().Roles; len(roles) != 1+len(libraryRoles12) || roles[0].ID != "tester" || roles[1].ID != libraryRoles12[0] {
 		t.Errorf("after deleting the Writer, roles load as %+v", roles)
 	}
 }
@@ -144,8 +147,8 @@ func TestSetupAndTheOfficeShowTheWriter(t *testing.T) {
 	}
 	writer := shippedRoles[i]
 	for name, roles := range map[string][]Role{"roles": state.Roles.Roles, "shipped": state.Roles.Shipped} {
-		if len(roles) == 0 || roles[len(roles)-1].ID != "writer" || !roles[len(roles)-1].sameAs(writer) {
-			t.Errorf("setup's %s don't end on the Writer: %d of them", name, len(roles))
+		if at := len(roles) - len(libraryRoles12) - 1; at < 0 || roles[at].ID != "writer" || !roles[at].sameAs(writer) {
+			t.Errorf("setup's %s don't end on the Writer before the library's roles: %d of them", name, len(roles))
 		}
 	}
 	if !slices.Contains(state.Roles.Badges, writer.Badge) {
@@ -183,7 +186,7 @@ func TestSetupAndTheOfficeShowTheWriter(t *testing.T) {
 }
 
 // The contract's POST /setup/roles sends the roles as they come with the app,
-// so its body is the shipped roles, whole and in order, the Writer last.
+// so its body is the shipped roles, whole and in order, the library's twelve last.
 func TestTheContractSendsTheShippedRolesWhole(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "Tests", "fixtures", "contract", "setup.json"))
 	if err != nil {

@@ -19,8 +19,8 @@ struct Brief: Codable, Equatable {
     static func library(_ id: String) -> Brief { Brief(kind: .library, id: id) }
     static func text(_ text: String) -> Brief { Brief(kind: .text, text: text) }
 
-    /// The briefs that come with the app, in the order setup lists them: the
-    /// shipped roles' own, by their ids, then those for roles of your own.
+    /// The briefs that come with the app, in the order setup lists them: since
+    /// 1.26.4 each is a shipped role's own, by its id.
     static let libraryIDs = ["reviewer", "tester", "bughunter", "docs", "refactorer", "artdirector", "lawyer", "therapist", "plumber",
                              "gm", "janitor", "firefighter", "pilot", "postman", "accountant", "marketer", "chef", "thinker",
                              "builder", "designer", "minimanager", "writer", "security-auditor", "perf-auditor", "pixel-artist", "planner", "fixer", "study",

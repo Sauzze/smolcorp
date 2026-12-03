@@ -51,6 +51,7 @@ var routeTable = []routeRow{
 	{"POST", "/setup/gm/memory/drop", []string{"page"}},
 	{"POST", "/setup/gm/memory/forget", []string{"page"}},
 	{"*", "/setup/gm/memory/*", []string{"page"}},
+	{"*", "/setup/gm/owner/*", []string{"page"}},
 	{"*", "/setup/gm/*", []string{"gm", "page"}},
 	{"POST", "/setup/hire", []string{"gm", "page"}},
 	{"POST", "/setup/hire/gm", []string{"gm", "page"}},
@@ -185,6 +186,19 @@ var goOnlyRoutes = []routeRow{
 	// the GM's token, a tool's key or a hire's, though /setup/gm/* would let the GM in (RT126GMRESUMED N7).
 	{"GET", "/setup/gm/adopt", []string{"page"}},
 	{"POST", "/setup/gm/adopt", []string{"page"}},
+	// The owner's board (ownerboard.go, OB1): the GM and the page read it; the GM alone puts a card up and turns a
+	// proposal down, never the page; the GM or the page takes a card down; a hire alone proposes, by its own key; the
+	// page alone opens a card's file. Every other path under /setup/gm/owner/ is the page's (the catch-all above).
+	{"GET", "/setup/gm/owner", []string{"gm", "page"}},
+	{"POST", "/setup/gm/owner/add", []string{"gm"}},
+	{"POST", "/setup/gm/owner/done", []string{"gm", "page"}},
+	{"POST", "/setup/gm/owner/decline", []string{"gm"}},
+	{"POST", "/setup/gm/owner/propose", []string{"hire"}},
+	{"POST", "/setup/gm/owner/open", []string{"page"}},
+	// The list file the owner's board also shows (ownerfile.go, OB3): the setting is the page's alone, never the GM's,
+	// a hire's or a tool's.
+	{"GET", "/setup/owner-list", []string{"page"}},
+	{"POST", "/setup/owner-list", []string{"page"}},
 }
 
 // name is how the table spells a caller.
@@ -321,6 +335,13 @@ func forABrowserBesideTheWindow(state map[string]any, mac bool) map[string]any {
 // routeRefusal is what a refused caller is told.
 func routeRefusal(method, path string) string {
 	if row := routeFor(method, path); row != nil {
+		// The owner's board (ownerboard.go): the GM alone puts a card up or turns a proposal down, a hire alone proposes.
+		if isOwnerBoardRoute(path) && !slices.Contains(row.callers, "page") {
+			if slices.Contains(row.callers, "hire") {
+				return "Only a hire proposes a card for the owner's board: the GM puts one up with `smolcorp gm owner add`."
+			}
+			return "Only the GM puts a card up on the owner's board, or turns a hire's proposal down."
+		}
 		for _, name := range row.callers {
 			if name == "gm" {
 				return "Only the setup page or the GM can do this."
