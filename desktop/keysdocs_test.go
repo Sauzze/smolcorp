@@ -85,6 +85,9 @@ func TestTheKeysPageSaysWhatChangesAndWhatItCantStop(t *testing.T) {
 		"Setup's key and the office window's included, and so open either. `smolcorp serve` refuses that.",
 		"and connect as a desk's launcher", "OpenCode and Grok aren't checked at all",
 		"while Smolcorp is stopped", "system's secret store",
+		// On Windows, the serve port is any account's to take while Smolcorp is stopped (RTSERVE502WIN N2).
+		"On Windows, any program on this computer, yours or another account's, can take the port",
+		"the port Tailscale hands the deck on to (7711 for 7710) while Smolcorp is stopped, and Smolcorp then can't open it.",
 		"from that desk's environment", "runs without the guard",
 		// The rest of SANDBOX-PLAN §5: the hook key (5.10), a copy of the app (5.14), the kind of Claude Code (5.12).
 		"**The hook key** stays readable in `hook-key`", "a copy of Smolcorp.app started while yours is closed",
@@ -92,7 +95,7 @@ func TestTheKeysPageSaysWhatChangesAndWhatItCantStop(t *testing.T) {
 	// What the code doesn't back stays out (RT126SD1 B1–B3, nits).
 	mustNotSay(t, "docs/keys-and-guard.md", page, "No file holds a key", "can't be loosened or switched off by a hire",
 		"this line never shows for it", "doesn't yet", "starts no more hires", "or forge a record on a Mac",
-		"programs nobody signs",
+		"programs nobody signs", "Windows, a program of yours can take the port",
 		// A plain hire's tmux server is its own since SA-M10, and reads no start file (RT126DOCSP3R1 O1).
 		"tmux's usual server", "which runs your `~/.tmux.conf`")
 	for _, link := range []string{"README.md", filepath.Join("docs", "setup.md")} {
@@ -103,7 +106,9 @@ func TestTheKeysPageSaysWhatChangesAndWhatItCantStop(t *testing.T) {
 }
 
 // A 502 from `tailscale serve` is explained where the owner looks: Setup and the docs each name its three causes and
-// their fixes, on the Mac and on Linux (RT126SN1U N1, RT126OLDSERVE1 nit 9).
+// their fixes, on the Mac and on Linux (RT126SN1U N1, RT126OLDSERVE1 nit 9), and its two on Windows: the serve port
+// not opened, and a peer that isn't the Tailscale service (RTDOCSWINSERVE N2). Setup's socket lines are the Mac's and
+// Linux's alone.
 func TestA502IsExplainedInSetupAndTheDocs(t *testing.T) {
 	setup := repoText(t, "Resources", "web", "setup.html")
 	start := strings.Index(setup, `id="serve-502"`)
@@ -111,11 +116,53 @@ func TestA502IsExplainedInSetupAndTheDocs(t *testing.T) {
 		t.Fatal("setup has no 502 line")
 	}
 	block := setup[start : start+strings.Index(setup[start:], "</div>")]
-	mustSay(t, "setup's 502 line", block, "502 Bad Gateway", "three things",
-		"couldn't open its private socket", "Quit Smolcorp and open it again",
+	mustSay(t, "setup's 502 line", block, "502 Bad Gateway",
+		`one of <span class="serve-here serve-socket">three</span><span class="serve-here serve-windows" hidden>two</span> things`,
+		`class="serve-here serve-socket">Smolcorp couldn't open its private socket`, "Quit Smolcorp and open it again",
 		`class="serve-here serve-mac" hidden>Tailscale is the Mac App Store version`, "Install it from tailscale.com",
 		`class="serve-here serve-linux" hidden>Smolcorp refused who connected`, "<code>hidepid</code>", "as root",
-		"can't reach the socket", "<code>ProtectHome=</code>", "this computer's Tailscale address")
+		`class="serve-here serve-socket">Tailscale can't reach the socket`, "<code>ProtectHome=</code>",
+		"this computer's Tailscale address",
+		`class="serve-here serve-windows" hidden>Smolcorp couldn't open the port after its own (7711 for 7710)`,
+		"another program may hold it. Quit that program, then quit Smolcorp",
+		`class="serve-here serve-windows" hidden>Smolcorp refused who connected: not the Tailscale service`,
+		"a tailscaled you started yourself, or a service that restarted just as it connected")
+	// Every cause is one system's or another's: none is left to show on all three.
+	if strings.Count(block, "<li>") != 0 {
+		t.Error("a 502 cause shows on every system")
+	}
+	// The line never says "one of  things": as served, before Setup's first status answer (or if it fails), the
+	// socket's count and causes show, as before Windows had its own; once drawn, each system shows one count, the
+	// number of its own causes (RTSERVE502WIN N3). shows is drawHttps' rule (TestTheServeLinesAreEachSystemsOwn).
+	shows := func(class, hidden, system string) bool {
+		has := func(name string) bool { return strings.Contains(" "+class+" ", " "+name+" ") }
+		if system == "" || !has("serve-here") {
+			return hidden == ""
+		}
+		return !(has("serve-mac") && system != "mac" || has("serve-linux") && system != "linux" ||
+			has("serve-windows") && system != "windows" || has("serve-socket") && system == "windows")
+	}
+	counts := regexp.MustCompile(`<span class="([^"]*)"( hidden)?>([a-z]*)</span>`).FindAllStringSubmatch(
+		between(t, block, "It's one of ", " things:"), -1)
+	causes := regexp.MustCompile(`<li(?: class="([^"]*)")?( hidden)?>`).FindAllStringSubmatch(block, -1)
+	for _, system := range []string{"", "mac", "linux", "windows"} {
+		var said []string
+		for _, count := range counts {
+			if shows(count[1], count[2], system) {
+				said = append(said, count[3])
+			}
+		}
+		listed := 0
+		for _, cause := range causes {
+			if shows(cause[1], cause[2], system) {
+				listed++
+			}
+		}
+		if len(said) != 1 || said[0] == "" || listed == 0 ||
+			system != "" && said[0] != map[int]string{2: "two", 3: "three"}[listed] {
+			t.Errorf("setup's 502 line on %q (empty: as served) says one of %q things over %d causes", system, said, listed)
+		}
+	}
 	// Hidden off Mac and Linux with the rest of the section, and each system's line on its own system only.
 	if !strings.HasPrefix(setup[strings.LastIndex(setup[:start], "<"):], `<div class="hint serve-here" id="serve-502">`) {
 		t.Error("the 502 line isn't one of the section's serve-here lines")
@@ -125,11 +172,18 @@ func TestA502IsExplainedInSetupAndTheDocs(t *testing.T) {
 	}
 
 	phone := repoText(t, "docs", "phone.md")
-	mustSay(t, "docs/phone.md", phone, "## HTTPS through tailscale serve (Mac and Linux)",
+	mustSay(t, "docs/phone.md", phone, "## HTTPS through tailscale serve Over HTTPS,",
 		"### If the phone shows 502 Bad Gateway", "Quit Smolcorp and open it again", "Mac App Store",
 		"doesn't run as root", "`hidepid`", "`ProtectHome=`", "Each of these fails closed",
 		"`sudo tailscale serve --bg --https=443 unix:<Smolcorp's folder>/serve.sock`", "but only as an option",
-		"turn it on again, once")
+		"turn it on again, once",
+		"On Windows, it's the port after Smolcorp's (7711 for 7710) that it couldn't open",
+		"because another program holds it. That program gets what the phone sends meanwhile.",
+		"Each of these fails closed: the phone gets nothing, and nothing gets in to Smolcorp.",
+		"wasn't the Tailscale service, as Windows names it",
+		"a tailscaled you started yourself", "Windows has no socket, so on Windows it's one of the first two",
+		"Notifications can't be turned on through it yet")
+	mustNotSay(t, "docs/phone.md", phone, "nothing else gets in")
 	// On Linux, the sudo line comes first and the operator setting only after it, as Setup says them (OLD-SERVE1F).
 	if strings.Index(phone, "--operator") < strings.Index(phone, "sudo tailscale serve --bg") {
 		t.Error("docs/phone.md says the operator setting before the sudo line")
@@ -137,6 +191,19 @@ func TestA502IsExplainedInSetupAndTheDocs(t *testing.T) {
 	mustSay(t, "docs/troubleshooting.md", repoText(t, "docs", "troubleshooting.md"),
 		"502 Bad Gateway", "(phone.md#if-the-phone-shows-502-bad-gateway)")
 	mustSay(t, "RELEASE-NOTES.md", repoText(t, "RELEASE-NOTES.md"), "If your phone shows 502 Bad Gateway")
+}
+
+// On Windows, docs/phone.md says the line setup shows, made here from the code rather than written out, so it can't
+// drift from serveTarget or servePort again; and it says the honest limit peerowner.go asks for wherever the hand-on
+// is explained (RTDOCSWINSERVE N3).
+func TestThePhoneDocsSayWindowsServeLineAsSetupShowsIt(t *testing.T) {
+	savedMac, savedLinux, savedWindows, savedPort := macTailscale, linuxTailscale, windowsTailscale, Port
+	t.Cleanup(func() {
+		macTailscale, linuxTailscale, windowsTailscale, Port = savedMac, savedLinux, savedWindows, savedPort
+	})
+	macTailscale, linuxTailscale, windowsTailscale, Port = false, false, true, 7710
+	mustSay(t, "docs/phone.md", repoText(t, "docs", "phone.md"),
+		"`"+terminalLine(serveOnArgs())+"` for Smolcorp on 7710", "but one running as administrator could")
 }
 
 // The release notes cover design B on every system, say Smolcorp's memory is covered and the desks' isn't, and the
@@ -200,7 +267,7 @@ func TestTheKeysDocsLinksLand(t *testing.T) {
 		return found
 	}
 	for _, link := range []struct{ doc, anchor string }{
-		{"phone.md", "https-through-tailscale-serve-mac-and-linux"},
+		{"phone.md", "https-through-tailscale-serve"},
 		{"phone.md", "if-the-phone-shows-502-bad-gateway"},
 		{"keys-and-guard.md", "what-this-doesnt-stop"},
 		{"keys-and-guard.md", "if-you-build-smolcorp-yourself-your-signing-key"},

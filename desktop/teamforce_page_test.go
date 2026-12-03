@@ -19,6 +19,14 @@ import (
 // window of its own always keeps its tree when fired from here (fireOwnWindowHire: keep = true), so it gets a line
 // saying so and no box, and its fire sends no removeWorktree, as an unticked box does. A row with no worktree gets
 // neither.
+//
+// FXGMFIREGONER1 N3: a second General Manager listed under Team, on Windows and not in tmux, is fired as the GM row is
+// when its window can't be reached (fireUnreachedHire), so it says so in the GM row's words: a launcher's words and then
+// gm-force-launcher-gone's, or gm-force-own-windows' for one in a window of its own. Anywhere else it's any row.
+//
+// FXHIREFIREGONE: a team hire in a launcher's window (viaLauncher) on Windows is fired that way too when its window
+// can't be reached, so its words gain the same sentence, with no token. A team row on Windows that isn't a launcher's
+// keeps the launcher's words alone, and every other computer's words are unchanged.
 func TestSetupsTeamRowsSayWhatForceDoesForTheWayEachHireRuns(t *testing.T) {
 	words := map[string]string{
 		"tmux": "Fire even with unsaved work: changes nobody committed are kept, but a turn under way, or something typed and not " +
@@ -51,7 +59,16 @@ func TestSetupsTeamRowsSayWhatForceDoesForTheWayEachHireRuns(t *testing.T) {
 			}
 		}
 	}
+	// The GM row's spans, as the page has them: teamForce reads them from there.
+	gmSpan := func(id string) string {
+		open := `<span id="` + id + `" hidden>`
+		return strings.TrimSuffix(strings.TrimPrefix(memoryPagePart(t, "setup.html", open, "</span>"), open), "</span>")
+	}
+	spans := map[string]string{"gm-force-launcher-gone": gmSpan("gm-force-launcher-gone"), "gm-force-own-windows": gmSpan("gm-force-own-windows")}
+	spanJSON, _ := json.Marshal(spans)
 	script := `
+const spans = ` + string(spanJSON) + `;
+const $ = (id) => ({ textContent: spans[id] });
 class El {
   constructor(tag) { this.tag = tag; this.children = []; this.style = {}; this.hidden = false; this.textContent = ''; this.dataset = {}; }
   append(...c) { this.children.push(...c); }
@@ -90,11 +107,17 @@ const fire = async (row) => {
 };
 const inTmux = { id: 'h1', name: 'rex', role: 'coder', registered: true, state: 'working', tmuxSocket: '/stand-in/smolcorp-hire-h1', worktree: '/stand-in/wt/rex' };
 const notInTmux = { id: 'h2', name: 'ada', role: 'coder', registered: true, state: 'working', tmuxSocket: '', worktree: '/stand-in/wt/ada' };
-const out = { trees: {}, bare: {}, sent: {} };
+const gmLauncher = { ...notInTmux, id: 'g2', name: 'bea', role: 'gm', worktree: '', viaLauncher: true };
+const gmOwn = { ...notInTmux, id: 'g3', name: 'cy', role: 'gm', worktree: '' };
+const gmTmux = { ...inTmux, id: 'g4', name: 'dee', role: 'gm', worktree: '' };
+const teamLauncher = { ...notInTmux, id: 'h3', name: 'eve', viaLauncher: true };
+const out = { trees: {}, bare: {}, sent: {}, gm: {}, team: {} };
 (async () => {
 for (const [name, platform] of [['darwin', 'darwin'], ['linux', 'linux'], ['windows', 'windows'], ['missing', undefined], ['empty', '']]) {
   state = { platform };
   out[name] = [force(teamRow(inTmux)), force(teamRow(notInTmux))];
+  out.gm[name] = [force(teamRow(gmLauncher)), force(teamRow(gmOwn)), force(teamRow(gmTmux))];
+  out.team[name] = force(teamRow(teamLauncher));
   out.trees[name] = [tree(teamRow(inTmux)), tree(teamRow(notInTmux))];
   out.bare[name] = [tree(teamRow({ ...inTmux, worktree: '' })), tree(teamRow({ ...notInTmux, worktree: '' }))];
   out.sent[name] = [await fire(teamRow(inTmux)), await fire(teamRow(notInTmux))];
@@ -125,6 +148,35 @@ console.log(JSON.stringify(out));
 		if len(shown) != 2 || shown[0] != rows[0] || shown[1] != rows[1] {
 			t.Errorf("on %s the rows say %q\nwant %q", computer, shown, rows)
 		}
+	}
+	// A second GM's row: the GM row's words on Windows out of tmux, a team row's anywhere else.
+	gmWant := map[string][3]string{
+		"darwin":  {words["own"], words["own"], words["tmux"]},
+		"linux":   {words["own"], words["own"], words["tmux"]},
+		"windows": {words["launcher"] + spans["gm-force-launcher-gone"], spans["gm-force-own-windows"], words["tmux"]},
+		"missing": {words["unknown"], words["unknown"], words["tmux"]},
+		"empty":   {words["unknown"], words["unknown"], words["tmux"]},
+	}
+	gmShown, _ := got["gm"].(map[string]any)
+	for computer, rows := range gmWant {
+		shown, _ := gmShown[computer].([]any)
+		if len(shown) != 3 || shown[0] != rows[0] || shown[1] != rows[1] || shown[2] != rows[2] {
+			t.Errorf("on %s a second GM's rows (launcher, own window, tmux) say %q\nwant %q", computer, shown, rows)
+		}
+	}
+	// A team hire in a launcher's window: the gone-window sentence after the launcher's words on Windows alone.
+	teamGone := " If Smolcorp can't reach its window (it was closed, or hasn't connected again since Smolcorp restarted), " +
+		"force takes it off the team instead: it's marked fired, nothing is closed and its worktree stays."
+	teamWant := map[string]string{"darwin": words["own"], "linux": words["own"], "windows": words["launcher"] + teamGone,
+		"missing": words["unknown"], "empty": words["unknown"]}
+	teamShown, _ := got["team"].(map[string]any)
+	for computer, want := range teamWant {
+		if teamShown[computer] != want {
+			t.Errorf("on %s a team hire in a launcher's window says %q\nwant %q", computer, teamShown[computer], want)
+		}
+	}
+	if gone := spans["gm-force-launcher-gone"]; !strings.HasPrefix(gone, " If Smolcorp can't reach its window") || !strings.Contains(spans["gm-force-own-windows"], "Force takes it off the team") {
+		t.Errorf("the GM row's spans: %q", spans)
 	}
 	if got["drawn"] != words["own"] {
 		t.Errorf("a row drawn on a Mac says %q once the page knows another computer, want %q", got["drawn"], words["own"])

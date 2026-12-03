@@ -1422,7 +1422,7 @@
             <details class="menu" id="gm-fire-menu" hidden style="flex:0 1 auto;min-width:0">
               <summary class="btn">Fire…</summary>
               <div style="display:grid;gap:6px;padding:8px 0 0">
-                <label style="display:flex;gap:8px;align-items:flex-start;font-size:12.5px"><input type="checkbox" id="gm-fire-force"><span id="gm-force-tmux">Fire even while it's working, has something typed and not sent, or shows a screen Smolcorp doesn't recognise: its session is then ended without typing anything, and that turn and anything typed are lost. Force also gets past changes nobody committed in its worktree, or a worktree git can't check, and the worktree is kept. Otherwise an idle General Manager is fired just as it would be without this. A question waiting for your answer, or a window that can't be looked at, still stops the fire.</span><span id="gm-force-window" hidden>This General Manager doesn't run in tmux, so force does less here, and nothing is ever typed into its window. In a window Smolcorp runs for it (Windows), force gets past a turn under way or something typed and not sent, and both are lost when it's stopped; a question, or a window Smolcorp can't read or doesn't recognise, still stops the fire. In a window of its own (one hired by 1.24), force only marks it fired: nothing is looked at or closed, so close its window there yourself.</span><span id="gm-force-launcher" hidden>This General Manager is in a window Smolcorp runs for it, and nothing is ever typed into it. Force gets past a turn under way or something typed and not sent, and both are lost when it's stopped. A question, or a window Smolcorp can't read or doesn't recognise, still stops the fire.</span><span id="gm-force-own" hidden>This General Manager is in a window of its own (one hired by 1.24). Force only marks it fired: nothing is looked at or closed, so close its window there yourself.</span></label>
+                <label style="display:flex;gap:8px;align-items:flex-start;font-size:12.5px"><input type="checkbox" id="gm-fire-force"><span id="gm-force-tmux">Fire even while it's working, has something typed and not sent, or shows a screen Smolcorp doesn't recognise: its session is then ended without typing anything, and that turn and anything typed are lost. Force also gets past changes nobody committed in its worktree, or a worktree git can't check, and the worktree is kept. Otherwise an idle General Manager is fired just as it would be without this. A question waiting for your answer, or a window that can't be looked at, still stops the fire.</span><span id="gm-force-window" hidden>This General Manager doesn't run in tmux, so force does less here, and nothing is ever typed into its window. In a window Smolcorp runs for it (Windows), force gets past a turn under way or something typed and not sent, and both are lost when it's stopped; a question, or a window Smolcorp can't read or doesn't recognise, still stops the fire. In a window of its own (one hired by 1.24), force only marks it fired: nothing is looked at or closed, so close its window there yourself.</span><span id="gm-force-launcher" hidden>This General Manager is in a window Smolcorp runs for it, and nothing is ever typed into it. Force gets past a turn under way or something typed and not sent, and both are lost when it's stopped. A question, or a window Smolcorp can't read or doesn't recognise, still stops the fire.</span><span id="gm-force-launcher-gone" hidden> If Smolcorp can't reach its window (it was closed, or hasn't connected again since Smolcorp restarted), force takes it off the team instead: it's marked fired and nothing is closed, and its token stops working unless another General Manager is still hired.</span><span id="gm-force-own-windows" hidden>This General Manager is in a window of its own, which Smolcorp can't reach on this computer. Force takes it off the team: it's marked fired and its token stops working, unless another General Manager is still hired. Nothing is looked at or closed, so close its window there yourself.</span><span id="gm-force-own" hidden>This General Manager is in a window of its own (one hired by 1.24). Force only marks it fired: nothing is looked at or closed, so close its window there yourself.</span></label>
                 <button class="btn" id="gm-fire">Fire the General Manager</button>
               </div>
             </details>
@@ -1635,19 +1635,21 @@
         <ol class="serve-here">
           <li>Install Tailscale on this computer and on the phone, and sign in to both with the same account.</li>
           <li>In Tailscale's admin console, under DNS, check that MagicDNS and HTTPS Certificates are on.</li>
-          <li>In Terminal on this computer, run:<br><code class="address" id="tailnet-command">tailscale serve --bg --https=443 unix:&lt;Smolcorp's folder&gt;/serve.sock</code></li>
+          <li>In a terminal on this computer, run:<br><code class="address" id="tailnet-command">tailscale serve --bg --https=443 unix:&lt;Smolcorp's folder&gt;/serve.sock</code></li>
           <li>On the phone, open <span class="address" id="tailnet-url">https://&lt;this-computer&gt;.&lt;your-tailnet&gt;.ts.net</span> and pair with a code, as usual.</li>
         </ol>
         <p class="hint serve-here serve-mac" hidden>Use Tailscale from tailscale.com. Smolcorp refuses what the Mac App Store version hands on: that version runs as you, so Smolcorp can't tell it apart from any other program on this computer.</p>
         <p class="hint serve-here serve-linux" hidden>On Linux, Smolcorp takes what connects as root, as tailscaled runs: any program running as root could do the same, as it can do anything on this computer. Changing what Tailscale serves takes root too, so if Turn it on says Tailscale didn't do it, run the line above in Terminal. It starts with <code>sudo</code>: it asks for your password, then runs that one line and nothing else.</p>
         <p class="hint serve-here serve-windows" hidden>On Windows, Smolcorp takes only what the Tailscale service itself hands on, as Windows names it: no program you run can pass for it, but one running as administrator could, as it can do anything on this computer.</p>
         <p class="hint serve-here serve-linux" hidden>Optional: for Turn it on to work without sudo, you can make yourself Tailscale's operator with <code>sudo tailscale set --operator=$USER</code>. This lets every program you run change Tailscale's settings (serve, funnel and the rest), not only Smolcorp.</p>
-        <div class="hint serve-here" id="serve-502">If your phone shows <strong>502 Bad Gateway</strong>, Tailscale reached this computer but Smolcorp didn't take what it handed on, even if it says On above. It's one of three things:
+        <div class="hint serve-here" id="serve-502">If your phone shows <strong>502 Bad Gateway</strong>, Tailscale reached this computer but Smolcorp didn't take what it handed on, even if it says On above. It's one of <span class="serve-here serve-socket">three</span><span class="serve-here serve-windows" hidden>two</span> things:
           <ol>
-            <li>Smolcorp couldn't open its private socket as it started. Quit Smolcorp and open it again.</li>
+            <li class="serve-here serve-socket">Smolcorp couldn't open its private socket as it started. Quit Smolcorp and open it again.</li>
+            <li class="serve-here serve-windows" hidden>Smolcorp couldn't open the port after its own (7711 for 7710) as it started: another program may hold it. Quit that program, then quit Smolcorp and open it again.</li>
             <li class="serve-here serve-mac" hidden>Tailscale is the Mac App Store version, which Smolcorp refuses. Install it from tailscale.com, then tap Turn it on again.</li>
             <li class="serve-here serve-linux" hidden>Smolcorp refused who connected: a tailscaled that doesn't run as root, one in a container, or <code>/proc</code> mounted with <code>hidepid</code>. Run tailscaled as root, as Tailscale's own packages do.</li>
-            <li>Tailscale can't reach the socket in Smolcorp's folder<span class="serve-here serve-linux" hidden> (a tailscaled kept out of your home folder, such as the snap or a unit with <code>ProtectHome=</code>)</span>. Turn it off, and open the deck at this computer's Tailscale address meanwhile.</li>
+            <li class="serve-here serve-windows" hidden>Smolcorp refused who connected: not the Tailscale service, as Windows names it, but a tailscaled you started yourself, or a service that restarted just as it connected. Run Tailscale as its installer sets it up, then try again.</li>
+            <li class="serve-here serve-socket">Tailscale can't reach the socket in Smolcorp's folder<span class="serve-here serve-linux" hidden> (a tailscaled kept out of your home folder, such as the snap or a unit with <code>ProtectHome=</code>)</span>. Turn it off, and open the deck at this computer's Tailscale address meanwhile.</li>
           </ol>
         </div>
         <p class="hint serve-here" id="tailnet-found"></p>
@@ -2785,10 +2787,15 @@
     // answer is said under its row, where it was clicked, and stays there once the row says no GM is hired.
     $('gm-fire-menu').hidden = !gm;
     // Not in tmux, a launcher's window is Windows's alone (hire_windows.go), one of its own never there
-    // (hirefire_window.go): an unknown computer gets both ways' words.
+    // (hirefire_window.go): an unknown computer gets both ways' words. On Windows, a GM whose window Smolcorp can't
+    // reach is marked fired by force (gmfire.go's fireUnreachedHire): a launcher's row says so after its own words, and
+    // a row in a window of its own, from before the launcher, has its own.
     const inTmux = !!(gm && gm.tmuxSocket), platform = state.platform;
+    const ownOnWindows = !inTmux && platform === 'windows' && !!gm && !gm.viaLauncher;
     $('gm-force-tmux').hidden = !inTmux;
-    $('gm-force-launcher').hidden = inTmux || platform !== 'windows';
+    $('gm-force-launcher').hidden = inTmux || platform !== 'windows' || ownOnWindows;
+    $('gm-force-launcher-gone').hidden = inTmux || platform !== 'windows' || ownOnWindows;
+    $('gm-force-own-windows').hidden = !ownOnWindows;
     $('gm-force-own').hidden = inTmux || !platform || platform === 'windows';
     $('gm-force-window').hidden = inTmux || !!platform;
     // A menu left open and ticked never carries over to another GM: once its GM goes or another is hired, it's closed
@@ -3327,8 +3334,15 @@
     own: 'It runs in a window of its own (one hired by 1.24), so force only marks it fired: nothing is looked at, closed or removed. Close its window there yourself.',
     unknown: "It doesn't run in tmux, so force does less. In a window Smolcorp runs for it (Windows), changes nobody committed are kept, but a turn under way, or something typed and not sent, is lost; a question, or a window Smolcorp can't read or doesn't recognise, still stops the fire. In a window of its own (one hired by 1.24), force only marks it fired: nothing is looked at, closed or removed, so close its window there yourself.",
   };
+  // On Windows, force takes a team hire in a launcher's window off the team when its window can't be reached
+  // (gmfire.go's fireUnreachedHire): said after the launcher's words, as the GM row's gm-force-launcher-gone, with no token.
+  const TEAM_FORCE_GONE = " If Smolcorp can't reach its window (it was closed, or hasn't connected again since Smolcorp restarted), force takes it off the team instead: it's marked fired, nothing is closed and its worktree stays.";
   const teamWay = (r) => r.tmuxSocket ? 'tmux' : state.platform === 'windows' ? 'launcher' : state.platform ? 'own' : 'unknown';
-  const teamForce = (r) => TEAM_FORCE[teamWay(r)];
+  // A second General Manager listed here, not in tmux on Windows, gets the GM row's words for what force does when
+  // its window can't be reached: a launcher's words and then that, or those of a window of its own there.
+  const teamForce = (r) => r.role === 'gm' && teamWay(r) === 'launcher'
+    ? (r.viaLauncher ? TEAM_FORCE.launcher + $('gm-force-launcher-gone').textContent : $('gm-force-own-windows').textContent)
+    : TEAM_FORCE[teamWay(r)] + (teamWay(r) === 'launcher' && r.viaLauncher ? TEAM_FORCE_GONE : '');
   /*
    * Its worktree's line, by the same way. A removal asked goes by git's status (removeWorkspace, the desk's check): what
    * git ignores isn't a change there, so it goes with the tree. A hire in a window of its own is fired from here with
@@ -3888,7 +3902,8 @@
     $('https-status').classList.toggle('on', here && h.status === 'on');
     for (const el of document.querySelectorAll('#tailnet .serve-here')) {
       el.hidden = !here || el.classList.contains('serve-mac') && !onMac() || el.classList.contains('serve-linux') && state.platform !== 'linux' ||
-        el.classList.contains('serve-windows') && state.platform !== 'windows';
+        el.classList.contains('serve-windows') && state.platform !== 'windows' ||
+        el.classList.contains('serve-socket') && state.platform === 'windows';
     }
     // Off the Mac only the line that stops it is shown, and only while Tailscale still hands this app on.
     $('https-line').hidden = h.status === 'checking' || !here && h.status !== 'on';

@@ -1076,11 +1076,12 @@ func TestTheLauncherTakesOnlyTheArgumentsOfAnEngineHire(t *testing.T) {
 }
 
 // reconnect is the hire's launcher after a dropped stream: it sends its token again, the
-// token is used up, so it has no hire id, and it works in the hire's worktree.
+// token is used up, so it has no hire id, and it works in the hire's worktree. It sends
+// the hire's role again, as a real launcher does (RTGMFIREGONER1 O1).
 func (r *lrig) reconnect(h Hire, w *winLauncher, token string) *winLauncher {
 	r.t.Helper()
 	r.d.launcherGone(w.id, w.tab)
-	return r.connect("L-again-"+h.ID, h.storedPlace(), "janitor", token, "", w.env)
+	return r.connect("L-again-"+h.ID, h.storedPlace(), h.Role, token, "", w.env)
 }
 
 func TestALauncherThatConnectedAgainIsNeverFiredByAPlainStopAndStillCountsAsTheGM(t *testing.T) {

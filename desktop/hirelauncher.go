@@ -541,6 +541,11 @@ func (d *Deck) managedLauncherHire(roleID, folder string, terminal hireOpener, h
 	return http.StatusNoContent, "", true
 }
 
+// windowUnreached is the launcher fire's refusal when no window is connected under h's id.
+func windowUnreached(h Hire) string {
+	return "Couldn't reach " + calledHire(h) + "'s window, so nothing was changed."
+}
+
 // fireLauncherHire fires h, an engine hire whose window the launcher runs: a
 // refusal says why and leaves everything as it was. The same refusals as
 // fireEngineHire, in the same order and words. Otherwise its launcher is told
@@ -578,13 +583,17 @@ func (d *Deck) fireLauncherHire(h Hire, o launcherEngineOptions, force bool) (ke
 	}
 	launcher, tab := d.launcherOf(h.ID)
 	if gone && h.ViaLauncher && tab == nil && d.idlessWindowIn(h) {
-		return refuse(calledHire(h) + " is already marked " + h.State + ", but a window connected again in its worktree without its id, and Smolcorp can't end that: close it there.")
+		where := "a window connected again in its worktree" // a General Manager has none: its folder (RTGMFIREGONER1 N2)
+		if h.Role == gmRole {
+			where = "a window that may be its own connected again in its folder"
+		}
+		return refuse(calledHire(h) + " is already marked " + h.State + ", but " + where + " without its id, and Smolcorp can't end that: close it there.")
 	}
 	if gone && (tab == nil || !h.ViaLauncher) {
 		return refuse(alreadyGone(h))
 	}
 	if tab == nil || !h.ViaLauncher {
-		return refuse("Couldn't reach " + calledHire(h) + "'s window, so nothing was changed.")
+		return refuse(windowUnreached(h))
 	}
 	if !h.Worktree.none() && !force && !gone {
 		if message := uncommittedRefusal(h, o.Git); message != "" {

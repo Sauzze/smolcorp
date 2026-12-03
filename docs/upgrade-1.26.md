@@ -51,7 +51,7 @@ before the update stop working.
 - **A General Manager you start by hand** (Mac) needs a new token: run
   `smolcorp gm login` again.
 - **HTTPS through `tailscale serve`**, if you used it, has to be turned on
-  again, once: see [HTTPS through tailscale serve](phone.md#https-through-tailscale-serve-mac-and-linux).
+  again, once: see [HTTPS through tailscale serve](phone.md#https-through-tailscale-serve).
 
 On a Mac, Smolcorp seals what 1.24 left as it finds it. If it can't (say a
 test build of 1.26 already made its key in your login keychain), the records

@@ -574,6 +574,10 @@ func teamRow(h *Hire, s *liveSession, now float64, status func(string) string) m
 		if inSandbox(*h) {
 			row["sandboxed"] = true
 		}
+		// A hire in a launcher's window says so, for Setup's words on what force does to it (FXGMFIREGONE).
+		if h.ViaLauncher {
+			row["viaLauncher"] = true
+		}
 	} else {
 		folder, place = s.Project, s.Folder
 		row["id"], row["name"], row["nickname"], row["role"] = "live:"+s.ID, lastPart(folder), "", ""

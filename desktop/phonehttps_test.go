@@ -699,7 +699,8 @@ func TestTheServeLineCopiesIntoAShellWhole(t *testing.T) {
 // Setup's lines about who Smolcorp takes through serve.sock are each system's own: the Mac App Store's on the Mac
 // alone, on Linux alone that what connects as root is taken, so any program running as root could be (OLD-SERVE1),
 // and on Windows alone that only the Tailscale service is taken, so a program running as administrator could be
-// (OLD-SERVE2).
+// (OLD-SERVE2). The lines about serve.sock (serve-socket) show on the Mac and Linux, never on Windows, which shows its
+// own 502 causes instead (RTDOCSWINSERVE N2).
 // On Linux the way to turn it on by hand is the line above, with its sudo; making the owner Tailscale's operator comes
 // second, as an option, with what it lets every program do (OLD-SERVE1F). Both lines to run are the app's own, so
 // they start with sudo on Linux (TestOnLinuxTheLinesToRunStartWithSudo).
@@ -714,7 +715,12 @@ func TestTheServeLinesAreEachSystemsOwn(t *testing.T) {
 		sudoLine,
 		operatorLine,
 		"el.hidden = !here || el.classList.contains('serve-mac') && !onMac() || el.classList.contains('serve-linux') && state.platform !== 'linux' ||",
-		"el.classList.contains('serve-windows') && state.platform !== 'windows';",
+		"el.classList.contains('serve-windows') && state.platform !== 'windows' ||",
+		"el.classList.contains('serve-socket') && state.platform === 'windows';",
+		`<li class="serve-here serve-socket">Smolcorp couldn't open its private socket`,
+		`<li class="serve-here serve-socket">Tailscale can't reach the socket`,
+		`<li class="serve-here serve-windows" hidden>Smolcorp couldn't open the port after its own`,
+		`<li class="serve-here serve-windows" hidden>Smolcorp refused who connected: not the Tailscale service`,
 		windowsLine,
 		"$('tailnet-command').textContent = h.command;",
 		"$('tailnet-off-command').textContent = h.offCommand;",
