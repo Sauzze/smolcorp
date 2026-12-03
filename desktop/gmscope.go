@@ -584,6 +584,8 @@ func (d *Deck) gmScopeRefusal(gm Hire, method, path string, query url.Values, ra
 		asked["hire"] = h.ID
 	case post && path == gmProjectPath:
 		return refuse("works only" + where + ": it doesn't start new project folders.")
+	case post && isOwnerBoardRoute(path):
+		return refuse("works only" + where + ": it doesn't keep the owner's board.")
 	case post && (path == "/setup/gm/tile" || path == "/setup/gm/screen"):
 		return refuse("works only" + where + ": it doesn't move the office's windows.")
 	default:

@@ -1152,6 +1152,24 @@
         <p class="note" id="officekey-problem" role="alert" hidden></p>
       </div>
     </div>
+    <!-- The owner's board's list file (GET/POST /setup/owner-list): a list someone else keeps, shown beside the GM's cards. -->
+    <div class="group" data-folds>
+      <h2>Owner's board</h2>
+      <div class="box steps switches">
+        <div class="step" id="step-owner-list" data-search="Also show the list in this file" data-keywords="owner board list file json cards waiting on you todo keeper done">
+          <div class="text">
+            <div class="title">Also show the list in this file</div>
+            <div class="detail">A .json list in your home folder that someone else keeps. Its cards join the board on the ground floor, and its Done goes back to its keeper, in a .done.jsonl file beside it. Smolcorp never changes the list itself. Empty for none.</div>
+            <div class="hire-setup">
+              <input type="text" id="owner-list" spellcheck="false" placeholder="/Users/you/Projects/list.json" aria-label="The list file the owner's board also shows">
+              <button class="btn" id="owner-list-save">Save</button>
+              <span class="hire-saved" id="owner-list-saved" role="status"></span>
+            </div>
+            <p class="note" id="owner-list-problem" role="alert" hidden></p>
+          </div>
+        </div>
+      </div>
+    </div>
     <section class="group profiles" id="profiles-section" data-search="Profiles" data-keywords="save switch export import rename profile saved looks" data-folds hidden>
       <h2>Saved looks</h2>
       <p class="hint">Your office, saved under a name, as a profile. Switch, and your phone follows.</p>
@@ -4168,6 +4186,30 @@
     if (res.ok) hireAccountTimer = setTimeout(() => said('hire-account-saved', ''), 4000);
     renderHireAccount();
   };
+
+  /**
+   * The owner's board's list file (GET/POST /setup/owner-list): a .json list someone else keeps, whose cards the board
+   * shows beside the GM's. Asked once, and again after a save; kept with Save or Return, an empty path for none.
+   */
+  let ownerListTimer = 0;
+  async function loadOwnerList() {
+    const res = await fetch('/setup/owner-list', { cache: 'no-store', headers: setupHeaders(false) }).catch(() => null);
+    const answer = res && res.ok ? await res.json().catch(() => null) : null;
+    if (!answer) return;
+    if (document.activeElement !== $('owner-list')) $('owner-list').value = answer.file || '';
+    tell('owner-list-problem', answer.file ? answer.problem : '');
+    if (answer.file && !answer.problem) said('owner-list-saved', `${answer.cards} card${answer.cards === 1 ? '' : 's'} from ${answer.by}'s list`);
+  }
+  async function saveOwnerList() {
+    const res = await post(`/setup/owner-list?file=${encodeURIComponent($('owner-list').value.trim())}`);
+    tell('owner-list-problem', res.ok ? '' : await refusal(res, `failed (${res.status})`));
+    clearTimeout(ownerListTimer);
+    said('owner-list-saved', res.ok ? 'Saved ✓' : '', 'good');
+    if (res.ok) ownerListTimer = setTimeout(loadOwnerList, 2000);
+  }
+  $('owner-list-save').onclick = saveOwnerList;
+  $('owner-list').onkeydown = (e) => { if (e.key === 'Enter') saveOwnerList(); };
+  loadOwnerList();
 
   /**
    * Dictation, on Macs that have it: hold the phone's mic on OpenCode, Codex,
@@ -7414,6 +7456,7 @@
     if (!part) return '';
     if (part.startsWith('hung:')) {
       const piece = arranger && arranger.hung()[Number(part.slice(5))];
+      if (piece && piece.kind === OWNER_BOARD) return 'Your board';
       const label = piece && WALL_CHOICES.find(([id]) => id === piece.kind);
       return label ? label[1] : '';
     }
@@ -7425,9 +7468,15 @@
     return AgentOffice.arrangeable[part].name;
   }
 
+  /** The owner board's kind on the wall: the ground floor's alone, which moves along it and never leaves it. */
+  const OWNER_BOARD = 'ownerboard';
+  /** Whether `part` is the owner board. */
+  const isOwnerBoard = (part) => !!part && part.startsWith('hung:') && !!arranger && arranger.hung()[Number(part.slice(5))]?.kind === OWNER_BOARD;
+
   function showArranged() {
     if (!arranger || !layout) return;
-    arranger.show({ keys: sampleKeys(), overflow: 0, theme: {}, layout: { ...layout, office: true } });
+    // The ground floor with its owner board, empty, to put where you like: the cards on it are your own window's and phone's alone
+    arranger.show({ keys: sampleKeys(), overflow: 0, theme: {}, layout: { ...layout, office: true }, ...(arrangeFloor ? {} : { ownerBoard: { cards: [], count: 0 } }) });
   }
 
   /**
@@ -7540,7 +7589,7 @@
       : hung ? { ...arranger.hung()[Number(arrangePicked.slice(5))], y: 0, size: 1 }
       : arrangedPieces()[arrangePicked] || { x: 0, y: 0, size: 1, off: false, workspace: 'auto' });
     // An added piece grows, and is taken out rather than put away; one on the wall only moves along it.
-    const kind = arrangePicked && (added ? { grows: true, hides: true } : hung ? { grows: false, hides: true } : kinds[arrangePicked]);
+    const kind = arrangePicked && (added ? { grows: true, hides: true } : hung ? { grows: false, hides: !isOwnerBoard(arrangePicked) } : kinds[arrangePicked]);
     $('arrange-picked').textContent = kind ? pieceName(arrangePicked) : 'Tap a piece in the room to move, resize, swap or remove it.';
     $('arrange-piece').classList.toggle('none', !kind);
     // A desk is what you make it, whoever sits at it, unless their project's card says otherwise.
@@ -7911,7 +7960,8 @@
     // The lounge's own pieces put away, first among the lounge's: the ping-pong table is gone for good
     const furniture = ['wall', 'window', 'couch', 'plant', 'corner'].filter((part) => away(part) && (part !== 'corner' || shown.corner !== 'none'));
     const addedFull = addedPieces().length >= AgentOffice.addedMost;
-    const hungFull = arranger.hung().length >= AgentOffice.hungMost;
+    // The owner's own pieces only: the owner board isn't one of the wall's 12
+    const hungFull = arranger.hung().filter((piece) => piece.kind !== OWNER_BOARD).length >= AgentOffice.hungMost;
     const key = JSON.stringify([desks, furniture, shown.corner, addedFull, hungFull, lookOf(room), arrangeFloor]);
     // The same drawer, but another piece picked: its shelf opens
     if (key === drawerFor) { if (pickedShelf() !== pickFor) searchDrawer(); return; }
@@ -7982,7 +8032,7 @@
   }
 
   /** Whether `part` can leave the room: all but the red button and the mic, which are controls. */
-  const removable = (part) => part.startsWith('added:') || part.startsWith('hung:')
+  const removable = (part) => part.startsWith('added:') || (part.startsWith('hung:') && !isOwnerBoard(part))
     || !!(AgentOffice.arrangeable[part] && AgentOffice.arrangeable[part].hides);
 
   /** A piece that would have cut off someone's way from the door, back where it was: why, for a moment. */

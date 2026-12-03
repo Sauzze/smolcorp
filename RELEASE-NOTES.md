@@ -1,3 +1,27 @@
+# Smolcorp 1.26.4 (beta)
+
+Your board and twelve more roles: your General Manager now pins what waits on you to a board on the office's ground floor, and the twelve briefs of setup's brief library are roles you can hire.
+
+## Your board: what waits on you
+- **A pinboard on the office's ground floor.** Your General Manager pins a card on it when something waits on you (a signature, a page to look at, a decision, something to install, run, write, sign in to or tidy), and takes it down once it's done. Your employees can't pin one themselves: they ask your General Manager, who puts it up or turns it down. See [Your board](docs/office.md#your-board-waiting-on-you).
+- **Notes that warm up as they wait.** Up to ten notes, oldest first, go from pale yellow to yellow after an hour, orange after six and red after twelve, and a red badge counts every card.
+- **Tap a note for the list.** It opens at that card, with its detail, **Open the page** and **Done**. Done takes the card down at once and tells your General Manager. A web page opens in your browser, and a file in your home folder opens on the Mac as a read-only copy.
+- **On your phone too.** The list fills the screen, and Done works there. Held upright, the board has a place of its own: move it in the upright room.
+- **Move it like any piece on the wall,** in Arrange the room. Until you do, it hangs by the elevator in the room as it comes, or in the middle of the widest free stretch of a wall with room. The pieces it covers come back when it moves.
+- **It's only yours:** the office on this computer and your paired phones show it, and the screen saver doesn't.
+- **Another list on your board.** Under Setup › Office and look, **Also show the list in this file** adds the cards of a `.json` list someone else keeps. Smolcorp never writes to it: your Done goes in a `.done.jsonl` file beside it, for its keeper.
+
+## Twelve more roles
+- **The brief library's twelve are now roles you can hire:** API checker, Dependency updater, Fixer, Issue sorter, Performance auditor, Pixel artist, Planner, Security auditor, Study, Support writer, Test writer and Translator. They come after the roles you have, grouped by kind: to make things, a **Fixer**, a **Test writer**, a **Dependency updater**, a **Translator** and a **Pixel artist**; to check, a **Security auditor**, a **Performance auditor** and an **API checker**, all three read-only; to write, a **Support writer**, who drafts a reply for you to send; to plan, a **Planner**, a **Study** and an **Issue sorter**. Each starts from its own brief in the library. The **Security auditor** audits a whole project, on a copy, while the **Security guard** still checks the changes you point it to before they merge. See *Hire by role* in [The office](docs/office.md#the-office).
+- **An update adds them once,** at the end of your roles: in the office, Settings and the General Manager's list. Roles you've edited stay as you left them, and one of the twelve you delete stays deleted.
+- **A role you made from one of these briefs stands in for Smolcorp's,** so you don't get two: if you made a translator from the library's Translator brief, the update doesn't add another.
+- **The office ends a cut name with "…".** A desk's label still fits a role's name in 16 characters: a longer one now shows its first 15, then "…" (*Performance aud…*). The roles along the foot of the room, when you hold a free desk, now show each name whole.
+
+## Updating
+As for 1.26.0: quit Smolcorp, then put the new one in its place. Your team, office, Claude accounts, settings and roles are kept, and the twelve new roles are added at the end of yours. Coming from 1.24, read [Updating to 1.26](docs/upgrade-1.26.md) first. Coming from 1.26.2 or earlier, read [1.26.3's notes](#smolcorp-1263-beta) too.
+
+**Your General Manager learns the board when it next starts (Mac).** Its board tools and rules come with its start, so one hired before this update doesn't have them yet. To give them to it and keep its conversation, quit it in its window (`/exit`), then press **Bring back** on Start here: it starts again in its sandbox, with this version's tools and rules, and carries on from a copy of its conversation. Firing it and hiring it again works too, but starts a new conversation.
+
 # Smolcorp 1.26.3 (beta)
 
 A fix release for 1.26.2: hires, and a General Manager you bring back, no longer die while they start; your General Manager and your hires can write curly apostrophes and quotes in their messages; and desks in their sandbox can't reach a test copy's folder in your Mac's user temp folder.

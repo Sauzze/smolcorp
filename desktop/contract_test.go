@@ -70,6 +70,7 @@ var knownGaps = []knownGap{
 	{"snapshot", ".floors[].desks[].photo", "extra", "whether the office's window or a phone can send the desk an image now, its words where it can't and what sending one means by its class (IMG6), which the Swift engine never had", "stays: Go-only, the phone's 📷 and its Settings note; the Mac runs the Go core"},
 	{"snapshot", ".keys[].session.photo", "extra", "whether the office's window or a phone can send the desk an image now, its words where it can't and what sending one means by its class (IMG6), which the Swift engine never had", "stays: Go-only, the phone's 📷 and its Settings note; the Mac runs the Go core"},
 	{"snapshot", ".upstairs.desks[].photo", "extra", "whether the office's window or a phone can send the desk an image now, its words where it can't and what sending one means by its class (IMG6), which the Swift engine never had", "stays: Go-only, the phone's 📷 and its Settings note; the Mac runs the Go core"},
+	{"snapshot", ".ownerBoard", "extra", "the owner's board, its cards oldest first and their count (1.26.4 OB1), in the snapshot of the office's own window and the paired phones alone, never the screen saver's, which the Swift engine never had", "stays: Go-only, the office's wall piece (OB2); the Mac runs the Go core"},
 }
 
 // contractAsk is a fixture's request: who asks, its query, headers and body, and what's set up first.

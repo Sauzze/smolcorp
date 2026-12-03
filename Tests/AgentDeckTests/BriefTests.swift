@@ -115,10 +115,13 @@ final class BriefTests: XCTestCase {
         }
     }
 
-    /// Every shipped role has its own brief, in their order, with its questions; the Security guard's is the security auditor's.
+    /// Every shipped role has its own brief, with its name and questions; the Security guard's is the security auditor's.
+    /// Since 1.26.4 every brief of the library is a shipped role's own: the library keeps the order it has always had
+    /// (the briefs fixture holds it), and the roles are in theirs, the library's last twelve by kind.
     func testShippedRolesHaveTheirOwnBriefWithTheirQuestions() throws {
         let shipped = Role.shipped.map(\.id).filter { $0 != "securityguard" }
-        XCTAssertEqual(Array(Brief.libraryIDs.prefix(shipped.count)), shipped)
+        XCTAssertEqual(Brief.libraryIDs.count, shipped.count)
+        XCTAssertEqual(Set(Brief.libraryIDs), Set(shipped))
         for id in shipped {
             let role = role(id)
             XCTAssertEqual(role.source, .library(id), id)
@@ -229,6 +232,18 @@ final class BriefTests: XCTestCase {
         XCTAssertEqual(by("own-1").questions, ["Where?"])
         XCTAssertEqual(by("reviewer"), { var r = role("reviewer"); r.brief = .library("reviewer"); return r }(), "1.7.1's is brought up to date")
         XCTAssertEqual(by("securityguard").brief, .library("security-auditor"), "the security auditor's")
+    }
+
+    /// A role of your own made from a library brief, as setup makes one (own-N), stands for the shipped role on that
+    /// brief: an upgrade doesn't add that one beside it. The Security guard, a shipped role on the security auditor's
+    /// brief, doesn't hold the Security auditor back. Desktop's TestAnUpgradeAddsTheTwelveAndKeepsEditedRoles is its twin.
+    func testAnOwnRoleOnALibraryBriefStandsForTheShippedOne() throws {
+        let own = #"{"id": "own-1", "name": "My pixels", "agent": "claude", "instructions": "Draw my pieces.", "brief": {"kind": "library", "id": "pixel-artist"}}"#
+        let left = ["pixel-artist", "security-auditor", "planner"]
+        let offered = String(decoding: try JSONEncoder().encode(Role.shipped.map(\.id).filter { !left.contains($0) }), as: UTF8.self)
+        let roles = try loaded("[\(own), \(try json(role("securityguard")))]", offered: #", "rolesOffered": \#(offered)"#)
+        XCTAssertEqual(roles.map(\.id), ["own-1", "securityguard", "security-auditor", "planner"])
+        XCTAssertEqual(roles.first?.source, .library("pixel-artist"))
     }
 
     func testAConfigsBriefsRoundTrip() throws {

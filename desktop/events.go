@@ -45,12 +45,15 @@ const (
 // eventEntry is one line. Its fields are in the order the Mac writes them
 // (sorted by name).
 type eventEntry struct {
-	Agent   string `json:"agent"`
-	At      int64  `json:"at"` // milliseconds since 1970
-	Detail  string `json:"detail"`
-	Folder  string `json:"folder"`
-	ID      int64  `json:"id"`
-	Kind    string `json:"kind"`
+	Agent  string `json:"agent"`
+	At     int64  `json:"at"` // milliseconds since 1970
+	Detail string `json:"detail"`
+	Folder string `json:"folder"`
+	ID     int64  `json:"id"`
+	Kind   string `json:"kind"`
+	// Owner is what the owner's board tells the GM's inbox whole (ownerboard.go): a hire's proposal, or the card the
+	// owner took down. Nothing for any other kind.
+	Owner   any    `json:"owner,omitempty"`
 	Session string `json:"session"`
 }
 

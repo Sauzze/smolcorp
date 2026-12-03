@@ -1142,6 +1142,8 @@ type eventStream struct {
 	notes  chan []byte
 	closed chan struct{}
 	once   sync.Once
+	// ownerBoard: a stream of the page's column, whose snapshot has the owner's board (ownerboard.go).
+	ownerBoard bool
 }
 
 func newEventStream() *eventStream {
@@ -1199,7 +1201,7 @@ func (rt *router) events(w http.ResponseWriter, r *request, phone string) {
 		return
 	}
 	keepOpen(w)
-	stream := rt.deck.attach(phone)
+	stream := rt.deck.attachAs(phone, r.UserAgent())
 	defer rt.deck.detach(stream)
 	writeEvents(w, r, flusher, stream, nil)
 }
@@ -1326,6 +1328,14 @@ func (rt *router) setup(w http.ResponseWriter, r *request) {
 	}
 	// The GM's memory: its read, a proposal and a withdrawal (memoryroutes.go; routes.go lists who may use each).
 	if d.memoryRoute(w, r) {
+		return
+	}
+	// The owner's board: its cards, the GM's and the page's, and a hire's proposal (ownerboard.go; routes.go lists who may use each).
+	if d.ownerRoute(w, r) {
+		return
+	}
+	// The list file the board also shows: the page's setting alone (ownerfile.go).
+	if d.ownerListRoute(w, r) {
 		return
 	}
 

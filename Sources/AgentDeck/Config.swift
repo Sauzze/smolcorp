@@ -248,7 +248,14 @@ final class Config: Codable {
         // was given the first five. rolesOffered is then every shipped role, as it's saved.
         if savedRoles != nil {
             let offered = field([String].self, .rolesOffered) ?? Role.offeredBefore
-            roles = Role.checked(roles + Role.shipped.filter { role in !offered.contains(role.id) && !roles.contains { $0.id == role.id } })
+            // A role of your own on a shipped role's library brief, as setup's brief library made them before that role
+            // shipped, stands for it: the shipped one isn't added beside it, and is still marked offered. Shipped roles
+            // don't count, so the Security guard on the security auditor's brief doesn't hold that role back.
+            let shippedIDs = Set(Role.shipped.map(\.id))
+            let yours = Set(roles.filter { !shippedIDs.contains($0.id) && $0.source.kind == .library }.map(\.source.id))
+            roles = Role.checked(roles + Role.shipped.filter { role in
+                !offered.contains(role.id) && !roles.contains { $0.id == role.id } && !yours.contains(role.source.id)
+            })
         }
         musicEnabled = field(Bool.self, .musicEnabled) ?? false
         maxConfirm = field(Bool.self, .maxConfirm) ?? true

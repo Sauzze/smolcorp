@@ -245,6 +245,7 @@ var setupChangeWords = map[string]string{
 	"POST /setup/guard":             "changed the hires' guard",
 	"POST /setup/webhook":           "changed where events are sent (Tell other tools)",
 	"POST /setup/wifityping":        "changed typing over Wi-Fi",
+	"POST /setup/owner-list":        "changed the list file the owner's board shows",
 	"POST /setup/tailnet/serve":     "changed the office over Tailscale",
 	"POST /setup/peers":             "changed Floors from other Macs",
 	"POST /setup/peers/join":        "joined another Mac's floors",

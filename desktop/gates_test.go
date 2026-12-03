@@ -73,6 +73,10 @@ func TestEveryRouteIsDecidedAsTheGatesItWrapsDecideIt(t *testing.T) {
 				if isMemoryRoute(path) && (gm.allowed() || gm.why == managerOffAnswer) {
 					gm = refuse(http.StatusForbidden, memoryRouteRefusal)
 				}
+				// Nor the owner's board, the GM's own to keep (ownerboard.go), refused before the manager's switch too.
+				if isOwnerBoardRoute(path) && (gm.allowed() || gm.why == managerOffAnswer) {
+					gm = refuse(http.StatusForbidden, ownerBoardRouteRefusal)
+				}
 				// Nor a new project folder, the GM's own ask (gmproject.go), refused before the manager's switch too.
 				if path == gmProjectPath && (gm.allowed() || gm.why == managerOffAnswer) {
 					gm = refuse(http.StatusForbidden, gmProjectRefusal)

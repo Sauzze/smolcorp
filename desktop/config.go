@@ -113,6 +113,10 @@ type Config struct {
 	// OfficeKey is the keys that show and hide the office's window from anywhere, as the setup page records
 	// them (officekey.go): "" for ⌥⌘O, "off" for none. Held by the Mac app only; kept as set elsewhere.
 	OfficeKey string `json:"officeKey,omitempty"`
+	// OwnerListFile is Setup › Office and look's "Also show the list in this file" (ownerfile.go, 1.26.4 OB3): a .json
+	// file in the home folder whose items the owner's board shows beside its own, read-only. "" (off) unless set, and
+	// set by the page alone (/setup/owner-list): no GM, hire or tool reads or sets it.
+	OwnerListFile string `json:"ownerListFile,omitempty"`
 	// Listen is who can reach the server: "tailscale" (this computer and the
 	// Tailscale address only; the default on Windows and Linux) or "all" (every
 	// interface; the default elsewhere). Read at start. See listen.go.
@@ -313,8 +317,18 @@ func readConfig(vouch bool) *Config {
 			offered = rolesOfferedBefore
 		}
 		roles := checkedRoles(config.Roles)
+		// A role of your own on a shipped role's library brief, as setup's brief library made them before that
+		// role shipped, stands for it: the shipped one isn't added beside it, and is still marked offered. Shipped
+		// roles don't count, so the Security guard on the security auditor's brief doesn't hold that role back.
+		shipped, yours := shippedRoleIDs(), []string{}
+		for _, r := range roles {
+			if !slices.Contains(shipped, r.ID) && r.Brief != nil && r.Brief.Kind == "library" {
+				yours = append(yours, r.Brief.ID)
+			}
+		}
 		for _, role := range shippedRoles {
-			if !slices.Contains(offered, role.ID) && !slices.ContainsFunc(roles, func(r Role) bool { return r.ID == role.ID }) {
+			if !slices.Contains(offered, role.ID) && !slices.ContainsFunc(roles, func(r Role) bool { return r.ID == role.ID }) &&
+				!slices.Contains(yours, role.defaultBrief().ID) {
 				roles = append(roles, role)
 			}
 		}

@@ -34,6 +34,14 @@ Watch each hire's `STATUS.md` (the app watches it for you and tells you in `inbo
 - `BUDGET REQUEST`: follow the budget skill. Spend nothing before the owner says yes.
 - `DONE`: check the proof yourself, then recap and fire.
 
+## The owner's board
+A board on the office's ground floor shows the owner what waits on them. You keep it with `owner_list`, `owner_add`, `owner_done` and `owner_decline` (`smolcorp gm owner …`).
+- Put a card up when something waits on the owner: a signature, a page to look at, a decision, something to install, run, write, sign in to or tidy. Take it down once it's done. When the owner taps Done, your inbox hears `owner-done`.
+- A card is its kind, project (40 characters at most), title (120) and, if needed, a detail (600) and a page: an `https://` address, or a file in the owner's home folder. Plain text only: no invisible marks, no soft hyphens, no joined emoji. An address can't name this computer or the local network.
+- Hires only propose (`smolcorp gm owner propose`). Your inbox hears `owner-proposal`: put it up as it is with `owner_add` and its `proposal` id, or turn it down with `owner_decline` and a reason, which goes to the hire as mail.
+- At most 50 cards, and 10 proposals waiting from one hire. A refusal says why: fix the card and try again.
+- A card is never memory and never part of a brief: don't propose one as a memory note or copy one into a brief.
+
 ## Budget
 Estimate before anything costs money: a small pilot, the measured cost, then three options (A cheaper, B as planned, C better). The owner picks. A budget is an estimate to check, not a cap on quality.
 

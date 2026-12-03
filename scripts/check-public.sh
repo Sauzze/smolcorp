@@ -1,7 +1,8 @@
 #!/bin/bash
 # Fails if what's committed holds something that must never be public: an
 # Anthropic API key, an AWS access key ID or secret key, a name or path from the
-# maintainer's own machine, the folders of notes and briefs a personal build
+# maintainer's own machine, a private office pack or preset (in a file or in a
+# file's path), the folders of notes and briefs a personal build
 # keeps beside the code, or, in a line added since the release base, a name of
 # the team that builds it (in a clone without that base, in any line of its code,
 # pages, docs and workflows). A test that needs a key-shaped string puts it
@@ -11,9 +12,14 @@
 #
 # Run by CI on every push and pull request, and by scripts/release.sh before
 # it builds. The names it looks for are listed below only as SHA-256s, so this
-# file doesn't publish them itself: every word of every committed text file,
-# and every run of two and three words, lowercased, is hashed and looked up.
-# To add one, append its hash:
+# file doesn't publish them itself: every word of every committed text file
+# and of every committed path, and every run of two and three words,
+# lowercased, is hashed and looked up, as written and with its accents taken
+# off. A word is also refused if it starts with a private pack's id, or holds
+# one of the private names anywhere (PREFIXES and INSIDE below). The paths of
+# images, sounds and other files with a NUL byte in their first 8 KB (UTF-16
+# text among them) are checked; what they hold is not. To add a word, append
+# its hash:
 #
 #   printf '%s' 'smolcorp-public-check:<words, lowercase, one space apart>' | shasum -a 256
 
@@ -22,7 +28,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 git ls-files -z | python3 -I -c '
-import hashlib, os, re, subprocess, sys
+import functools, hashlib, os, re, subprocess, sys, unicodedata
 
 SALT = "smolcorp-public-check:"
 FORBIDDEN = set("""
@@ -48,7 +54,90 @@ be749ba2d8f48610a3c3367bff24e9b260d3b8393e73a2c5b6804562e598f1bb
 910c9a93fab838619c264becbef6d189e8304d541718355fb76b33466e15e7d5
 51bd3863dcd03c134a31cd60c13f179934a3fc1c8c25b47a9e85cd19b62c34cb
 6828a5f9092bab4d80dfb88766d987e614eca27181e8d2e7bbd943fcadeab7c0
+a82c4f3327890b6f743b2aed6d2f16a62ce49113203ae2ac83a1e23493aaaa82
+e993dd090832376d1bd2e3c35e19baac84da6e1a18f6540fa504bd2869ed4f55
+98a336c243e0b62484fe499b4ca55fb0cabb7f06e0661d0e472e06b953c4277f
+22f86d434fd69de17c961d9fe095d70a3cc339e04a3a34b125a297b3a81135a3
+76cbba42f5fdf416bbf279f6faa8e1c3b611fd7927a05b9bb6b7afec257927ad
+df2794a24ffe7ffb750b32dd41aaade77cdba0e22479f07f42d073d566b86875
+12e14da686e715c96f4f6350d8151af8fff579b45e8dfe4f183bd00a61f74d65
+517c4e9ba668834df5c9fd67af231f17b66c13368d2532d78c69a8b558e8f668
+afd0779515361b848b80c2d0d2d668763ba8163ab81a80e479d062306deaa4fd
+4c77e0d24f52daec868816a99814b70f780d7e9b6620baa2466d211340b6a413
+022121c843ef3171828cf685095273b01e1c6dbb088e7a87b7c001277eac46ef
+744f33e8bf021fc4e55e89edd3eec62554af971c0fcef6ab11e1a7d50bbbd059
+c785e2bb4ce0a47f33600466a91a7bcc1dc4f090104fe46de9289a00140b25ba
+c59cf7a8b4d7a041334f3b4cb894d89709c4319eec6d9826710313348ab2db12
+60eedd25064fbb8afe945e5a63b0a35d58e2c49fb1e786846b71da19a2f6e6ea
+7e71e27e1247a36274fc080a2003d2d7f86772035ccb022b17f7526ff2cbce5e
+309cdf82841020535e53402e52219d86e3ecda637df72baacb8282e34e752a96
+c5ca3eef7ddcaa1843b3427376a87aba184b8e4b36f8f14a39dcee4e6b5cc0cc
+649e9fb98b216f7170f0618790e79f843985a35e90086bcf19601e5dc72920b1
+b55976efa15289684801a53489121b355c6f3e512928cf612245c3455d63c2a3
 """.split())
+# Words that must not even start a word (nor be the word), as (length, hash): a private pack names its pieces by
+# gluing its id to the piece (its id + "sign", say), and a private preset its files and its parts.
+PREFIXES = {(9, "4a10086b577f5502d1f24e8e583beed91595af1526905d561dfe8cdf86ac063b"),
+            (6, "0ad987d542e9df0e5411cdf964e803801b9ecc66fda56efcd63fcf880f05497e"),
+            (7, "d7db9b1f6c3c36a51dad9119902efe31be87d36b751949b98681c8348d640ac6"),
+            (7, "a28d008563df7d5997779e5a224e80d8241ba1497f82e9e306f1b92117c035af"),
+            (8, "8d232d08bace3f9c7d22e4e3f2fc7b80bb78a007c9c43c0c533eaceedc47e83b"),
+            (12, "afd0779515361b848b80c2d0d2d668763ba8163ab81a80e479d062306deaa4fd"),
+            (10, "98a336c243e0b62484fe499b4ca55fb0cabb7f06e0661d0e472e06b953c4277f")}
+# Names that must not be anywhere inside a word either, as (length, hash): the first and last names of a private
+# client, which the ids of her outfits glue after the letters of a pack or a studio, and the name of a private company and
+# the id of a private studio, which a private build glues after other words in its test names and identifiers.
+INSIDE = {(6, "a82c4f3327890b6f743b2aed6d2f16a62ce49113203ae2ac83a1e23493aaaa82"),
+          (5, "e993dd090832376d1bd2e3c35e19baac84da6e1a18f6540fa504bd2869ed4f55"),
+          (12, "afd0779515361b848b80c2d0d2d668763ba8163ab81a80e479d062306deaa4fd"),
+          (10, "98a336c243e0b62484fe499b4ca55fb0cabb7f06e0661d0e472e06b953c4277f")}
+# A stand-in list, for the rows that test these rules (desktop/checkpublicrules_test.go) without spelling a real word:
+# "word:<hash>", "start:<length>:<hash>" or "inside:<length>:<hash>" entries, each added to its list above. Nothing
+# here takes an entry out of a list or lets a word through, so it can only refuse more.
+for entry in os.environ.get("SMOLCORP_CHECK_PUBLIC_STAND_IN", "").split():
+    kind, _, rest = entry.partition(":")
+    if kind == "word" and re.fullmatch(r"[0-9a-f]{64}", rest):
+        FORBIDDEN.add(rest)
+    elif kind in ("start", "inside") and re.fullmatch(r"[1-9][0-9]*:[0-9a-f]{64}", rest):
+        size, digest = rest.split(":")
+        (PREFIXES if kind == "start" else INSIDE).add((int(size), digest))
+    else:
+        sys.exit(f"SMOLCORP_CHECK_PUBLIC_STAND_IN: {entry} is not word:<hash>, start:<length>:<hash> or inside:<length>:<hash>")
+PREFIX_SIZES = sorted({size for size, _ in PREFIXES})
+INSIDE_SIZES = sorted({size for size, _ in INSIDE})
+
+def hashed(text):
+    return hashlib.sha256((SALT + text).encode()).hexdigest()
+
+@functools.cache
+def glued(word):
+    """Whether word starts with the id of a private pack, or holds a private name anywhere in it."""
+    return (any((size, hashed(word[:size])) in PREFIXES for size in PREFIX_SIZES if len(word) >= size)
+            or any((size, hashed(word[i:i + size])) in INSIDE for size in INSIDE_SIZES for i in range(len(word) - size + 1)))
+
+def word_lists(text):
+    """The words of text, lowercased and split at anything but a letter or a digit; then, if some of its lines have
+    other letters, the words of those lines with their accents taken off (NFKD, without the combining marks), so an
+    accented name is still read."""
+    lists = [re.findall(r"[a-z0-9]+", text.lower())]
+    if not text.isascii():
+        text = unicodedata.normalize("NFKD", "\n".join(line for line in text.split("\n") if not line.isascii()))
+        lists.append(re.findall(r"[a-z0-9]+", text.translate({ord(c): None for c in set(text) if unicodedata.combining(c)}).lower()))
+    return lists
+
+def forbidden(text):
+    """Where text first holds a private word, or run of one to three words, or None."""
+    for accents_off, words in enumerate(word_lists(text)):
+        hit = next(((i, 1) for i, word in enumerate(words) if glued(word)), None)
+        for size in (1, 2, 3):
+            for i in range(len(words) - size + 1 if hit is None else 0):
+                if hashlib.sha256((SALT + " ".join(words[i:i + size])).encode()).hexdigest() in FORBIDDEN:
+                    hit = i, size
+                    break
+        if hit:
+            return f"words {hit[0] + 1}-{hit[0] + hit[1]}" + (" of its lines with accents, read without them" if accents_off else "")
+    return None
+
 API_KEY = re.compile(rb"sk-ant-[A-Za-z0-9_-]{8,}")
 # An AWS access key ID (AKIA… for a long-lived key, ASIA… for a temporary one), and a
 # secret key: a run of 40 of its characters with capitals, small letters and digits, on
@@ -73,6 +162,11 @@ for name in all_names:
     if name.startswith(KEPT_OUT):
         problems.append(f"{name}: this folder is never committed")
         continue
+    # The path too, so the pictures and sounds of a private pack, which are not read as text, cannot come in under
+    # their own names.
+    if forbidden(name):
+        problems.append(f"{name}: a personal name in the path")
+        continue
     try:
         data = open(name, "rb").read()
     except OSError:
@@ -85,16 +179,9 @@ for name in all_names:
         problems.append(f"{name}: what looks like an AWS access key ID")
     if aws_secret(data):
         problems.append(f"{name}: what looks like an AWS secret key")
-    words = re.findall(r"[a-z0-9]+", data.decode("utf-8", "replace").lower())
-    found = False
-    for size in (1, 2, 3):
-        for i in range(len(words) - size + 1):
-            if hashlib.sha256((SALT + " ".join(words[i:i + size])).encode()).hexdigest() in FORBIDDEN:
-                problems.append(f"{name}: a personal name or path (words {i + 1}-{i + size})")
-                found = True
-                break
-        if found:
-            break
+    where = forbidden(data.decode("utf-8", "replace"))
+    if where:
+        problems.append(f"{name}: a personal name or path ({where})")
 
 # The Mac app logs nothing, so nothing it holds, as the Summary key, can end up
 # in a log: no print, NSLog, os_log or Logger outside #if DEBUG.

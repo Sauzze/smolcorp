@@ -37,6 +37,12 @@ const (
 	// Another Mac paired for floors (peers_mac.go), with its peer key, over Tailscale, with the setting on: let in by
 	// servePeer alone, before the router's other checks, never as a phone or the window. Its rows are under /peer/.
 	accessPeer
+	// The office, as the devices whose snapshot has the owner's board (readsOwnerBoard): the office's window on this
+	// computer (the Mac app's, the office in a browser, Windows' own window) and every paired device but the screen
+	// saver, told apart by the name it paired under or the program it asks with. lets admits any caller that reached
+	// the table; servePhoneRoute then keeps the screen saver out, before the row's handler, with the row's refusal.
+	// The owner's board's Done (ownerboard.go).
+	accessOffice
 )
 
 // phoneRoute is one row of the table.
@@ -145,6 +151,9 @@ func (a access) lets(r *request, phoneID string) bool {
 			return r.ownWindow
 		}
 		return !r.windowDevice && r.ownerTapOverTailnet()
+	case accessOffice:
+		// The screen saver is kept out by servePhoneRoute, which holds the deck's lock to read the paired names.
+		return phoneID != ""
 	}
 	// accessPeer: a phone or the window, never; another Mac is let in by servePeer.
 	return false
@@ -161,13 +170,21 @@ func (d *Deck) servePhoneRoute(w http.ResponseWriter, r *request, phoneID string
 	if row == nil {
 		return false
 	}
-	if dormantRoute(r.URL.Path) || !row.access.lets(r, phoneID) {
+	if dormantRoute(r.URL.Path) || !row.access.lets(r, phoneID) || row.access == accessOffice && !d.officeReads(r, phoneID) {
 		d.refuseByRow(w, row)
 		return true
 	}
 	r.phoneID = phoneID
 	row.serve(d, w, r, r.URL.Query().Get("session"))
 	return true
+}
+
+// officeReads is whether a caller of accessOffice's is the office whose snapshot has the owner's board: never the
+// screen saver.
+func (d *Deck) officeReads(r *request, phoneID string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.readsOwnerBoard(phoneID, r.UserAgent())
 }
 
 // refuseByRow answers a request its row keeps out: a feature this version leaves off (dormant.go) as off, before

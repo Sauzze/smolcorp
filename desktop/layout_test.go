@@ -879,3 +879,61 @@ func TestAPositionFarOutOfRangeStopsAtTheEdge(t *testing.T) {
 		t.Errorf("the window hangs at %d, want %d", got, wallLength)
 	}
 }
+
+// The owner board's place (1.26.4), as Arrange put it on the ground floor: one `ownerboard` entry in each shape's wall,
+// besides the wall's 12 pieces and after them, its x kept on the wall (clamped, as every piece's is), and the first
+// given if there are more. A floor upstairs never has one. Saved and read again, it's as it was. An app before 1.26.4
+// checks the wall against wallChoices alone, which doesn't have it, and so leaves it out.
+func TestTheOwnerBoardsPlaceIsKeptOnTheGroundFloorOnly(t *testing.T) {
+	if slices.Contains(wallChoices, ownerBoardKind) {
+		t.Fatal("the owner board is one of the wall's choices: a random wall could get it, and older apps would keep it")
+	}
+	twelve := ""
+	for i := range hungMost {
+		twelve += fmt.Sprintf(`{"kind": "poster", "x": %d}, `, 30+i)
+	}
+	given := `{"plan": {"hung": {
+		"wide": [{"kind": "window", "x": 42}, {"kind": "ownerboard", "x": 140}, {"kind": "poster", "x": 97}, {"kind": "ownerboard", "x": 60}, {"kind": "pinboard", "x": 124}],
+		"tall": [` + twelve + `{"kind": "ownerboard", "x": -5}, {"kind": "poster", "x": 400}]}},
+		"floorPlans": {"1": {"hung": {"wide": [{"kind": "ownerboard", "x": 100}, {"kind": "window", "x": 42}], "tall": [{"kind": "ownerboard", "x": 1e9}]}}}}`
+	var room Room
+	if err := json.Unmarshal([]byte(given), &room); err != nil {
+		t.Fatal(err)
+	}
+	wide := []HungPiece{{"window", 42}, {"poster", 97}, {"pinboard", 124}, {"ownerboard", 140}}
+	if room.Plan.Hung.Wide == nil || !slices.Equal(*room.Plan.Hung.Wide, wide) {
+		t.Errorf("the ground floor's wide wall is %v, want %v", room.Plan.Hung.Wide, wide)
+	}
+	tall := *room.Plan.Hung.Tall
+	if len(tall) != hungMost+1 || tall[hungMost] != (HungPiece{"ownerboard", 0}) || tall[hungMost-1] != (HungPiece{"poster", 30 + hungMost - 1}) {
+		t.Errorf("the ground floor's tall wall is %v: want its 12 pieces, then the board clamped to 0", tall)
+	}
+	up := room.FloorPlans["1"]
+	if up.Hung.Wide == nil || !slices.Equal(*up.Hung.Wide, []HungPiece{{"window", 42}}) || up.Hung.Tall == nil || len(*up.Hung.Tall) != 0 {
+		t.Errorf("2F's wall is %v and %v: the board has no place upstairs", up.Hung.Wide, up.Hung.Tall)
+	}
+	// Saved and read again, as it was
+	var again Room
+	if err := json.Unmarshal(must(json.Marshal(room)), &again); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(again.Plan, room.Plan) || !reflect.DeepEqual(again.FloorPlans, room.FloorPlans) {
+		t.Errorf("after saving: %+v and %+v, want %+v and %+v", again.Plan, again.FloorPlans, room.Plan, room.FloorPlans)
+	}
+	// The wall as the office writes it after one Arrange move with the board up: every piece at its own x, the poster
+	// the board hangs over among them, and the board's own place
+	written := `{"plan": {"hung": {"wide": [{"kind": "window", "x": 42}, {"kind": "whiteboard", "x": 69}, {"kind": "poster", "x": 97},
+		{"kind": "pinboard", "x": 124}, {"kind": "window", "x": 237}, {"kind": "ownerboard", "x": 97}]}}}`
+	var office Room
+	if err := json.Unmarshal([]byte(written), &office); err != nil {
+		t.Fatal(err)
+	}
+	var back Room
+	if err := json.Unmarshal(must(json.Marshal(office)), &back); err != nil {
+		t.Fatal(err)
+	}
+	kept := []HungPiece{{"window", 42}, {"whiteboard", 69}, {"poster", 97}, {"pinboard", 124}, {"window", 237}, {"ownerboard", 97}}
+	if back.Plan.Hung.Wide == nil || !slices.Equal(*back.Plan.Hung.Wide, kept) {
+		t.Errorf("the office's wall after saving is %v, want %v", back.Plan.Hung.Wide, kept)
+	}
+}

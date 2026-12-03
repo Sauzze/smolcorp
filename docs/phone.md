@@ -36,6 +36,7 @@ the folder the agent started in, or the top of its git repository.
 | **The red button** | ☢ Max effort for the picked session, in one press. |
 | **The mic, held** | Talk to Claude Code. Let go, and Claude sends what you said once it's three words or more. |
 | **Two fingers, dragged** | Scroll the picked session's Terminal window; tap with two to jump back to the bottom. Off until you turn on **Let two fingers scroll Terminal** on the setup page. |
+| **The board on the ground floor's wall** | What waits on you, pinned by your General Manager. Tap a note or the board for the list, which fills the screen; **Done** takes a card down and tells the GM, and a web page opens in a new tab. See [Your board](office.md#your-board-waiting-on-you). |
 
 How the people show what their sessions are doing is under
 [The office](office.md#the-office). The room's edge glows while an agent is waiting on

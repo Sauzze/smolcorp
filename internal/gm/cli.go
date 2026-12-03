@@ -112,6 +112,23 @@ Commands:
                                 about the owner (user) quotes the owner's own
                                 words; a fact may say what you saw instead
   memory withdraw <id>          take back a proposal still waiting
+  owner list                    the owner's board: the cards of what waits on
+                                the owner, oldest first, and the proposals
+                                your hires sent
+  owner add --kind K --project P --title T [--detail D] [--page P]
+                                put a card up: kind is sign, look, decide,
+                                install, run, write, sign-in, tidy or other;
+                                the page an https:// address, or a file in
+                                the owner's home folder (.md .txt .pdf .png
+                                .jpg .jpeg .gif .webp)
+  owner add --proposal ID       put a hire's proposal up as it is
+  owner done <id>               take a card down
+  owner decline <id> [--reason R]
+                                turn a hire's proposal down; the reason goes
+                                to the hire as mail
+  owner propose --kind K --project P --title T [--detail D] [--page P]
+                                a hire's: propose a card to the GM, who puts
+                                it up or turns it down
   project new <name> [--clone <https address>]
                                 start a new project: Smolcorp makes the folder
                                 <name> in your projects folder (a plain one, or
@@ -131,8 +148,8 @@ hire the GM again from Setup.
 --json prints the app's answer as it was served. The port is $SMOLCORP_PORT
 (default 7710); the token is $SMOLCORP_GM_TOKEN, which a GM hired from Setup and
 one started with login have. No file holds it.
-With $SMOLCORP_HIRE_KEY set you are a hire: only send and preview work, signed
-with that key; the GM token is never read or sent.
+With $SMOLCORP_HIRE_KEY set you are a hire: only send, preview and owner
+propose work, signed with that key; the GM token is never read or sent.
 
 Exit codes: 0 ok, 1 refused or an error from the app, 2 usage, 3 app not running.
 `
@@ -163,6 +180,8 @@ func run(args []string, env Env, stdout, stderr io.Writer) int {
 		return runPreview(rest, env, stdout, stderr)
 	case "memory":
 		return runMemory(rest, env, stdout, stderr)
+	case "owner":
+		return runOwner(rest, env, stdout, stderr)
 	case "project":
 		return runProject(rest, env, stdout, stderr)
 	case "login":

@@ -453,7 +453,7 @@ func (r Room) checked() Room {
 		Plan: r.Plan.checked(), FloorPlans: map[string]Plan{}}
 	for floor, plan := range r.FloorPlans {
 		if slices.Contains(floorPlanKeys, floor) {
-			checked.FloorPlans[floor] = plan.checked()
+			checked.FloorPlans[floor] = plan.checked().withoutOwnerBoard()
 		}
 	}
 	for i := range checked.Wall {
@@ -674,6 +674,10 @@ const (
 	wallLength = 448
 	// wallMiddle is where a piece goes on the wall when it doesn't say.
 	wallMiddle = 110
+	// ownerBoardKind is the owner board's place on the ground floor's wall, as Arrange put it (1.26.4): kept once in
+	// each shape, besides the wall's pieces, and never on a floor upstairs. It isn't one of wallChoices, so no wall
+	// gets it from a choice, and an app before 1.26.4 leaves it out.
+	ownerBoardKind = "ownerboard"
 )
 
 // Added is the pieces added to the lounge, for each shape of the room: any
@@ -836,8 +840,22 @@ func wholeWithin(n float64, reach int) int {
 	return int(math.Round(max(-float64(reach), min(float64(reach), n))))
 }
 
+// withoutOwnerBoard is the arrangement with no owner board on its wall: a
+// floor upstairs, which never has one.
+func (p Plan) withoutOwnerBoard() Plan {
+	drop := func(given *[]HungPiece) *[]HungPiece {
+		if given == nil {
+			return nil
+		}
+		kept := slices.DeleteFunc(slices.Clone(*given), func(piece HungPiece) bool { return piece.Kind == ownerBoardKind })
+		return &kept
+	}
+	p.Hung = Hung{Wide: drop(p.Hung.Wide), Tall: drop(p.Hung.Tall)}
+	return p
+}
+
 // checked is the arrangement with every piece within reach, at a size it can
-// be, and put away only if it can be.
+// be, and put away only if it can be; on the wall, the owner board's place once.
 func (p Plan) checked() Plan {
 	pieces := func(given map[string]Piece) map[string]Piece {
 		checked := map[string]Piece{}
@@ -889,14 +907,22 @@ func (p Plan) checked() Plan {
 		if given == nil {
 			return nil
 		}
-		checked := []HungPiece{}
+		checked, board := []HungPiece{}, []HungPiece{}
 		for _, piece := range *given {
+			piece.X = max(0, min(wallLength, piece.X))
+			// The owner board's place, the first given, besides the wall's hungMost pieces
+			if piece.Kind == ownerBoardKind {
+				if len(board) == 0 {
+					board = append(board, piece)
+				}
+				continue
+			}
 			if piece.Kind == "bare" || !slices.Contains(wallChoices, piece.Kind) || len(checked) == hungMost {
 				continue
 			}
-			piece.X = max(0, min(wallLength, piece.X))
 			checked = append(checked, piece)
 		}
+		checked = append(checked, board...)
 		return &checked
 	}
 	return Plan{Wide: pieces(p.Wide), Tall: pieces(p.Tall), Added: Added{Wide: added(p.Added.Wide), Tall: added(p.Added.Tall)},

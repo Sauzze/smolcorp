@@ -80,6 +80,39 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(again.plan, room.plan)
     }
 
+    /// The owner board's place (1.26.4), as Arrange put it on the ground floor: one entry in each shape's wall, besides the
+    /// wall's 12 pieces and after them, its x clamped as every piece's is, the first given if there are more. A floor
+    /// upstairs never has one. Saved and read again, it's as it was.
+    func testTheOwnerBoardsPlaceIsKeptOnTheGroundFloorOnly() throws {
+        XCTAssertFalse(Room.wallChoices.contains(Plan.ownerBoard), "no random wall gets it, and older apps leave it out")
+        let twelve = (0..<Plan.hungMost).map { #"{"kind": "poster", "x": \#(30 + $0)}, "# }.joined()
+        let json = #"{"plan": {"hung": {"wide": [{"kind": "window", "x": 42}, {"kind": "ownerboard", "x": 140}, {"kind": "poster", "x": 97},"#
+            + #" {"kind": "ownerboard", "x": 60}, {"kind": "pinboard", "x": 124}], "tall": ["# + twelve
+            + #"{"kind": "ownerboard", "x": -5}, {"kind": "poster", "x": 400}]}},"#
+            + #" "floorPlans": {"1": {"hung": {"wide": [{"kind": "ownerboard", "x": 100}, {"kind": "window", "x": 42}], "tall": [{"kind": "ownerboard", "x": 1e9}]}}}}"#
+        let room = try JSONDecoder().decode(Room.self, from: Data(json.utf8))
+        XCTAssertEqual(room.plan.hung.wide, [Plan.HungPiece(kind: "window", x: 42), Plan.HungPiece(kind: "poster", x: 97),
+                                             Plan.HungPiece(kind: "pinboard", x: 124), Plan.HungPiece(kind: "ownerboard", x: 140)])
+        let tall = try XCTUnwrap(room.plan.hung.tall)
+        XCTAssertEqual(tall.count, Plan.hungMost + 1)
+        XCTAssertEqual(tall.last, Plan.HungPiece(kind: "ownerboard", x: 0))
+        XCTAssertEqual(tall[Plan.hungMost - 1], Plan.HungPiece(kind: "poster", x: 30 + Plan.hungMost - 1))
+        XCTAssertEqual(room.floorPlans["1"]?.hung.wide, [Plan.HungPiece(kind: "window", x: 42)])
+        XCTAssertEqual(room.floorPlans["1"]?.hung.tall, [])
+        let again = try JSONDecoder().decode(Room.self, from: JSONEncoder().encode(room))
+        XCTAssertEqual(again.plan, room.plan)
+        XCTAssertEqual(again.floorPlans, room.floorPlans)
+        // The wall as the office writes it after one Arrange move with the board up: every piece at its own x, the
+        // poster the board hangs over among them, and the board's own place, as the Go row has it
+        let written = #"{"plan": {"hung": {"wide": [{"kind": "window", "x": 42}, {"kind": "whiteboard", "x": 69}, {"kind": "poster", "x": 97},"#
+            + #" {"kind": "pinboard", "x": 124}, {"kind": "window", "x": 237}, {"kind": "ownerboard", "x": 97}]}}}"#
+        let office = try JSONDecoder().decode(Room.self, from: Data(written.utf8))
+        let back = try JSONDecoder().decode(Room.self, from: JSONEncoder().encode(office))
+        XCTAssertEqual(back.plan.hung.wide, [Plan.HungPiece(kind: "window", x: 42), Plan.HungPiece(kind: "whiteboard", x: 69),
+                                             Plan.HungPiece(kind: "poster", x: 97), Plan.HungPiece(kind: "pinboard", x: 124),
+                                             Plan.HungPiece(kind: "window", x: 237), Plan.HungPiece(kind: "ownerboard", x: 97)])
+    }
+
     /// A desk can give whoever sits at it an outfit and its colour; anything else can't, and an outfit the office doesn't have is Auto.
     func testADeskKeepsTheOutfitItGives() throws {
         let json = #"{"plan": {"wide": {"desk2": {"outfit": "pirate", "colour": "teal"}, "desk3": {"outfit": "ballgown", "colour": "plaid"}, "pong": {"outfit": "pirate"}}}}"#

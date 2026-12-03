@@ -2737,6 +2737,218 @@
   }
 
   /**
+   * The owner board (1.26.4): what waits on the office's owner, as the page's snapshot gives it (`ownerBoard`, which only
+   * the owner's own Mac window and paired phones get), hung on the ground floor's wall and listed over the room. Its
+   * words, warmth and icons, and the list on the page, as plain functions of what they're given. A card's words go in
+   * as text, never as HTML.
+   */
+  const OWNER_BOARD = {
+    /** Its kind on the wall: never one of WALL_CHOICES, so no random wall gets it. */
+    KIND: 'ownerboard',
+    /** How much of the wall it takes: the board, 38 wide, its badge past its corner, and a pixel beside them. */
+    WIDTH: 42,
+    /** The most notes on it, two rows of five, oldest first: the badge and the list count every card. */
+    NOTES: 10,
+    /** Its top on the wall, in art pixels: its badge clear of December's string lights, its foot on the rail. */
+    TOP: 9,
+    /** What the list calls each kind of card. */
+    LABELS: { sign: 'signature', look: 'to look at', decide: 'decision', install: 'install', run: 'to run', write: 'to write',
+      'sign-in': 'sign-in', tidy: 'to tidy', other: 'other' },
+    /** Each kind's icon, 4 × 5: a pen, an eye, a question mark, an arrow, a play sign, lines, a key, a tick, a plain dot. */
+    ICONS: {
+      sign: ['0001', '0011', '0110', '1100', '1000'], look: ['0000', '0110', '1001', '0110', '0000'],
+      decide: ['0110', '1001', '0010', '0000', '0010'], install: ['0110', '0110', '1111', '0110', '1111'],
+      run: ['1000', '1100', '1110', '1100', '1000'], write: ['1111', '0000', '1110', '0000', '1100'],
+      'sign-in': ['0110', '1001', '0110', '0010', '0011'], tidy: ['0000', '0001', '1010', '0100', '0000'],
+      other: ['0000', '0000', '0110', '0110', '0000'],
+    },
+    /** Each kind's icon as its dots, [x, y], worked out once. */
+    DOTS: {},
+    dotsOf: (kind) => OWNER_BOARD.DOTS[kind] || (OWNER_BOARD.DOTS[kind] = OWNER_BOARD.ICONS[kind]
+      .flatMap((line, y) => [...line].flatMap((on, x) => (on === '1' ? [[x, y]] : [])))),
+    /** Warmer as it waits: under 1 h, from 1 h, from 6 h, from 12 h. Each step's hours, its note's colour and shade. */
+    WARMTH: [[1, 0xf2e9a0, 0xd2c77a], [6, 0xf2c55b, 0xcfa23e], [12, 0xf2914a, 0xc97032], [Infinity, 0xe0574a, 0xb03c32]],
+    TITLE: 'Waiting on you',
+    FOOTER: "The GM adds a card when something waits on you, and takes it down when it's done. Employees ask the GM; only the GM pins a card.",
+    /** A card's colour and shade, `ms` after it went up: one whose time can't be read is new. */
+    warmthOf: (ms) => OWNER_BOARD.WARMTH.find(([below]) => !(ms / 3600000 >= below)).slice(1),
+    /** How long a card has waited, on its chip: "32 min", "13 h", and from 72 h, "3 d". */
+    ageOf(ms) {
+      const minutes = Math.max(0, Math.floor((Number.isFinite(ms) ? ms : 0) / 60000)), hours = Math.floor(minutes / 60);
+      return hours < 1 ? `${Math.max(1, minutes)} min` : hours < 72 ? `${hours} h` : `${Math.floor(hours / 24)} d`;
+    },
+    /** The badge: none on an empty board, 1 to 9, then 9+. */
+    badgeOf: (count) => (count < 1 ? '' : count <= 9 ? String(count) : '9+'),
+    /** The line under the list's title: `n` things, `shown` of them listed, the snapshot's oldest 50 at most (OB-CONTRACT §3). */
+    wordsOf: (n, shown = n) => (n < 1 ? 'Nothing waits on you. Your GM keeps this board.'
+      : `${n} ${n === 1 ? 'thing' : 'things'}, oldest first${shown > 0 && shown < n
+        ? ` (${shown === 1 ? 'the oldest is shown' : `the ${shown} oldest are shown`})` : ''}. Your GM keeps this board.`),
+    /** A card's line under its title: its project and kind, and for a card from a file, whose list it's from. */
+    metaOf: (card) => `${card.project} · ${OWNER_BOARD.LABELS[card.kind]}${card.source === 'file' ? ` · from ${card.by}'s list` : ''}`,
+    /** Whether a card's page is a web page, which any page can open: anything else is a file, which only the Mac's window opens. */
+    isWeb: (page) => /^https:\/\/\S+$/.test(page),
+    /**
+     * The board as the snapshot gives it, or null with none: its cards, oldest first, each one's words as strings, its
+     * kind one the list knows (else `other`) and `since` in ms (NaN where it can't be read); and `count`, every card.
+     */
+    boardOf(given) {
+      if (!given || typeof given !== 'object' || !Array.isArray(given.cards)) return null;
+      const text = (value) => (typeof value === 'string' ? value : '');
+      const cards = given.cards.filter((card) => card && typeof card === 'object' && typeof card.id === 'string' && card.id)
+        .map((card) => ({
+          id: card.id, kind: Object.hasOwn(OWNER_BOARD.LABELS, card.kind) ? card.kind : 'other', project: text(card.project),
+          title: text(card.title), detail: text(card.detail), page: text(card.page), since: Date.parse(text(card.since)),
+          by: text(card.by), source: text(card.source),
+        }));
+      // Every card, those it carries and those past its oldest 50, never fewer than it carries; none without cards
+      const count = Number.isInteger(given.count) && given.count >= cards.length ? given.count : cards.length;
+      return { cards, count: cards.length ? count : 0 };
+    },
+
+    CSS: `
+.ob-panel { position: fixed; z-index: 7; box-sizing: border-box; display: flex; flex-direction: column; max-width: calc(100vw - 16px);
+  background: rgba(20, 22, 29, .97); border: 2px solid #f2b84b; border-radius: 11px; padding: 14px 12px 10px; color: #ecebe6;
+  font: 13px/1.35 -apple-system, system-ui, sans-serif; box-shadow: 0 10px 30px rgba(0, 0, 0, .5); outline: none; }
+.ob-panel * { box-sizing: border-box; }
+.ob-tip { position: absolute; top: -10px; border: 9px solid transparent; border-top: 0; border-bottom: 10px solid #f2b84b; }
+.ob-tip::after { content: ''; position: absolute; left: -7px; top: 3px; border: 7px solid transparent; border-top: 0; border-bottom: 8px solid #14161d; }
+.ob-full { inset: 0; width: auto !important; max-width: none; max-height: none !important; border: 0; border-radius: 0;
+  padding: max(14px, env(safe-area-inset-top)) 12px max(10px, env(safe-area-inset-bottom)); }
+.ob-full .ob-tip { display: none; }
+.ob-head { display: flex; align-items: center; justify-content: space-between; padding: 0 8px; }
+.ob-title { margin: 0; font-size: 19px; font-weight: 700; }
+.ob-x { background: none; border: 0; color: #a3a3a0; font-size: 24px; line-height: 1; padding: 2px 6px; cursor: pointer; }
+.ob-words { margin: 2px 8px 8px; color: #a3a3a0; font-size: 11.5px; }
+.ob-rows { list-style: none; margin: 0; padding: 0; overflow-y: auto; min-height: 0; flex: 1 1 auto; border-top: 1px solid #2c2f37; }
+.ob-row { border-bottom: 1px solid #2c2f37; }
+.ob-open { background: #232733; border-radius: 7px; }
+.ob-line { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 9px 8px; background: none; border: 0; color: inherit;
+  font: inherit; text-align: left; cursor: pointer; }
+.ob-age { flex: 0 0 52px; text-align: center; border-radius: 10px; padding: 2px 0; color: #2a2230; font-weight: 700; font-size: 11px; }
+.ob-icon { flex: 0 0 3px; width: 3px; height: 3px; margin: 3px 9px 12px 0; color: #d8d4c8; }
+.ob-text { display: flex; flex-direction: column; min-width: 0; }
+.ob-name { font-weight: 600; font-size: 13.5px; color: #f4f1ea; overflow-wrap: anywhere; unicode-bidi: isolate; }
+.ob-meta { color: #9aa0ad; font-size: 10.5px; unicode-bidi: isolate; }
+.ob-more { padding: 0 8px 10px 88px; }
+.ob-detail { margin: 0 0 8px; color: #7fb2ff; font-size: 11px; white-space: pre-line; overflow-wrap: anywhere; unicode-bidi: isolate; }
+.ob-keys { display: flex; gap: 9px; flex-wrap: wrap; }
+.ob-key { border-radius: 13px; padding: 5px 15px; font: 600 11px/1.3 -apple-system, system-ui, sans-serif; cursor: pointer;
+  background: #2c3242; border: 1px solid #4a5266; color: #ecebe6; }
+.ob-done { background: #f2b84b; border-color: #f2b84b; color: #2a2230; }
+.ob-x:focus-visible, .ob-line:focus-visible, .ob-key:focus-visible { outline: 2px solid #f2b84b; outline-offset: 2px; }
+.ob-foot { margin: 8px 8px 0; color: #8a8f99; font-size: 10px; }
+@media (max-width: 480px) { .ob-more { padding-left: 8px; } }
+`,
+
+    /**
+     * The list on `doc`'s page, over the room. `hooks`: pick(id) opens a card (null: none), close(), done(id) or null
+     * where the page can't take a card down, opens(page), whether "Open the page" can, and open(card). Gives draw(state),
+     * `state` being { cards, open (an id or null), at (the page's clock, in ms) }; place(spot), `spot` being where its
+     * pointer goes, { x, y } in CSS pixels under the board, with the page's { width, height }, or `full` to fill the
+     * screen; and remove().
+     */
+    panel(doc, hooks) {
+      if (!doc.getElementById('owner-board-style')) {
+        const style = doc.createElement('style');
+        style.id = 'owner-board-style';
+        style.textContent = OWNER_BOARD.CSS;
+        doc.head.append(style);
+      }
+      const make = (tag, cls, text) => {
+        const el = doc.createElement(tag);
+        el.className = cls;
+        if (text !== undefined) el.textContent = text;
+        return el;
+      };
+      const key = (cls, text, press) => {
+        const b = make('button', cls, text);
+        b.type = 'button';
+        b.addEventListener('click', () => press());
+        return b;
+      };
+      const hex = (n) => `#${n.toString(16).padStart(6, '0')}`;
+      // Its icon in pixels, each a shadow of the one square, in the row's colour
+      const icon = (kind) => {
+        const el = make('span', 'ob-icon');
+        el.setAttribute('aria-hidden', 'true');
+        el.style.boxShadow = OWNER_BOARD.dotsOf(kind).map(([x, y]) => `${x * 3}px ${y * 3}px`).join(', ');
+        return el;
+      };
+      // The line a click was on, by its card: the keyboard is put back there once the rows are drawn again. So it is
+      // for a line or a button the keyboard is on (`held`, each to its card) when the rows are drawn again for any reason
+      let focusOn = null;
+      const lines = new Map(), held = new Map();
+      const row = (card, at, open) => {
+        const li = make('li', open ? 'ob-row ob-open' : 'ob-row');
+        const line = key('ob-line', undefined, () => {
+          focusOn = card.id;
+          hooks.pick(open ? null : card.id);
+        });
+        lines.set(card.id, line);
+        held.set(line, card.id);
+        line.setAttribute('aria-expanded', String(open));
+        const age = make('span', 'ob-age', OWNER_BOARD.ageOf(at - card.since));
+        age.style.background = hex(OWNER_BOARD.warmthOf(at - card.since)[0]);
+        const words = make('span', 'ob-text');
+        words.append(make('b', 'ob-name', card.title), make('span', 'ob-meta', OWNER_BOARD.metaOf(card)));
+        line.append(age, icon(card.kind), words);
+        li.append(line);
+        if (open) {
+          const more = make('div', 'ob-more'), keys = make('div', 'ob-keys');
+          if (card.detail) more.append(make('p', 'ob-detail', card.detail));
+          if (card.page && hooks.opens(card.page)) keys.append(key('ob-key', 'Open the page', () => hooks.open(card)));
+          if (hooks.done) keys.append(key('ob-key ob-done', 'Done', () => {
+            focusOn = '';
+            // Asked already: nothing is drawn again, and the keyboard stays where it is
+            if (hooks.done(card.id) === false) focusOn = null;
+          }));
+          for (const b of keys.children) held.set(b, card.id);
+          more.append(keys);
+          li.append(more);
+        }
+        return li;
+      };
+      const box = make('div', 'ob-panel'), tip = make('span', 'ob-tip'), head = make('div', 'ob-head');
+      const words = make('p', 'ob-words'), rows = make('ol', 'ob-rows'), close = key('ob-x', '×', () => hooks.close());
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-label', OWNER_BOARD.TITLE);
+      box.tabIndex = -1;
+      close.setAttribute('aria-label', 'Close');
+      head.append(make('h2', 'ob-title', OWNER_BOARD.TITLE), close);
+      box.append(tip, head, words, rows, make('p', 'ob-foot', OWNER_BOARD.FOOTER));
+      doc.body.append(box);
+      box.focus();
+      // Drawn again only when its `key` changes: the cards, the one open, or the minute
+      let drawn = null, placed = '';
+      return {
+        draw({ cards, count, open, at, key: now }) {
+          if (now === drawn) return;
+          drawn = now;
+          words.textContent = OWNER_BOARD.wordsOf(count, cards.length);
+          const back = focusOn !== null ? focusOn : held.get(doc.activeElement);
+          lines.clear();
+          held.clear();
+          rows.replaceChildren(...cards.map((card) => row(card, at, card.id === open)));
+          if (back !== undefined) (lines.get(back) || box).focus();
+          focusOn = null;
+        },
+        place({ x, y, width, height, full }) {
+          const now = `${x} ${y} ${width} ${height} ${full}`;
+          if (now === placed) return;
+          placed = now;
+          box.className = full ? 'ob-panel ob-full' : 'ob-panel';
+          if (full) return Object.assign(box.style, { left: '', top: '', width: '', maxHeight: '' });
+          const w = Math.min(620, width - 16), left = Math.max(8, Math.min(width - w - 8, x - w * 0.4));
+          Object.assign(box.style, { left: `${Math.round(left)}px`, top: `${Math.round(y + 12)}px`, width: `${Math.round(w)}px`,
+            maxHeight: `${Math.max(160, Math.round(height - y - 20))}px` });
+          tip.style.left = `${Math.round(x - left - 11)}px`;
+        },
+        remove() { box.remove(); },
+      };
+    },
+  };
+
+  /**
    * The room arranged your way, from the setup page's editor: what can be
    * moved, each by its name in the layout's `room.plan`, with what it's
    * called there, and whether it can be made bigger or hidden. Desks only
@@ -3101,12 +3313,15 @@
       .slice(0, ADDED_MOST)
       .map((piece) => ({ kind: piece.kind, x: at(piece.x), y: at(piece.y), size: PIECE_SIZES.includes(piece.size) ? piece.size : 1 }));
     const more = raw.added && typeof raw.added === 'object' ? raw.added : {};
-    // The back wall's pieces, each round its middle: a list for the wall as you hung it, or null for its five places
-    const hung = (list) => (Array.isArray(list) ? list
-      .filter((piece) => piece && typeof piece === 'object' && WALL_CHOICES.includes(piece.kind) && piece.kind !== 'bare')
-      .slice(0, HUNG_MOST)
-      .map((piece) => ({ kind: piece.kind, x: Number.isFinite(piece.x) ? Math.max(0, Math.min(WALL_LENGTH, Math.round(piece.x))) : WALL_SLOTS[2] }))
-      : null);
+    // The back wall's pieces, each round its middle: a list for the wall as you hung it, or null for its five places;
+    // and the owner board where it was put, once, besides them
+    const hung = (list) => {
+      if (!Array.isArray(list)) return null;
+      const given = list.filter((piece) => piece && typeof piece === 'object');
+      return [...given.filter((piece) => WALL_CHOICES.includes(piece.kind) && piece.kind !== 'bare').slice(0, HUNG_MOST),
+        ...given.filter((piece) => piece.kind === OWNER_BOARD.KIND).slice(0, 1)]
+        .map((piece) => ({ kind: piece.kind, x: Number.isFinite(piece.x) ? Math.max(0, Math.min(WALL_LENGTH, Math.round(piece.x))) : WALL_SLOTS[2] }));
+    };
     const walls = raw.hung && typeof raw.hung === 'object' ? raw.hung : {};
     return {
       wide: shaped(raw.wide), tall: shaped(raw.tall), added: { wide: added(more.wide), tall: added(more.tall) },
@@ -3250,16 +3465,75 @@
    */
   function hungOf(room = decor) {
     const side = shape === TALL ? 'tall' : 'wide';
+    // On the ground floor, the owner board too, while the snapshot has one
+    const board = ownerBoard !== null && !room.upstairs;
     // Worked out once for each room and shape: it's read many times a frame
     const known = HUNG_KNOWN.get(room);
-    if (known && known.side === side) return known.pieces;
-    const placed = room && room.plan && room.plan.hung && room.plan.hung[side];
+    if (known && known.side === side && known.board === board) return known.pieces;
+    const given = room && room.plan && room.plan.hung && room.plan.hung[side];
+    const kept = Array.isArray(given) ? given.find((piece) => piece.kind === OWNER_BOARD.KIND) : undefined;
+    const placed = Array.isArray(given) ? given.filter((piece) => piece.kind !== OWNER_BOARD.KIND) : given;
     const pieces = !Array.isArray(placed) ? room.wall.map((kind, i) => ({ kind, x: WALL_SLOTS[i] }))
       : ROOM_STYLES[room.preset] && !room.upstairs ? placed.map((piece, i) => ({ ...piece, kind: room.wall[i % room.wall.length] })) : placed;
     // Each on a stretch of the wall, clear of the elevator, the doorway and the window, wherever they've been moved
-    const fitted = fitWall(pieces, wallStretches(room));
-    HUNG_KNOWN.set(room, { side, pieces: fitted });
-    return fitted;
+    const stretches = wallStretches(room), fitted = fitWall(pieces, stretches);
+    const hung = board ? hangBoard(fitted, kept, clearOfCounter(stretches, room)) : fitted;
+    HUNG_KNOWN.set(room, { side, board, pieces: hung });
+    return hung;
+  }
+
+  /** `stretches` with `from` to `to` taken out of them. */
+  const cutStretches = (stretches, from, to) => stretches.flatMap(([a, b]) => (to <= a || from >= b ? [[a, b]]
+    : [[a, Math.min(b, from)], [Math.max(a, to), b]].filter(([l, r]) => r > l)));
+
+  /**
+   * `stretches` less `room`'s counter and water cooler, which stand up the lounge's wall wherever they're moved: the
+   * owner board hangs clear of them. Read from the room being hung, never the one shown before it.
+   */
+  function clearOfCounter(stretches, room) {
+    const piece = pieceOf('wall', room);
+    if (piece.off) return stretches;
+    const { x, w } = PIECE_BOXES.wall, anchor = (PIECE_ANCHORS.wall || { x: 0 }).x, offset = (shape.offsets.wall || { x: 0 }).x;
+    // As `placed` puts a point of it, moved and grown as `room` has it
+    const at = (px) => anchor + (px - anchor) * piece.size + offset + piece.x + (shape === TALL ? LOUNGE_LINE : 0);
+    return cutStretches(stretches, at(x) - 1, at(x + w) + 1);
+  }
+
+  /**
+   * The owner board on the wall with `pieces`, as fitWall left them (OB-CONTRACT §4): where Arrange put it (`kept`),
+   * as it is, on a stretch, or as near there as a stretch has room; else in the middle of the widest free stretch it
+   * fits, 38 + 4 pixels (upright, the lounge's wall counts); else at an end of a stretch it fits, by the elevator
+   * first, where it comes over the fewest pieces. Pieces it comes over go off the wall for now, as fitWall's do: none
+   * is ever taken out of the list, and each keeps its own x. They're marked `under` too: unlike fitWall's, they still
+   * take their room on the wall when a piece is hung or carried, so they come back clear of it. With no stretch it
+   * fits, it isn't hung.
+   */
+  function hangBoard(pieces, kept, stretches) {
+    const kind = OWNER_BOARD.KIND, half = wallWidthOf(kind) / 2;
+    const room = (piece) => !piece.away && piece.kind !== 'bare';
+    const over = (x) => pieces.filter((piece) => room(piece) && Math.abs(piece.x - x) < half + wallWidthOf(piece.kind) / 2);
+    const hang = (x) => {
+      const under = over(x);
+      return [...pieces.map((piece) => (under.includes(piece) ? { ...piece, away: true, under: true } : piece)), { kind, x }];
+    };
+    const fitting = stretches.filter(([from, to]) => to - from >= half * 2);
+    if (!fitting.length) return pieces;
+    const within = ([from, to], x) => Math.max(Math.ceil(from + half), Math.min(Math.floor(to - half), x));
+    if (kept) {
+      const spot = fitting.map((stretch) => within(stretch, kept.x)).reduce((best, x) => (Math.abs(x - kept.x) < Math.abs(best - kept.x) ? x : best));
+      return hang(spot);
+    }
+    const taken = pieces.filter(room).map((piece) => [piece.x - wallWidthOf(piece.kind) / 2, piece.x + wallWidthOf(piece.kind) / 2]);
+    const gaps = stretches.flatMap((stretch) => taken.reduce((parts, [l, r]) => cutStretches(parts, l, r), [stretch]));
+    // The widest, the first of those as wide
+    const widest = gaps.filter(([a, b]) => b - a >= half * 2).reduce((best, gap) => (!best || gap[1] - gap[0] > best[1] - best[0] ? gap : best), null);
+    if (widest) return hang(within(widest, Math.round((widest[0] + widest[1]) / 2)));
+    // The wall's five places fill the back wall up to the elevator in every style
+    let end = null;
+    for (const stretch of fitting) {
+      for (const x of [within(stretch, Infinity), within(stretch, -Infinity)]) if (end === null || over(x).length < over(end).length) end = x;
+    }
+    return hang(end);
   }
   /** What hungOf has worked out, for each room it's been given. */
   const HUNG_KNOWN = new WeakMap();
@@ -4724,7 +4998,7 @@
     geodedrip: 14,
     geodedeep: 32,
   };
-  const wallWidthOf = (kind) => WALL_WIDTHS[kind] || 32;
+  const wallWidthOf = (kind) => (kind === OWNER_BOARD.KIND ? OWNER_BOARD.WIDTH : WALL_WIDTHS[kind] || 32);
 
   /* ---------------------------------------------- the floor upstairs */
 
@@ -5570,6 +5844,8 @@
 
   // The office as it's furnished now. There is one to a page, so the
   // drawing and the people's comings and goings read it from here.
+  /** The owner board, as the last snapshot gave it (OWNER_BOARD.boardOf), or null: with none, it isn't hung or drawn. */
+  let ownerBoard = null;
   let decor = roomOf(null);
   /**
    * A lite office (see setLite): this page's own choice, as a phone's, to go as a calm office does, but drawn at
@@ -30251,7 +30527,43 @@
       arch: (x) => drawFireworks(x - 5, 8, 11, 11),
     };
 
+    /**
+     * The owner board (OWNER_BOARD), 38 × 21 round its middle `x`: a slate in its frame with an amber strip on top, and
+     * ten slots in two rows of five, oldest first, each card a note in its warmth with a pin and its kind's icon, an
+     * empty slot a dim square; the count's red badge on the top right corner. As `frame.ownerBoard` has it, else empty.
+     */
+    function drawOwnerBoard(x) {
+      const board = frame.ownerBoard || { notes: [], badge: '', picked: -1 }, l = x - 20, t = OWNER_BOARD.TOP;
+      fill(l, t, 38, 21, 0x1b1e2a);
+      fill(l + 1, t + 1, 36, 19, 0x2b3242);
+      fill(l + 1, t + 1, 36, 1, 0xf2b84b);
+      fill(l, t + 21, 38, 1, 0x14161f, 0.6); // its shadow on the wall
+      for (let k = 0; k < OWNER_BOARD.NOTES; k++) {
+        const nx = l + 2 + (k % 5) * 7, ny = t + 3 + Math.floor(k / 5) * 9, note = board.notes[k];
+        if (!note) {
+          fill(nx, ny + 1, 6, 7, 0x3a4256);
+          continue;
+        }
+        const [body, shade] = note.warmth;
+        fill(nx, ny + 1, 6, 7, body);
+        fill(nx, ny + 7, 6, 1, shade);
+        fill(nx + 5, ny + 1, 1, 7, shade);
+        for (const [c, r] of OWNER_BOARD.dotsOf(note.kind)) dot(nx + 1 + c, ny + 2 + r, 0x2a2230);
+        fill(nx + 2, ny, 2, 1, 0xf4f1ea);
+        fill(nx + 2, ny + 1, 2, 1, 0x9aa0ad, 0.8); // its pin
+        if (k === board.picked) for (const [dx, dy, w, h] of [[-1, -1, 8, 1], [-1, 8, 8, 1], [-1, -1, 1, 10], [6, -1, 1, 10]]) fill(nx + dx, ny + dy, w, h, WHITE);
+      }
+      if (!board.badge) return;
+      const w = pixelWidth(board.badge) + 4, bl = l + 41 - w, foot = w > 7 ? 4 : 1; // 9+'s foot clear of the fifth note's pin
+      fill(bl + 1, t - 3, w - 2, 6, 0xd4140b);
+      fill(bl + foot, t + 3, w - 1 - foot, 1, 0xd4140b);
+      fill(bl, t - 2, w, 5, 0xd4140b);
+      fill(bl + 1, t - 3, w - 2, 1, 0xff5a4a);
+      pixelText(board.badge, bl + 2, t - 2, WHITE, false);
+    }
+
     function drawWallPieceItself(piece, x) {
+      if (piece === OWNER_BOARD.KIND) return drawOwnerBoard(x);
       if (Object.hasOwn(WALL_PIECES, piece)) {
         WALL_PIECES[piece](x);
         if (decor.fireworks !== 'off' && FIREWORK_PANES[piece]) FIREWORK_PANES[piece](x);
@@ -60835,7 +61147,9 @@
       const member = memberOf(s.session);
       const project = s.session ? (member && member.name) || s.session.name : s.pin;
       if (!project) return;
-      const role = s.session && s.session.role && s.session.role.name ? String(s.session.role.name).slice(0, 16) : null;
+      // Its role's name, 16 characters at most: a longer one keeps 15 and ends with an ellipsis, so a cut reads as one.
+      const roleName = s.session && s.session.role && s.session.role.name ? Array.from(String(s.session.role.name)) : null;
+      const role = roleName ? (roleName.length > 16 ? `${roleName.slice(0, 15).join('')}…` : roleName.join('')) : null;
       const name = role ? `${role} · ${project}` : project;
 
       const roomy = LABEL_SIZE * scale >= LABEL_SMALLEST * ratio;
@@ -68013,7 +68327,8 @@
       if (DESKS[row.desk]) drawBlinkingCorners(row.desk);
       const font = `600 ${Math.max(KEY_ROW.text * scale, 7 * ratio)}px ui-rounded, "SF Pro Rounded", -apple-system, system-ui, sans-serif`;
       ctx.font = font;
-      const names = roles.map((role) => String(role.name).slice(0, 16));
+      // Whole names, as long as a role's can be (24, roleNameLimit): the strip slides.
+      const names = roles.map((role) => Array.from(String(role.name)).slice(0, 24).join(''));
       const textOf = names.map((name) => Math.ceil(ctx.measureText(name).width / scale));
       const icons = roles.map(roleIcon);
       const widths = roles.map((_, i) => (icons[i] ? 2 + 16 + 3 : ROLE_ROW.pad) + textOf[i] + ROLE_ROW.pad);
@@ -68753,6 +69068,12 @@
     if (frame.keyRow) drawKeyRow(frame.keyRow);
     if (frame.roleRow) drawRoleRow(frame.roleRow);
     if (frame.styleKey) drawStyleKey(frame.styleKey);
+    // The owner board's list open over the room, on the page: the room dims, and the board stays lit
+    if (frame.ownerBoard && frame.ownerBoard.lit) {
+      fill(0, 0, shape.width, shape.height, 0x05060a, 0.55);
+      const board = hungOf().find((piece) => piece.kind === OWNER_BOARD.KIND && !piece.away);
+      if (board) onItsWall(board.x, () => drawOwnerBoard(board.x));
+    }
     if (frame.firing) drawQuestion(frame.firing);
     if (frame.maxing) drawQuestion(frame.maxing);
     if (frame.hiredCard) drawHiredCard(frame.hiredCard);
@@ -70458,6 +70779,11 @@
     const talkAsked = new Map(); // when hovering last asked for each desk's card, so it isn't asked for more than once a second
     let talkPanels = null;   // the talk bubbles on the page (TALK_BUBBLE.create), where the page gives its network
     let tvBig = null;        // the TV's big preview (TALK_TV.create), made on the first click on a TV on air
+    let boardOpen = null;    // the owner board's list, open over the room: { card }, the card open in it by its id, or null
+    let boardPanel = null;   // that list on the page (OWNER_BOARD.panel), while it's open
+    const boardGone = new Set(); // cards Done took down here, by id, till the snapshot leaves them out or the computer says no
+    let boardSeen = 0;       // counts each change to the board's cards, here or in a snapshot: the list is drawn again on one
+    let boardSigned = '';    // the board as the last snapshot had it, written out: a snapshot that leaves it so is no change
     let roleDown = null;     // the role last tapped, on a held empty desk: { id, at, held }
     let roleOffset = 0;      // how far the roles are slid along, in art pixels
     let rolesAt = null;      // where the roles were last drawn, in art pixels: { roles, box, most }
@@ -70784,6 +71110,11 @@
       // Esc says No to max effort, as a tap outside the question does; with the floor list open, it closes it, and
       // the arrows and Return pick a floor there.
       const typed = (e) => {
+        if (boardOpen && e.key === 'Escape') {
+          closeBoard();
+          e.preventDefault();
+          return;
+        }
         if (picker) {
           const top = floorList().length;
           if (e.key === 'Escape') picker = null;
@@ -70839,7 +71170,7 @@
       if (open === undefined) {
         const el = host.window.document.activeElement;
         const typing = !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || '') || el.isContentEditable === true);
-        open = !!(picker || maxing || keysFor || held || typing || (talkPanels && talkPanels.shown()) || (tvBig && tvBig.shown()));
+        open = !!(picker || maxing || keysFor || held || typing || boardOpen || (talkPanels && talkPanels.shown()) || (tvBig && tvBig.shown()));
       }
       if (open === escapeTold) return;
       escapeTold = open;
@@ -70878,6 +71209,7 @@
       if (talkPanels) talkPanels.remove();
       talkPanels = null;
       tvBig?.close();
+      closeBoard();
       host = null;
     }
 
@@ -71255,6 +71587,7 @@
       const key = styleKey();
       if (!key) styling = false;
       const keys = keyRow(), hires = roleRow();
+      showBoard();
       const room = {
         now, hour: date.getHours(), minute: date.getMinutes(), month: date.getMonth(),
         width: canvas.width, height: canvas.height, ratio: host.window.devicePixelRatio || 1, framed, floating, direct: drawsDirect,
@@ -71294,6 +71627,7 @@
         talk: on.talk ? { bubbles: [] } : null,
         firing: firing && { ...fireDialog(), title: `Fire ${firing.name}?`, detail: 'Its agent stops, and its tab closes.' },
         maxing: maxing && { ...maxDialog(), title: `Max effort for ${maxing.name}?`, detail: 'It uses much more of your usage.' },
+        ownerBoard: boardFrame(),
         // Over the desks on the floor in view: downstairs only while it's the ground floor
         micCleanup: micCleanupKey(), voiceNotes: floorShown < 2 ? voiceNotesShown(now) : [], hearing: floorShown < 2 ? hearingShown() : null,
         styleKey: key, styles: styling && key && { ...styleMenu(styleGroup, stylePage), current: decor.preset, pictures: stylePictures, liteOn: liteOffice },
@@ -71490,6 +71824,16 @@
       }
       // Upstairs, and on the way, the elevator is all there is to tap: nothing there takes keys or hires. A desk
       // there held opens its card, which a tap anywhere then puts away, or on its Hired by row visits whoever hired it.
+      // The owner board's list, open over the room: a note there opens its card, the board keeps it, and a tap anywhere
+      // else on the room closes it first, the elevator's too
+      if (boardOpen) {
+        const board = boardAt();
+        if (board) {
+          for (const note of board.notes) consider({ kind: 'boardNote', id: note.id }, note.box, -1);
+          consider({ kind: 'board' }, board.box, 4);
+        }
+        return best ? best.target : { kind: 'unboard' };
+      }
       const lift = elevatorBox();
       if (lift) consider({ kind: 'elevator' }, lift, 1);
       if (floorShown >= 2 && !ride) {
@@ -71526,6 +71870,13 @@
         return overlaid();
       }
       if (ride) return best && best.target;
+
+      // The owner board: a note opens the list with its card open, the board or its badge the list
+      const ownBoard = boardAt();
+      if (ownBoard) {
+        for (const note of ownBoard.notes) consider({ kind: 'boardNote', id: note.id }, note.box, -1);
+        consider({ kind: 'board' }, ownBoard.box, 4);
+      }
 
       // A person's bubble is its own target, ahead of the person under it
       for (const bubble of bubblesAt) if (!bubble.quiet) consider({ kind: 'talk', id: bubble.id }, TALK_ANCHORS.hitBox(bubble.x, bubble.top, shape), -1);
@@ -71625,6 +71976,104 @@
         }
         return best && best.target;
       }
+    }
+
+    /** The owner board's cards: the snapshot's, less those Done took down here. */
+    const boardCards = () => (ownerBoard ? ownerBoard.cards.filter((card) => !boardGone.has(card.id)) : []);
+    /** Every card on the board, those past the snapshot's 50 too, less those `cards` leaves out as going. */
+    const boardCount = (cards) => ownerBoard.count - (ownerBoard.cards.length - cards.length);
+
+    /**
+     * Where the owner board hangs in view, in art pixels, with its badge, and each note's box with its card's id: null
+     * with no board in the snapshot, where it isn't hung, upstairs and on the ride.
+     */
+    function boardAt() {
+      if (!ownerBoard || floorShown >= 2 || ride) return null;
+      const piece = hungOf().find((p) => p.kind === OWNER_BOARD.KIND && !p.away);
+      if (!piece) return null;
+      const { x, dy } = onWallAt(piece.x), left = x - 20, top = OWNER_BOARD.TOP + dy;
+      const notes = boardCards().slice(0, OWNER_BOARD.NOTES).map((card, k) => {
+        const l = left + 2 + (k % 5) * 7, t = top + 3 + Math.floor(k / 5) * 9;
+        return { id: card.id, box: { left: l, top: t, right: l + 6, bottom: t + 8 } };
+      });
+      return { box: { left, top: top - 3, right: left + 41, bottom: top + 22 }, notes };
+    }
+
+    /** What the ground floor's board shows: each note's kind and warmth, the badge, and with the list open, the note open in it. */
+    function boardFrame() {
+      if (!ownerBoard) return null;
+      const at = Date.now(), cards = boardCards(), notes = cards.slice(0, OWNER_BOARD.NOTES);
+      return {
+        notes: notes.map((card) => ({ kind: card.kind, warmth: OWNER_BOARD.warmthOf(at - card.since) })),
+        badge: OWNER_BOARD.badgeOf(boardCount(cards)),
+        lit: boardOpen !== null, picked: boardOpen ? notes.findIndex((card) => card.id === boardOpen.card) : -1,
+      };
+    }
+
+    /**
+     * The owner board's list opened over the room, card `id` open in it (null: none): on the page, as the TV's preview
+     * is, its card text as text. Done is there where the page can take a card down (`on.ownerDone`); Open the page,
+     * where it can open it (`on.ownerOpen`): a web page anywhere, a file only where the page says it can (`on.ownerPaths`).
+     */
+    function openBoard(id) {
+      if (!host || !boardAt()) return;
+      boardOpen = { card: id };
+      boardPanel = boardPanel || OWNER_BOARD.panel(host.window.document, {
+        pick: (card) => {
+          if (boardOpen) boardOpen.card = card;
+          showBoard();
+        },
+        close: closeBoard,
+        done: on.ownerDone ? boardDone : null,
+        opens: (page) => !!on.ownerOpen && (OWNER_BOARD.isWeb(page) || on.ownerPaths === true),
+        open: (card) => on.ownerOpen?.(card.id, card.page),
+      });
+      showBoard();
+    }
+
+    /** The list put away, and the keyboard back on the room. */
+    function closeBoard() {
+      if (!boardOpen && !boardPanel) return;
+      boardOpen = null;
+      boardPanel?.remove();
+      boardPanel = null;
+      canvas.focus?.();
+    }
+
+    /** Done on card `id`: it goes from the board and the list at once, and comes back only if the computer says it didn't go. */
+    function boardDone(id) {
+      if (boardGone.has(id)) return false; // asked already: once is enough
+      boardGone.add(id);
+      boardSeen += 1;
+      if (boardOpen && boardOpen.card === id) boardOpen.card = null;
+      showBoard(); // gone from the list now, not at the next frame
+      const back = () => {
+        boardGone.delete(id);
+        boardSeen += 1;
+      };
+      Promise.resolve(on.ownerDone(id)).then((went) => { if (went === false) back(); }, back);
+    }
+
+    /**
+     * The open list as it stands, each frame: drawn again when its cards, the one open or the minute change, and its
+     * pointer under the note open, or under the board's middle. Held upright, it fills the screen, as on a phone. It
+     * closes once its board is gone: off the wall, upstairs, or out of the snapshot.
+     */
+    function showBoard() {
+      if (!boardOpen) return;
+      const board = boardAt();
+      if (!board || !boardPanel) return closeBoard();
+      const at = Date.now();
+      const cards = boardCards();
+      boardPanel.draw({ cards, count: boardCount(cards), open: boardOpen.card, at, key: `${boardSeen} ${boardOpen.card} ${Math.floor(at / 60000)}` });
+      const note = board.notes.find((n) => n.id === boardOpen.card), under = note ? note.box : board.box;
+      const view = talkView(), win = host.window, rect = canvas.getBoundingClientRect();
+      const width = win.innerWidth || rect.left + rect.width, height = win.innerHeight || rect.top + rect.height;
+      boardPanel.place({
+        x: view.left + (view.ox + ((under.left + under.right) / 2) * view.scale) / view.k,
+        y: view.top + (view.oy + (board.box.bottom - 1) * view.scale) / view.k,
+        width, height, full: shape === TALL || width < 520,
+      });
     }
 
     /** Where the room is on the page, for TALK_ANCHORS.anchorOf. */
@@ -71748,6 +72197,9 @@
       if (target.kind !== 'chip') held = null;
       // Anything but its keys puts the music control away.
       if (target.kind !== 'musicKey' && target.kind !== 'musicVolume') musicPanel = null;
+      if (target.kind === 'boardNote') return openBoard(target.id);
+      if (target.kind === 'board') return openBoard(boardOpen && boardOpen.card);
+      if (target.kind === 'unboard') return closeBoard();
       if (target.kind === 'keep') {
         firing = null;
         return;
@@ -72086,8 +72538,8 @@
 
     /** Where along the wall a piece of `kind` can hang at `x`, nearest it, clear of `others`: or null where there's no room. */
     function hangAt(kind, x, given) {
-      // Those off the wall for now take no room
-      const stretches = wallStretches(), half = wallWidthOf(kind) / 2, others = given.filter((other) => !other.away);
+      // Those off the wall for now take no room, but for those waiting under the owner board: they come back when it moves
+      const stretches = wallStretches(), half = wallWidthOf(kind) / 2, others = given.filter((other) => !other.away || other.under);
       const fits = (at) => stretches.some(([from, to]) => at - half >= from && at + half <= to)
         && others.every((other) => Math.abs(other.x - at) >= half + wallWidthOf(other.kind) / 2);
       for (let d = 0; d <= WALL_LENGTH; d++) {
@@ -72106,10 +72558,14 @@
       if (isHung(part)) {
         // Found by what it is and where, as the wall's five places, written out, leave out the bare ones
         const was = hungOf()[Number(part.slice(5))], list = hungList(plan);
+        // The owner board only moves: it can't be taken off the ground floor's wall
+        if (was && was.kind === OWNER_BOARD.KIND && (change.remove || change.off)) return;
         const i = list.findIndex((piece) => piece.kind === was.kind && piece.x === was.x);
         if (i < 0) return settle(plan);
         const drag = arranging && arranging.drag;
         if (change.remove || change.off) list.splice(i, 1);
+        // The board goes where it's put, and nothing makes way for it: what it comes over waits off the wall (hangBoard)
+        else if (change.x !== undefined && was.kind === OWNER_BOARD.KIND) list[i] = { ...list[i], x: Math.max(0, Math.min(WALL_LENGTH, Math.round(change.x))) };
         else if (change.x !== undefined && drag && drag.part === part && !drag.grow) {
           // Carried along the wall: the others make way, from where they were as it was picked up
           if (!drag.wall) drag.wall = { list: list.map((piece) => ({ ...piece })), i };
@@ -72174,17 +72630,32 @@
      * the elevator, the doorway and the window, and only those on that
      * stretch make way. The stretch it's over always takes it, as full as
      * its pieces hung as they come make it, if it's wide enough for it;
-     * with room on none, it goes on the nearest it fits on.
+     * with room on none, it goes on the nearest it fits on. A stretch the
+     * owner board shortens takes it only with room for it: past that end
+     * wait the pieces under the board, and nothing is pushed onto them.
+     * Without that room, it goes on the nearest stretch with room for it,
+     * or with room on none, stays where it was picked up.
      */
     function makeWay(list, i, x) {
       const width = (piece) => wallWidthOf(piece.kind), half = width(list[i]) / 2;
       const across = (pieces) => pieces.reduce((sum, piece) => sum + width(piece), 0);
       const out = list.map((piece) => ({ ...piece }));
-      const stretches = wallStretches().map(([from, to]) => ({ from, to, others: list.map((piece, j) => ({ ...piece, j }))
-        .filter((piece) => piece.j !== i && !piece.away && piece.x >= from && piece.x <= to) }))
+      // The owner board stays where it is, and the others make way round it as round a fixture: round the pieces waiting
+      // under it too, which stay where they are and come back there when it moves
+      const board = list.find((piece, j) => j !== i && piece.kind === OWNER_BOARD.KIND && !piece.away);
+      const spans = board ? [board, ...list.filter((piece) => piece.under)].map((piece) => [piece.x - width(piece) / 2, piece.x + width(piece) / 2]) : [];
+      const [left, right] = board ? [Math.min(...spans.map(([l]) => l)), Math.max(...spans.map(([, r]) => r))] : [];
+      const free = board ? cutStretches(wallStretches(), left, right) : wallStretches();
+      const stretches = free.map(([from, to]) => ({ from, to, others: list.map((piece, j) => ({ ...piece, j }))
+        .filter((piece) => piece.j !== i && !piece.away && piece.kind !== OWNER_BOARD.KIND && piece.x >= from && piece.x <= to) }))
         .sort((a, b) => Math.max(0, a.from - x, x - a.to) - Math.max(0, b.from - x, x - b.to));
-      const nearest = stretches.find(({ from, to, others }) => 2 * half <= to - from && ((x >= from && x <= to) || across(others) + 2 * half <= to - from))
-        || stretches.find(({ from, to }) => 2 * half <= to - from);
+      const roomy = ({ from, to, others }) => across(others) + 2 * half <= to - from;
+      const shortened = ({ from, to }) => board && (to === left || from === right);
+      // Over it, a stretch takes it however full, but for one the board shortens; else the nearest with room for it; else
+      // the nearest it fits on, but for one the board shortens
+      const fits = stretches.filter((stretch) => 2 * half <= stretch.to - stretch.from);
+      const nearest = fits.find((stretch) => (shortened(stretch) ? roomy(stretch) : (x >= stretch.from && x <= stretch.to) || roomy(stretch)))
+        || (fits[0] && !shortened(fits[0]) ? fits[0] : null);
       if (!nearest) return out;
       const { from, to, others } = nearest;
       const before = others.filter((piece) => piece.x < x).sort((a, b) => b.x - a.x);
@@ -72201,6 +72672,9 @@
         out[piece.j].x = Math.max(piece.x, Math.ceil(edge + width(piece) / 2));
         edge = out[piece.j].x + width(piece) / 2;
       }
+      // None carried or pushed ends over the board or what waits under it: else all stay where they were picked up
+      const into = (piece) => board && piece.x + width(piece) / 2 > left && piece.x - width(piece) / 2 < right;
+      if (out.some((piece, j) => piece.x !== list[j].x && into(piece))) return list.map((piece) => ({ ...piece }));
       return out;
     }
 
@@ -72249,13 +72723,17 @@
       if (what.wall) {
         if (!WALL_CHOICES.includes(what.wall) || what.wall === 'bare') return null;
         const plan = structuredClone(decor.plan), list = hungList(plan);
-        if (list.length >= HUNG_MOST) return null;
+        if (list.filter((piece) => piece.kind !== OWNER_BOARD.KIND).length >= HUNG_MOST) return null;
         const [from, to] = WALL_RANGE.wide;
         const at = hangAt(what.wall, point ? lineAt(point) : (from + to) / 2, list);
         if (at === null) return null;
         list.push({ kind: what.wall, x: at });
         settle(plan);
-        return `hung:${hungOf().length - 1}`;
+        // The brought piece is the last of the owner's: the board, where it's up, comes after them
+        const pieces = hungOf();
+        let i = pieces.length - 1;
+        while (i > 0 && pieces[i].kind === OWNER_BOARD.KIND) i -= 1;
+        return `hung:${i}`;
       }
       let part = what.part;
       if (what.kind) part = Object.hasOwn(CORNER_BOXES, what.kind) ? addPiece(what.kind) : null;
@@ -72576,6 +73054,16 @@
           const age = (Date.now() - ahead - note.at) / 1000;
           if (age < VOICE_NOTE_FOR - VOICE_NOTE_FADE) voiceNotes.set(session.id, { text: String(note.text), cleaned: !!note.cleaned, from: clock() - Math.max(0, age) });
         }
+        // The owner board, where the snapshot has one: a card Done took down stays down till it's gone from here
+        ownerBoard = OWNER_BOARD.boardOf(snapshot.ownerBoard);
+        // Its cards' ids, kinds, times, words and pages and the count, once a snapshot: news of an agent alone leaves the
+        // open list, and the keyboard on it, as they are
+        const signed = JSON.stringify(ownerBoard);
+        if (signed !== boardSigned) {
+          boardSigned = signed;
+          boardSeen += 1;
+        }
+        for (const id of boardGone) if (!ownerBoard || !ownerBoard.cards.some((card) => card.id === id)) boardGone.delete(id);
         office.furnish(snapshot.layout && snapshot.layout.room, clock(), arranging && arrangingFloor);
         office.apply(seatsOf(snapshot, ahead), snapshot.theme, clock());
         applyUpstairs(snapshot, clock());
@@ -72595,6 +73083,7 @@
         gaps = [];
         talkPanels?.away();
         tvBig?.close();
+        closeBoard();
         office.close();
         closeUppers();
         dropArt(canvas);
@@ -72849,8 +73338,10 @@
    * shows it where the room held upright has it.
    */
   function preview(canvas, what, { room = null, now = 0, tall = false } = {}) {
-    const kept = { decor, spots, boardSpots, stormSpots, shape, DESKS, floor };
+    const kept = { decor, spots, boardSpots, stormSpots, shape, DESKS, floor, ownerBoard };
     try {
+      // A picture of a piece or a person: never with the owner board an office on this page was shown
+      ownerBoard = null;
       shape = tall ? TALL : WIDE;
       // Shown in the room as you furnished it, unless it's a style being shown.
       // As it comes, not as it's arranged: a picture of a piece, not of where it is.
@@ -72899,7 +73390,7 @@
       ctx.drawImage(whole, crop.x * scale, crop.y * scale, w, h,
         Math.floor((canvas.width - w) / 2), Math.floor((canvas.height - h) / 2), w, h);
     } finally {
-      ({ decor, spots, boardSpots, stormSpots, shape, DESKS, floor } = kept);
+      ({ decor, spots, boardSpots, stormSpots, shape, DESKS, floor, ownerBoard } = kept);
     }
   }
 
@@ -72925,8 +73416,10 @@
    */
   function previewPerson(canvas, { room = null, member = null, role = null, desk = null, model = '', agent = 'claude', name = 'preview',
     pose = 'sit', night = false, now = 0, tight = false } = {}) {
-    const kept = { decor, spots, boardSpots, stormSpots, shape, DESKS, floor };
+    const kept = { decor, spots, boardSpots, stormSpots, shape, DESKS, floor, ownerBoard };
     try {
+      // A picture of a piece or a person: never with the owner board an office on this page was shown
+      ownerBoard = null;
       shape = WIDE;
       const own = member && member.workspace && member.workspace !== 'auto' ? member.workspace : (room && room.workspace) || 'desk';
       const workspace = pose === 'stand' ? 'standing' : own;
@@ -72970,7 +73463,7 @@
       ctx.drawImage(whole, crop.x, crop.y, crop.w, crop.h,
         Math.floor((canvas.width - w) / 2), Math.floor((canvas.height - h) / 2), w, h);
     } finally {
-      ({ decor, spots, boardSpots, stormSpots, shape, DESKS, floor } = kept);
+      ({ decor, spots, boardSpots, stormSpots, shape, DESKS, floor, ownerBoard } = kept);
     }
   }
 

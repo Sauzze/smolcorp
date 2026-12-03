@@ -259,8 +259,9 @@ setup page (it's off until you do):
   and the packing up, or **Plain**, where people just walk in and out.
 
 **Hire by role.** A role is a name, an agent, a model, an effort, a badge and
-instructions, set under *Roles* on the setup page. Twenty-three come with
-Smolcorp, each reporting what it finds and asking before it changes anything:
+instructions, set under *Roles* on the setup page. Thirty-five come with
+Smolcorp, each reporting what it finds, and none pushing, publishing or sending
+anything unless you tell it to:
 
 - **Reviewer** (glasses and a red pen): reviews the changes you point it to,
   most serious problems first.
@@ -281,16 +282,24 @@ Smolcorp, each reporting what it finds and asking before it changes anything:
   agents (see [Run a team](team.md#run-a-team)), a **Janitor** for clean-ups, a
   **Firefighter** for outages, a **Pilot** for releases, a **Postman** for
   notifications and webhooks, an **Accountant**, a **Marketer**, a **Security
-  guard**, a **Chef** for scaffolds and prototypes, a **Thinker**, who thinks a
+  guard**, who checks the changes you point it to before they merge, a
+  **Chef** for scaffolds and prototypes, a **Thinker**, who thinks a
   question through and writes it up, a **Builder**, who builds what you
   describe on a branch of its own, a **Designer**, who proves one direction
   with real mockups, and a **Mini Manager**, who plans and runs one project
   and asks for the hires it needs.
+- And twelve from setup's brief library, after the rest and by kind. To make
+  things: a **Fixer**, who fixes what a review or an audit found, a **Test
+  writer**, a **Dependency updater**, a **Translator** and a **Pixel artist**.
+  To check: a **Security auditor**, who audits a whole project, read-only, on
+  a copy, a **Performance auditor** and an **API checker**, also read-only.
+  To write: a **Support writer**, who drafts a
+  reply for you to send. To plan: a **Planner**, a **Study**, which collects
+  everything about a site or a topic, and an **Issue sorter**.
 
-Setup's brief library also has briefs to start a role of your own from: a
-**Pixel artist**, a **Planner**, a **Fixer**, a **Study**, and **Security**
-and **Performance auditors**. On the Mac, each role starts from its brief,
-written into its folder; on Windows and Linux, from its instructions.
+Each of them starts from its own brief in setup's brief library, which you can
+also start a role of your own from. Each role starts from its brief, written
+into its folder; one you set to its own instructions starts from those.
 
 New roles that come with an update are added once, at the end of yours; one
 you've deleted isn't brought back. Change any of them, put them in your order,
@@ -342,6 +351,82 @@ choose **Install Screen Saver…** again.
 On your phone, on a spare screen and in the pop-out window, the office fills a
 rounded window; the screen saver fills each display edge to edge. Either way,
 its edge glows while an agent is waiting on you.
+
+### Your board: Waiting on you
+
+On the ground floor's back wall hangs a pinboard of what waits on you: a
+signature, a page to look at, a decision, something to install, run, write,
+sign in to or tidy. Your General Manager keeps it. It pins a card when
+something waits on you, and takes it down once it's done. Employees can't pin
+one: they ask the GM, who puts their card up or turns it down.
+
+- **The notes.** Up to ten, in two rows of five, oldest first, each with a pin
+  and its kind's icon. A note grows warmer as it waits: pale yellow at first,
+  yellow from 1 hour, orange from 6 hours and red from 12 hours.
+- **The badge** on the board's top right corner counts every card: 1 to 9,
+  then 9+. With nothing waiting, there's no badge.
+- **Tap a note** to open the list at that card, or tap the board or its badge
+  to open the list. The room dims and the board stays lit. Tap outside the
+  list or ×, or press Esc, to close it.
+- **The list** has how long each card has waited (*32 min*, *13 h*, *3 d* from
+  three days), its icon, its title, and its project and kind. Past 50 cards,
+  the 50 oldest are listed and the list says so.
+- **An open card** shows its detail and two buttons:
+  - **Open the page**, when the card has one. A web page opens in your
+    browser. A file in your home folder opens on the Mac with its usual app,
+    from the office's own window: Smolcorp checks the file again and opens a
+    read-only copy, so nothing done there changes your file.
+  - **Done** takes the card down at once and tells your GM.
+- **Moving it.** Until you move it, it hangs by the elevator in the room as it
+  comes; on a wall with room, it hangs in the middle of its widest free
+  stretch. In **Arrange the room…** it's *Your board*: drag it along the wall
+  like any piece hung there. The pieces it covers go away for now and come
+  back when it moves. It stays on the ground floor: it can't be put away or
+  hung upstairs.
+- **On your phone** it hangs on the same wall, and the list fills the screen.
+  The room on its side and upright each keep their own place for the board,
+  so held upright, it hangs where you put it in the upright room. Done works
+  there too, and a web page opens in a new tab. A file opens only from the
+  Mac's own window, so its button doesn't show on a phone.
+
+Only the office on this computer and your paired phones get the cards: the
+screen saver, the demo office and Setup's pictures show no board. The board isn't
+your GM's memory, either. A card never becomes memory and never goes into a
+hire's brief.
+
+**Another list beside the GM's.** A list someone else keeps, a script of yours
+or another app, can join the board: put its file under Setup › Office and look
+› Owner's board › **Also show the list in this file**. It's off until you set
+it; leave it empty for none. The file must be a plain `.json` file in your home
+folder, and Setup says how many cards it holds, or why it can't be read. Its
+cards show beside the GM's, oldest first, with their keeper's name under their
+title: *from ada's list* for the file below. Smolcorp looks at the file every
+5 seconds and reads it again when it has changed, but never writes to it. Your
+GM can't mark its cards done, and isn't told of them.
+
+For whoever keeps the list, the file looks like this:
+
+```json
+{"by": "ada",
+ "items": [{"id": "notes-draft", "kind": "look", "project": "Website",
+            "title": "Read the new home page", "detail": "Ten minutes.",
+            "page": "https://example.com/draft", "since": "2026-11-30T15:58:00Z"}]}
+```
+
+- `by` names the keeper, 1 to 40 characters. Each item's `id` is 1 to 64
+  lowercase letters, digits, `-`, `_` and `.`, used once. `since` is when it
+  started waiting, as an RFC 3339 time. The other fields follow the GM's own
+  card rules, in [the manager's guide](manager/README.md#the-owners-board).
+  An item that breaks one is left out, and Smolcorp's log says which and why.
+  The file is 256 KB at most.
+- **Done** on one of its cards adds one line to a `.done.jsonl` file beside it
+  (`list.done.jsonl` for `list.json`), made if it isn't there:
+  `{"id":"notes-draft","done_at":"2026-12-01T09:12:00Z","by":"owner"}`. The
+  card stays down, after a restart too, while that file has a line with its
+  id and a `done_at` at or after its `since`. **To ask again, write a `since`
+  after the done line's `done_at`.**
+- Smolcorp reads the last 256 KB of the done file: a line further back no
+  longer hides its card. Take a done item off the list.
 
 ## The Pixel Terminal
 

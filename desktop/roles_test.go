@@ -516,25 +516,28 @@ func TestTheMakersAreFencedLikeTheOthers(t *testing.T) {
 			t.Errorf("the %s's brief comes as %+v, want the library's %s", want.name, role.defaultBrief(), want.id)
 		}
 	}
-	// Like the others, they come last, in that order, before the Mini Manager and the Writer, and a config from before
-	// them is given them once.
-	if ids := shippedRoleIDs(); !slices.Equal(ids[len(ids)-4:], []string{"builder", "designer", "minimanager", "writer"}) {
-		t.Errorf("the roles end with %v, want the Builder, the Designer, the Mini Manager, then the Writer", ids[len(ids)-4:])
+	// Like the others, they come last, in that order, before the Mini Manager and the Writer (and the library's roles
+	// after them), and a config from before them is given them once.
+	ids := shippedRoleIDs()
+	if core := ids[:len(ids)-len(libraryRoles12)]; !slices.Equal(core[len(core)-4:], []string{"builder", "designer", "minimanager", "writer"}) {
+		t.Errorf("the roles end with %v before the library's, want the Builder, the Designer, the Mini Manager, then the Writer", core[len(core)-4:])
 	}
 	isolate(t)
 	writeFile(t, configFile, `{"roles": [{"id": "tester", "name": "Tester"}], "rolesOffered": `+
 		`["reviewer","tester","bughunter","docs","refactorer","artdirector","lawyer","therapist","plumber","gm","janitor","firefighter",`+
 		`"pilot","postman","accountant","marketer","securityguard","chef","thinker"]}`)
 	roles := loadConfig().Roles
-	if len(roles) != 5 || roles[1].ID != "builder" || roles[2].ID != "designer" || !roles[2].sameAs(shippedRoles[len(shippedRoles)-3]) ||
-		roles[3].ID != "minimanager" || roles[4].ID != "writer" {
-		t.Errorf("a config from before the Builder loads %+v, want its tester, then the Builder, the Designer, the Mini Manager and the Writer", roles)
+	if len(roles) != 5+len(libraryRoles12) || roles[1].ID != "builder" || roles[2].ID != "designer" ||
+		!roles[2].sameAs(shippedRoles[slices.Index(ids, "designer")]) || roles[3].ID != "minimanager" || roles[4].ID != "writer" ||
+		!slices.Equal(roleIDs(roles[5:]), libraryRoles12) {
+		t.Errorf("a config from before the Builder loads %+v, want its tester, then the Builder, the Designer, the Mini Manager, the Writer and the library's roles", roles)
 	}
 	writeFile(t, configFile, `{"roles": [{"id": "tester", "name": "Tester"}], "rolesOffered": `+
 		`["reviewer","tester","bughunter","docs","refactorer","artdirector","lawyer","therapist","plumber","gm","janitor","firefighter",`+
 		`"pilot","postman","accountant","marketer","securityguard","chef","thinker","builder"]}`)
-	if roles := loadConfig().Roles; len(roles) != 4 || roles[1].ID != "designer" || roles[2].ID != "minimanager" || roles[3].ID != "writer" {
-		t.Errorf("a config from 1.26's Builder loads %+v, want its tester, then the Designer, the Mini Manager and the Writer", roles)
+	if roles := loadConfig().Roles; len(roles) != 4+len(libraryRoles12) || roles[1].ID != "designer" || roles[2].ID != "minimanager" ||
+		roles[3].ID != "writer" || !slices.Equal(roleIDs(roles[4:]), libraryRoles12) {
+		t.Errorf("a config from 1.26's Builder loads %+v, want its tester, then the Designer, the Mini Manager, the Writer and the library's roles", roles)
 	}
 }
 
@@ -546,8 +549,8 @@ func TestTheMakersAreFencedLikeTheOthers(t *testing.T) {
 // before it is given it once, at the end, then the Writer that came after it.
 func TestTheMiniManagerHiresNoOneAndIsFenced(t *testing.T) {
 	i := slices.IndexFunc(shippedRoles, func(r Role) bool { return r.ID == "minimanager" })
-	if i != len(shippedRoles)-2 || shippedRoles[i+1].ID != "writer" {
-		t.Fatalf("the Mini Manager is shipped at %d of %d, want last but the Writer", i, len(shippedRoles))
+	if i != len(shippedRoles)-len(libraryRoles12)-2 || shippedRoles[i+1].ID != "writer" {
+		t.Fatalf("the Mini Manager is shipped at %d of %d, want last but the Writer before the library's roles", i, len(shippedRoles))
 	}
 	role := shippedRoles[i]
 	if role.Name != "Mini Manager" || role.Agent != "claude" || role.Badge != "flag" || len(role.Questions) != 3 {
@@ -582,9 +585,10 @@ func TestTheMiniManagerHiresNoOneAndIsFenced(t *testing.T) {
 		}
 	}
 	isolate(t)
-	writeFile(t, configFile, `{"roles": [{"id": "tester", "name": "Tester"}], "rolesOffered": `+mustJSON(t, shippedRoleIDs()[:len(shippedRoleIDs())-2])+`}`)
-	if roles := loadConfig().Roles; len(roles) != 3 || !roles[1].sameAs(role) || roles[2].ID != "writer" {
-		t.Errorf("a config from 1.26's Designer loads %+v, want its tester, then the Mini Manager and the Writer", roles)
+	writeFile(t, configFile, `{"roles": [{"id": "tester", "name": "Tester"}], "rolesOffered": `+mustJSON(t, shippedRoleIDs()[:i])+`}`)
+	if roles := loadConfig().Roles; len(roles) != 3+len(libraryRoles12) || !roles[1].sameAs(role) || roles[2].ID != "writer" ||
+		!slices.Equal(roleIDs(roles[3:]), libraryRoles12) {
+		t.Errorf("a config from 1.26's Designer loads %+v, want its tester, then the Mini Manager, the Writer and the library's roles", roles)
 	}
 }
 

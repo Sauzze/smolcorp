@@ -287,6 +287,36 @@ func mcpTools() []mcpTool {
 				return build("memory", []string{"propose", "--name", p[0], "--description", p[1], "--type", p[2]}, a,
 					[]string{"body", "rule", "why", "how", "quote", "seen"}, nil, nil)
 			}},
+		{Name: "owner_list", Description: "The owner's board: the cards of what waits on the owner, oldest first, and the proposals " +
+			"your hires sent (gm owner list).", Props: map[string]any{},
+			Args: func(map[string]any) ([]string, error) { return []string{"owner", "list"}, nil }},
+		{Name: "owner_add", Description: "Put a card up on the owner's board (gm owner add): its kind, project and title, with a detail " +
+			"and a page if you like; or `proposal` alone, a hire's proposal's id, to put it up as it is.",
+			Props: map[string]any{"kind": map[string]any{"type": "string", "enum": []string{"sign", "look", "decide", "install", "run", "write", "sign-in", "tidy", "other"},
+				"description": "what the owner is to do"}, "project": str("the project, 40 characters at most"), "title": str("the card's title, 120 characters at most"),
+				"detail": str("more, 600 characters at most"), "page": str("an https:// address, or a file in the owner's home folder (.md .txt .pdf .png .jpg .jpeg .gif .webp)"),
+				"proposal": str("a hire's proposal's id, to put it up as it is")},
+			Args: func(a map[string]any) ([]string, error) {
+				return build("owner", []string{"add"}, a, []string{"kind", "project", "title", "detail", "page", "proposal"}, nil, nil)
+			}},
+		{Name: "owner_done", Description: "Take a card down from the owner's board (gm owner done).",
+			Props: map[string]any{"id": str("the card's id")}, Required: []string{"id"},
+			Args: func(a map[string]any) ([]string, error) {
+				p, err := need(a, "id")
+				if err != nil {
+					return nil, err
+				}
+				return []string{"owner", "done", p[0]}, nil
+			}},
+		{Name: "owner_decline", Description: "Turn a hire's proposal for the owner's board down; the reason goes to the hire as mail (gm owner decline).",
+			Props: map[string]any{"id": str("the proposal's id"), "reason": str("why, 200 characters at most")}, Required: []string{"id"},
+			Args: func(a map[string]any) ([]string, error) {
+				p, err := need(a, "id")
+				if err != nil {
+					return nil, err
+				}
+				return build("owner", []string{"decline", p[0]}, a, []string{"reason"}, nil, nil)
+			}},
 	}
 }
 

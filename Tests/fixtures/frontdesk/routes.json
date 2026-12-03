@@ -321,6 +321,15 @@
     },
     {
       "callers" : [
+        "page"
+      ],
+      "kind" : "page",
+      "method" : "*",
+      "path" : "\/setup\/gm\/owner\/*",
+      "why" : "any other route of the owner's board is the page's alone: only the GM puts a card up, a hire only proposes"
+    },
+    {
+      "callers" : [
         "gm",
         "page"
       ],
