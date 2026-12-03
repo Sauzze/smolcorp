@@ -99,7 +99,7 @@ What carries over, what resets and what to do: [Updating to 1.26](upgrade-1.26.m
   started with until they're restarted, and Smolcorp never stops a desk by
   itself.
 - **HTTPS through `tailscale serve`, if you used it, has to be turned on again**,
-  once: see [HTTPS through tailscale serve](phone.md#https-through-tailscale-serve-mac-and-linux).
+  once: see [HTTPS through tailscale serve](phone.md#https-through-tailscale-serve).
 
 ## The guard holds
 
@@ -377,6 +377,14 @@ Said plainly, so you can judge for yourself:
   Smolcorp is stopped**: add a phone, or loosen the guard for hires started
   later. Smolcorp takes the change at its next start, and a program can stop
   Smolcorp to make that start come sooner. Start here says this too.
+- **Another program in Smolcorp's place behind `tailscale serve`.** On
+  Windows, any program on this computer, yours or another account's, can take
+  the port Tailscale hands the deck on to (7711 for 7710) while Smolcorp is
+  stopped, and Smolcorp then can't open it.
+  On the Mac and Linux, a program of yours can put a socket of its own where
+  `serve.sock` is, in Smolcorp's folder: Smolcorp takes that place back only
+  as it starts. Either way, Tailscale hands what your phone sends to that
+  program, not to Smolcorp.
 - **On Windows, the tray app's memory.** Any program of yours can read it,
   Setup's key and the office window's included, and so open either.
   `smolcorp serve` refuses that.

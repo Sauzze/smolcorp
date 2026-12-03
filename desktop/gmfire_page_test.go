@@ -17,6 +17,9 @@ import "testing"
 // wakes, stays to be read through the next refresh, and the next click fires g2 without force (N1). Out of tmux, the
 // words are a launcher's on Windows, a window of its own's elsewhere, and both when the computer isn't known (O2). A
 // 200 that says something is in the warning note, a 204 or a 200 with nothing to say in the hint (O3).
+//
+// FXGMFIREGONE: on Windows, a launcher's row also says that force marks it fired when its window can't be reached,
+// and a row in a window of its own (no viaLauncher) gets its own words instead of the launcher's.
 func TestSetupFiresTheGMFromItsRowAndSaysTheAnswerThere(t *testing.T) {
 	// Force's words for each way (FXGMFIRER2), each true in every case of that way: in tmux, the late mark and tmux's
 	// view mode too (no /exit is promised), and a worktree's uncommitted changes, which force gets past.
@@ -30,6 +33,12 @@ func TestSetupFiresTheGMFromItsRowAndSaysTheAnswerThere(t *testing.T) {
 			"doesn't recognise, still stops the fire.",
 		"gm-force-own": "This General Manager is in a window of its own (one hired by 1.24). Force only marks it fired: nothing is looked at " +
 			"or closed, so close its window there yourself.",
+		"gm-force-launcher-gone": " If Smolcorp can't reach its window (it was closed, or hasn't connected again since Smolcorp restarted), force " +
+			"takes it off the team instead: it's marked fired and nothing is closed, and its token stops working unless another General " +
+			"Manager is still hired.",
+		"gm-force-own-windows": "This General Manager is in a window of its own, which Smolcorp can't reach on this computer. Force takes it " +
+			"off the team: it's marked fired and its token stops working, unless another General Manager is still hired. Nothing is " +
+			"looked at or closed, so close its window there yourself.",
 	} {
 		open := `<span id="` + id + `" hidden>`
 		if id == "gm-force-tmux" {
@@ -64,7 +73,7 @@ const gm = { id: 'g1', role: 'gm', registered: true, state: 'working', tmuxSocke
 const out = {};
 const said = () => [$('gm-fire-said').hidden, $('gm-fire-said').textContent];
 const menu = () => [$('gm-fire-menu').hidden, $('gm-fire-menu').open, $('gm-fire-force').checked, $('gm-fire').disabled];
-const words = () => ['gm-force-tmux', 'gm-force-window', 'gm-force-launcher', 'gm-force-own'].map((id) => $(id).hidden);
+const words = () => ['gm-force-tmux', 'gm-force-window', 'gm-force-launcher', 'gm-force-own', 'gm-force-launcher-gone', 'gm-force-own-windows'].map((id) => $(id).hidden);
 const tick = () => { $('gm-fire-menu').open = true; $('gm-fire-force').checked = true; };
 renderManagerTools([gm]);
 out.shown = [menu(), words()];
@@ -130,25 +139,32 @@ for (const [name, platform] of [['windows', 'windows'], ['mac', 'darwin'], ['lin
 state.platform = 'windows';
 renderManagerTools([g2]);
 out.tmuxOnWindows = words();
+renderManagerTools([{ ...own, viaLauncher: true }]);
+out.launcherOnWindows = words();
+state.platform = 'darwin';
+renderManagerTools([{ ...own, viaLauncher: true }]);
+out.launcherOnMac = words();
 out.fetched = fetched;
 out.problem = [$('gm-problem').hidden, $('gm-problem').textContent];
 console.log(JSON.stringify(out));
 })();`
-	want := `{"shown":[[false,false,false,false],[false,true,true,true]],` +
+	want := `{"shown":[[false,false,false,false],[false,true,true,true,true,true]],` +
 		`"refused":[[false,"Couldn't tell what General Manager's window holds, so nothing was sent. Look at it first."],[false,true,true,false],0,"note"],` +
 		`"kept":[[false,"Couldn't tell what General Manager's window holds, so nothing was sent. Look at it first."],[false,true,true,false]],` +
 		`"cleared":[true,""],"during":[false,true,true,true],"duringGone":[true,true,true,true],` +
 		`"fired":[[false,"Your General Manager was fired."],[true,false,false,false],1,"hint"],` +
 		`"after":[[false,"Your General Manager was fired."],"No General Manager yet: use Hire your General Manager on Easy setup.",true],` +
-		`"newGM":[[true,""],[false,false,false,false],[true,false,true,true]],` +
+		`"newGM":[[true,""],[false,false,false,false],[true,false,true,true,true,true]],` +
 		`"otherGM":[false,false,false,false],"gone":[true,false,false,false],` +
 		`"note":[[false,"Its window was left open."],"note"],` +
 		`"plain":[[false,"Your General Manager was fired."],"hint"],` +
 		`"racing":[false,true,true,true],` +
 		`"raced":[[false,"g1 is already gone."],[false,false,false,false],"note"],` +
 		`"racedKept":[[false,"g1 is already gone."],[false,false,false,false]],` +
-		`"windows":[true,true,false,true],"mac":[true,true,true,false],"linux":[true,true,true,false],"unknown":[true,false,true,true],` +
-		`"tmuxOnWindows":[false,true,true,true],` +
+		`"windows":[true,true,true,true,true,false],"mac":[true,true,true,false,true,true],"linux":[true,true,true,false,true,true],` +
+		`"unknown":[true,false,true,true,true,true],` +
+		`"tmuxOnWindows":[false,true,true,true,true,true],"launcherOnWindows":[true,true,false,true,false,true],` +
+		`"launcherOnMac":[true,true,true,false,true,true],` +
 		`"fetched":[["/setup/gm/fire","POST",{"id":"g1","force":true}],["/setup/gm/fire","POST",{"id":"g1","force":true}],["/setup/gm/fire","POST",{"id":"g1"}],` +
 		`["/setup/gm/fire","POST",{"id":"g1"}],["/setup/gm/fire","POST",{"id":"g1","force":true}],["/setup/gm/fire","POST",{"id":"g2"}]],` +
 		`"problem":[false,""]}`

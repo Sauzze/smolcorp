@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -710,22 +711,34 @@ func TestABadBoardFileIsKeptAsideAndNeverWrittenOver(t *testing.T) {
 		})
 	}
 	// A card's file that has since become a folder, or lies outside today's home (a home spelled another way), is a
-	// good file: the load checks the text's shape alone, and the open looks at the disk (RTOB1 O5).
+	// good file: the load checks the text's shape alone, and the open looks at the disk (RTOB1 O5). The other disk's
+	// path is absolute on each system: on Windows, a drive letter other than the home's (a path from / names no drive
+	// there, so it isn't absolute and would set the whole file aside).
 	t.Run("the disk and today's home aren't the file's", func(t *testing.T) {
 		file := filepath.Join(t.TempDir(), ownerBoardFile)
 		folder := filepath.Join(homeDir, "now-a-folder.md")
 		if err := os.Mkdir(folder, 0o700); err != nil {
 			t.Fatal(err)
 		}
+		other := "/Volumes/Old/Users/ada/todo.md"
+		if runtime.GOOS == "windows" {
+			other = `D:\Old\Users\ada\todo.md`
+			if strings.EqualFold(filepath.VolumeName(homeDir), "D:") {
+				other = `E:\Old\Users\ada\todo.md`
+			}
+		}
+		if !filepath.IsAbs(other) || filepath.Clean(other) != other || within(homeDir, other) {
+			t.Fatalf("%s isn't an absolute, clean path outside the home folder %s", other, homeDir)
+		}
 		text := `{"version":1,"cards":[{"id":"ob-0a0b0c0d","kind":"look","project":"P","title":"T","detail":"","page":` + mustJSON(t, folder) +
 			`,"since":"2026-12-01T08:00:00Z","by":"gm","source":"board"},{"id":"ob-0a0b0c0e","kind":"look","project":"P","title":"U","detail":"",` +
-			`"page":"/Volumes/Old/Users/ada/todo.md","since":"2026-12-01T08:00:00Z","by":"gm","source":"board"}],"proposals":[]}`
+			`"page":` + mustJSON(t, other) + `,"since":"2026-12-01T08:00:00Z","by":"gm","source":"board"}],"proposals":[]}`
 		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		cards, _ := loadOwnerBoard(file).view()
 		aside, _ := filepath.Glob(file + ".bad-*")
-		if len(cards) != 2 || len(aside) != 0 {
+		if len(cards) != 2 || len(aside) != 0 || !slices.ContainsFunc(cards, func(c ownerCard) bool { return c.Page == other }) {
 			t.Errorf("cards %+v, kept aside %v", cards, aside)
 		}
 	})

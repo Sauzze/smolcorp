@@ -195,19 +195,21 @@ typed by the same rules as [Typing from the phone](#typing-from-the-phone).
 Over plain http on your Wi-Fi, holding the mic uses the Mac's mic, as above.
 On Windows and Linux, the phone's own mic isn't offered.
 
-## HTTPS through tailscale serve (Mac and Linux)
+## HTTPS through tailscale serve
 
 Over HTTPS, the deck opens at this computer's `ts.net` name from anywhere your
-phone is signed in to Tailscale, and the phone's own mic works. Setup's **Use
-from anywhere** says where Tailscale stands, and **Turn it on…** runs the one
-line Smolcorp needs, after showing you exactly what it runs and what it opens to
-your tailnet. Only your own devices reach it, and a phone still needs a pairing
-code. Don't use Funnel: that puts the deck on the public internet.
+phone is signed in to Tailscale, and on a Mac the phone's own mic works.
+Setup's **Use from anywhere** says where Tailscale stands, and **Turn it on…**
+runs the one line Smolcorp needs, after showing you exactly what it runs and
+what it opens to your tailnet. Only your own devices reach it, and a phone still
+needs a pairing code. Don't use Funnel: that puts the deck on the public
+internet.
 
-`tailscale serve` hands the deck on through a private socket, `serve.sock`, in
-Smolcorp's folder, never through its port. Smolcorp checks that what connects
-there really is Tailscale, and anything that arrives over the port with
-Tailscale's headers counts as just another program on your computer.
+`tailscale serve` hands the deck on through a way in of its own, never through
+the deck's port. On the Mac and Linux, that's a private socket, `serve.sock`, in
+Smolcorp's folder. On Windows, it's a port of its own. Smolcorp checks that what
+connects there really is Tailscale, and anything that arrives over the deck's
+port with Tailscale's headers counts as just another program on your computer.
 
 - **On the Mac,** use Tailscale from tailscale.com. The Mac App Store version
   runs as you, so Smolcorp can't tell it apart from any other program on your
@@ -225,10 +227,19 @@ Tailscale's headers counts as just another program on your computer.
   so the button works without sudo, but only as an option: every program you run
   could then change Tailscale's settings (serve, funnel and the rest), not
   only Smolcorp.
-- **On Windows,** Smolcorp still refuses what `tailscale serve` hands on.
-  Open the deck at this computer's own Tailscale address instead.
+- **On Windows,** Tailscale can't hand on to a socket, so it hands the deck on
+  to the port after Smolcorp's (7711 for 7710), on this computer only. Smolcorp
+  takes a connection there only from the Tailscale service itself, as Windows
+  names it: no program you run can pass for it, but one running as
+  administrator could, as it can do anything else on your computer. Anything
+  else that connects there is closed unanswered, and no other program can
+  listen on that port while Smolcorp does. The line is
+  `tailscale serve --bg --https=443 http://127.0.0.1:7711` for Smolcorp on 7710,
+  and setup shows it in full. It has no `sudo`, and Smolcorp runs it as you,
+  with no administrator prompt. Notifications can't be turned on through it
+  yet.
 - **After updating to 1.26,** if HTTPS through `tailscale serve` was on before,
-  turn it on again, once: it pointed at the port, which no longer counts.
+  turn it on again, once: it pointed at the deck's port, which no longer counts.
   Setup says so, and **Turn it on…** does it. On Linux, unless you're
   Tailscale's operator, run the `sudo` line above instead.
 - **To stop it,** run `tailscale serve --https=443 off` (with `sudo` on Linux),
@@ -241,15 +252,23 @@ handed on. Setup may still say it's on, since it reads Tailscale's settings. It
 is one of three things:
 
 1. **Smolcorp couldn't open `serve.sock` as it started.** Quit Smolcorp and
-   open it again.
+   open it again. On Windows, it's the port after Smolcorp's (7711 for 7710)
+   that it couldn't open, for example because another program holds it. That
+   program gets what the phone sends meanwhile. Quit that program, then quit
+   Smolcorp and open it again.
 2. **Smolcorp refused who connected.** On the Mac, that's Tailscale from the
    Mac App Store: install it from tailscale.com, then tap **Turn it on…** again.
    On Linux, it's a tailscaled that doesn't run as root, one in a container, or
    a `/proc` mounted with `hidepid`, which hides tailscaled from Smolcorp. Run
    tailscaled as root, as Tailscale's own packages do, with `/proc` as it comes.
+   On Windows, what connected wasn't the Tailscale service, as Windows names
+   it: a tailscaled you started yourself, or the service restarting just as it
+   connected. Run Tailscale as its installer sets it up, then try again.
 3. **Tailscale can't reach the socket in Smolcorp's folder.** On Linux, a
    tailscaled kept out of your home folder (a systemd unit with
    `ProtectHome=`, or the snap) can't. Turn HTTPS through `tailscale serve`
    off, and open the deck at this computer's Tailscale address meanwhile.
+   Windows has no socket, so on Windows it's one of the first two.
 
-Each of these fails closed: the phone gets nothing, and nothing else gets in.
+Each of these fails closed: the phone gets nothing, and nothing gets in to
+Smolcorp.

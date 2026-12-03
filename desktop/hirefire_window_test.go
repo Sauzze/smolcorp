@@ -360,7 +360,8 @@ func TestTwoSessionsInAWorktreeAreNeitherTakenForTheHiresTab(t *testing.T) {
 
 // RHIRE B2: Setup says what a fire's 200 says (no window closed, and why a worktree stayed) under the team, where it
 // outlives the fired hire's row, and under the GM's row for the GM (FXGMFIRE); run in node on setup.html's own
-// firedSaid. Without node the test is skipped.
+// firedSaid. Without node the test is skipped. RTHIREFIREGONE N1: a team hire whose window can't be reached, fired with
+// force on Windows, keeps its worktree, and the page says so the same way.
 func TestSetupSaysWhenAFireClosedNoWindow(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -387,13 +388,15 @@ const res = (status, body) => ({ status, json: async () => body });
   await firedSaid(res(204)),
   await firedSaid(res(200, { ok: true, note: "Rex is marked fired, but Smolcorp couldn't find its window, so it wasn't closed. If it's still open, close it there." })),
   await firedSaid(res(200, { ok: true, note: "Rex is marked fired, but…", kept: "Its window wasn't closed, so it may still be at work in it.", worktree: "/w/rex" })),
+  await firedSaid(res(200, { ok: true, note: "Rex is marked fired. …", kept: "Its window may still be at work in it, so remove it yourself once it's closed.", worktree: "/w/rex", branch: "hire/rex" })),
 ])))();`
 	out, err := exec.Command(node, "-e", script).CombinedOutput()
 	if err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
 	}
 	want := `["","Rex is marked fired, but Smolcorp couldn't find its window, so it wasn't closed. If it's still open, close it there.",` +
-		`"Rex is marked fired, but… Its worktree (/w/rex) was kept: its window wasn't closed, so it may still be at work in it."]`
+		`"Rex is marked fired, but… Its worktree (/w/rex) was kept: its window wasn't closed, so it may still be at work in it.",` +
+		`"Rex is marked fired. … Its worktree (/w/rex) was kept: its window may still be at work in it, so remove it yourself once it's closed."]`
 	if got := strings.TrimSpace(string(out)); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}

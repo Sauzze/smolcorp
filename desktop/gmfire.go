@@ -10,7 +10,9 @@ import (
 )
 
 // POST /setup/gm/fire, as the Mac's Deck.fire(body:): {id, force?, removeWorktree?}. Found by registry id only; ended only by the office's fire
-// (fireEngineHire or fireLauncherHire), whose refusals are the answers; nothing is typed, even with force.
+// (fireEngineHire or fireLauncherHire), whose refusals are the answers; nothing is typed, even with force. On Windows,
+// Setup's fire of a General Manager or a team hire whose window can't be reached only marks it fired, with force
+// (fireUnreachedHire).
 
 const (
 	gmFireNoHire  = "There's no hire with that id."
@@ -61,6 +63,11 @@ func (rt *router) gmFire(w http.ResponseWriter, r *request) {
 	force := asked["force"] == true
 	options.KeepWorktree = asked["removeWorktree"] != true // as the Mac: kept unless asked to remove
 	launcher, _ := d.launcherOf(h.ID)
+	unreached := gmFireUnreachedHere && launcher == "" && unreachedHire(h)
+	if unreached && r.caller == callerPage {
+		d.fireUnreachedHire(w, h, force, asked["removeWorktree"] == true)
+		return
+	}
 	var kept, note string
 	var err error
 	if h.ViaLauncher {
@@ -76,7 +83,11 @@ func (rt *router) gmFire(w http.ResponseWriter, r *request) {
 			d.afterGMFire(h, launcher)
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "note": refused.Message})
 		} else if errors.As(err, &refused) {
-			refuse(refused.Status, refused.Message)
+			message := refused.Message
+			if unreached && r.caller == callerGM && h.ViaLauncher && message == windowUnreached(h) { // FXGMFIREWORDS: only the owner's force takes it
+				message += " Ask the owner to fire it with force from Setup."
+			}
+			refuse(refused.Status, message)
 		} else {
 			refuse(http.StatusInternalServerError, err.Error())
 		}
@@ -96,6 +107,103 @@ func (rt *router) gmFire(w http.ResponseWriter, r *request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// gmFireUnreachedHere is whether Setup's Fire… takes an open hire whose window Smolcorp can't reach off the team with
+// force: on Windows, where a launcher's window loses its hire's id whenever the core restarts (a General Manager's,
+// FXGMFIREGONE, and a team hire's, FXHIREFIREGONE), and a General Manager's window of its own (no launcher, no tmux)
+// can never be reached, so none could be fired at all. On a Mac and on Linux such a row is fired as before. Tests
+// switch it.
+var gmFireUnreachedHere = runtime.GOOS == "windows"
+
+// unreachedHire is whether h, with no launcher connected under its id, is one fireUnreachedHire takes: still open,
+// neither in T3 Code nor taken over there, and in a launcher's window, or a General Manager in a window of its own.
+// A team hire in a window of its own or in tmux is fired as before.
+func unreachedHire(h Hire) bool {
+	return isOpen(h) && h.Engine == "" && h.T3Session == "" && (h.ViaLauncher || h.Role == gmRole && h.TmuxSocket == "")
+}
+
+// unreachedRefusal is the fire's answer without force for such a hire: nothing changed, and what force does.
+func unreachedRefusal(h Hire) string {
+	token := ""
+	if h.Role == gmRole {
+		token = ": its token then stops working, unless another General Manager is still hired"
+	}
+	return "Couldn't reach " + calledHire(h) + "'s window, so nothing was changed. Fire again with force to take " +
+		calledHire(h) + " off the team" + token + ". If its window is still open, close it there."
+}
+
+// unreachedKept is why the worktree of a hire fireUnreachedHire marked fired stayed, though its removal was asked
+// (RTHIREFIREGONE N1): its window wasn't closed, as the own-window fire's (ownWindowKept).
+const unreachedKept = "Its window may still be at work in it, so remove it yourself once it's closed."
+
+// unreachedFired is the fire's note once force has marked such a hire fired. others are the General Managers still
+// hired when h is one: the token they share then works on in h's window, if it still runs (FXGMFIREGONER1 N4), until
+// all of them are gone, so all are named (RTGMFIREGONER1 N1).
+func unreachedFired(h Hire, others []string) string {
+	note := calledHire(h) + " is marked fired. If its window is still open, close it: Smolcorp couldn't reach it to close it."
+	if len(others) > 0 {
+		verb := " are"
+		if len(others) == 1 {
+			verb = " is"
+		}
+		note += " Its token still works while " + andList(others) + verb + " hired, so close its window now."
+	}
+	return note
+}
+
+// fireUnreachedHire is Setup's fire of hire h, which unreachedHire takes, from the page alone. Smolcorp stops nothing
+// it can't see: nothing is looked at, typed, stopped or removed, with or without force. Without force nothing changes,
+// and the answer says what force does. With force its row is marked fired as the registry's edit marks it (editHire):
+// refused while its start is under way, while a launcher is connected under its id, or while a window that may be its
+// own (started with its role, or none) connected again without its id in its worktree or folder (goneWhileRunning,
+// idlessWindowIn). A General Manager's window of its own is never seen from here, so the owner's force stands for that
+// look. Then what any fire does once a hire is gone (afterGMFire): mail waiting for it fails, and a General Manager's
+// token goes, taken away, or replaced by a new one while a General Manager started by hand is allowed, once no other
+// is hired; while one is, the note says the token still works. Its worktree, inbox and temp folder stay as they are,
+// and no recap is written: it may still be at work. A worktree whose removal was asked stays too, and the answer says
+// so (kept), as the own-window fire's does.
+func (d *Deck) fireUnreachedHire(w http.ResponseWriter, h Hire, force, removeWorktree bool) {
+	refuse := writeStatus(w)
+	if !force {
+		refuse(http.StatusConflict, unreachedRefusal(h))
+		return
+	}
+	firing.Lock()
+	if firing.ids[h.ID] {
+		firing.Unlock()
+		refuse(http.StatusConflict, beingFiredAlready(h))
+		return
+	}
+	firing.ids[h.ID] = true
+	firing.Unlock()
+	defer func() { firing.Lock(); delete(firing.ids, h.ID); firing.Unlock() }()
+	look := d.deskSession
+	if !h.ViaLauncher {
+		look = func(h Hire) deskLook {
+			if startUnderWay(h.ID) {
+				return deskLook{known: true, starting: true}
+			}
+			return deskLook{what: "window", known: true}
+		}
+	}
+	body, _ := json.Marshal(map[string]string{"id": h.ID, "state": "fired"})
+	if _, refused := editHire(registryPath(), body, look); refused != nil {
+		refuse(refused.status, refused.message)
+		return
+	}
+	d.afterGMFire(h, "")
+	var others []string
+	for _, o := range officeHires() { // h is fired now: the others, as clearFiredGMToken keeps the token for
+		if h.Role == gmRole && gmHired(o) {
+			others = append(others, calledHire(o))
+		}
+	}
+	answer := map[string]any{"ok": true, "note": unreachedFired(h, others)}
+	if removeWorktree && !h.Worktree.none() {
+		answer["kept"], answer["worktree"], answer["branch"] = unreachedKept, h.Worktree.storedOnly(), h.Branch
+	}
+	writeJSON(w, http.StatusOK, answer)
 }
 
 // notAHire is a fire's answer for an id no hire has (FXGMNICK). A team row's "live:<session>" id names a session no

@@ -79,6 +79,9 @@ const (
 		"or a file in your home folder."
 	ownerFileWords = "This card's file isn't one Smolcorp opens now: it must still be there, a plain file in your home folder " +
 		"ending in .md, .txt, .pdf, .png, .jpg, .jpeg, .gif or .webp."
+	// ownerChangedWords is the answer when a card's file passed its checks but changed before its open: gone, another
+	// file put in its place, or the same one written meanwhile. A second tap checks it again.
+	ownerChangedWords = "This card's file changed as Smolcorp opened it: tap Open again."
 )
 
 var (
@@ -794,18 +797,38 @@ func openOwnerChecked(real string, checked os.FileInfo) (*os.File, os.FileInfo, 
 // ownerBeforeOpen runs between a file's checks and its open: a seam for the rows, which swap the file there.
 var ownerBeforeOpen = func(string) {}
 
+// ownerAsChecked is whether info is still the file checked, as it was: a plain file, the same one (os.SameFile), of
+// the size and time checked.
+func ownerAsChecked(info, checked os.FileInfo) bool {
+	return info.Mode().IsRegular() && os.SameFile(info, checked) && info.Size() == checked.Size() &&
+		info.ModTime().Equal(checked.ModTime())
+}
+
 // openOwnerFile copies the file real, as checked (checked), to <support>/owner-board-open/<name> and answers the
 // copy's path, so nothing a desk swaps into the card's folder after the checks reaches the opener (RTOB1 N1). What's
 // held is the very file checked, never a pipe waited on: it's opened under an os.Root at its folder without waiting
 // (openWatched's O_NONBLOCK; the root may still follow a link that stays in that folder), then it must be the same
-// file as the one checked (os.SameFile on what the open holds) and a plain one (RTOB1R1 O1). It's copied whole, 64 MB
-// at most, read-only (0400, so a viewer shows it locked: an edit there would never reach the owner's file, RTOB1R1 O3)
-// in a 0700 folder, under the core's own name and extension. Copies older than an hour are taken away first, at each
-// open (ownerOpenKept). The answers never name the support folder (RTOB1 O7).
+// file as the one checked (os.SameFile on what the open holds) and a plain one (RTOB1R1 O1), still of the size and
+// time checked. This open runs only under the Mac app (openOwnerPage refuses a card's file without it), and the size
+// and time still count there: a file put in its place can get the inode just freed (as on Linux, or a Mac disk that
+// makes up its inode numbers), which SameFile alone doesn't tell apart, and a file written meanwhile is refused too
+// (the list's reads, which Smolcorp's own Done appends to, keep openOwnerChecked's SameFile alone). When the open
+// fails, the name is looked at again: if it no longer holds the file checked as it was (gone, a link, another file,
+// another size or time), the answer says it changed (ownerChangedWords). It's copied whole, 64 MB at most,
+// read-only (0400, so a viewer shows it locked: an edit there would never reach the owner's file, RTOB1R1 O3) in a
+// 0700 folder, under the core's own name and extension. Copies older than an hour are taken away first, at each open
+// (ownerOpenKept). The answers never name the support folder (RTOB1 O7).
 func openOwnerFile(real string, checked os.FileInfo, name string) (string, int, string) {
 	ownerBeforeOpen(real)
 	file, held, err := openOwnerChecked(real, checked)
+	if err == nil && !ownerAsChecked(held, checked) {
+		file.Close()
+		return "", http.StatusConflict, ownerChangedWords
+	}
 	if err != nil {
+		if now, nowErr := os.Lstat(real); nowErr != nil || !ownerAsChecked(now, checked) {
+			return "", http.StatusConflict, ownerChangedWords
+		}
 		return "", http.StatusConflict, ownerFileWords
 	}
 	defer file.Close()

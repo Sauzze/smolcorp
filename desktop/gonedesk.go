@@ -95,7 +95,14 @@ func (d *Deck) deskSession(h Hire) deskLook {
 			return deskLook{known: true, starting: true} // its window may connect, and start it, any moment
 		}
 		if d.idlessWindowIn(h) { // B2
-			return deskLook{what: "window", advice: "A window connected again in its worktree without its id, and Smolcorp can't end that: close it there, then try again."}
+			advice := "A window connected again in its worktree without its id, and Smolcorp can't end that: close it there, then try again."
+			switch {
+			case h.Role == gmRole: // no worktree: its folder, which its hires' worktrees may be under (FXGMFIREGONER1)
+				advice = "A window connected again in its folder without its id, and it may be this General Manager's: close it there, then try again."
+			case h.Worktree.none(): // a team hire with no worktree is looked for in its folder (RTHIREFIREGONE N2)
+				advice = "A window connected again in its folder without its id, and Smolcorp can't end that: close it there, then try again."
+			}
+			return deskLook{what: "window", advice: advice}
 		}
 		return deskLook{what: "window", known: true}
 	case h.TmuxSocket != "":
@@ -121,6 +128,9 @@ func (d *Deck) launcherWaitsFor(id string) bool {
 
 // idlessWindowIn is whether a window the office opened connected again without its hire's id (its token was used up)
 // in h's worktree, or its folder with none: it may be h's, and can't be told or ended from here (RT126GMEDIT1 B2).
+// Only a window started with h's role, or with no role, counts: the office gives every hire's window its role
+// (--role), and a row's role never changes, so a window of another role can't be h's. A General Manager's folder is
+// where its hires' worktrees are too (FXGMFIREGONER1); a team hire's is its own (FXHIREFIREGONE).
 func (d *Deck) idlessWindowIn(h Hire) bool {
 	tree := physical(h.storedPlace()) // compared only
 	if tree == "" {
@@ -129,7 +139,7 @@ func (d *Deck) idlessWindowIn(h Hire) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, tab := range d.launchers {
-		if tab.office && tab.hireID == "" && within(tree, physical(tab.folder)) {
+		if tab.office && tab.hireID == "" && within(tree, physical(tab.folder)) && (tab.role == h.Role || tab.role == "") {
 			return true
 		}
 	}

@@ -92,8 +92,10 @@ func TestTheOpenerGetsAPrivateCopyNeverTheCardsFile(t *testing.T) {
 	}
 }
 
-// A file swapped between the checks and the open is refused (a seam swaps it, not a race): for a link to another
-// file that checks, or for a pipe. Nothing is opened, and no copy is made.
+// A file swapped between the checks and the open is refused, and the answer says it changed (a seam swaps it, not a
+// race): for a link to another file that checks, a pipe, a copy or a folder, or nothing at all. Nothing is opened,
+// and no copy is made. The copy is another size than the file checked: Linux may give it the inode just freed, which
+// os.SameFile can't tell from the file checked, and its size still can.
 func TestAFileSwappedAfterItsChecksIsRefused(t *testing.T) {
 	d, opened, add := openRig(t)
 	other := filepath.Join(homeDir, "other.md")
@@ -107,6 +109,7 @@ func TestAFileSwappedAfterItsChecksIsRefused(t *testing.T) {
 		"a pipe":   func(path string) error { return syscall.Mkfifo(path, 0o600) },
 		"a copy":   func(path string) error { return os.WriteFile(path, []byte("another file"), 0o600) },
 		"a folder": func(path string) error { return os.Mkdir(path, 0o700) },
+		"nothing":  func(string) error { return nil },
 	} {
 		page := filepath.Join(homeDir, "swap-"+strings.ReplaceAll(name, " ", "-")+".md")
 		if err := os.WriteFile(page, []byte("the file checked"), 0o600); err != nil {
@@ -121,13 +124,88 @@ func TestAFileSwappedAfterItsChecksIsRefused(t *testing.T) {
 				t.Error(err)
 			}
 		}
-		if w := askOffice(t, d, "/owner/open?id="+card.ID, d.access.WindowKey, "", nil); w.Code != http.StatusConflict || w.Body.String() != ownerFileWords {
+		if w := askOffice(t, d, "/owner/open?id="+card.ID, d.access.WindowKey, "", nil); w.Code != http.StatusConflict || w.Body.String() != ownerChangedWords {
 			t.Errorf("swapped for %s: %d %q", name, w.Code, w.Body)
 		}
 		ownerBeforeOpen = saved
 	}
 	if copies, _ := filepath.Glob(filepath.Join(supportDir, ownerOpenFolder, "*")); len(*opened) != 0 || len(copies) != 0 {
 		t.Errorf("opened %v, copies %v", *opened, copies)
+	}
+}
+
+// The very file checked, changed in place between the checks and the open (the same inode, as a reused one would be),
+// is refused, and the answer says it changed: another size at the time checked, or the size checked at another time.
+// Left as it was, it opens.
+func TestTheFileCheckedChangedInPlaceIsRefused(t *testing.T) {
+	d, opened, add := openRig(t)
+	saved := ownerBeforeOpen
+	t.Cleanup(func() { ownerBeforeOpen = saved })
+	for _, row := range []struct {
+		name, changed string
+		change        func(path string, was os.FileInfo) error
+		status        int
+	}{
+		{"another size", "size", func(path string, was os.FileInfo) error {
+			if err := os.WriteFile(path, []byte("the file checked, and more"), 0o600); err != nil {
+				return err
+			}
+			return os.Chtimes(path, was.ModTime(), was.ModTime())
+		}, http.StatusConflict},
+		{"another time", "time", func(path string, was os.FileInfo) error {
+			return os.Chtimes(path, was.ModTime().Add(time.Hour), was.ModTime().Add(time.Hour))
+		}, http.StatusConflict},
+		{"left as it was", "", func(string, os.FileInfo) error { return nil }, http.StatusOK},
+	} {
+		page := filepath.Join(homeDir, "in-place-"+strings.ReplaceAll(row.name, " ", "-")+".md")
+		if err := os.WriteFile(page, []byte("the file checked"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		card := add(page)
+		ownerBeforeOpen = func(real string) {
+			was, err := os.Stat(real)
+			if err == nil {
+				err = row.change(real, was)
+			}
+			now, nowErr := os.Stat(real)
+			changed := ""
+			if err == nil && nowErr == nil && now.Size() != was.Size() {
+				changed += "size"
+			}
+			if err == nil && nowErr == nil && !now.ModTime().Equal(was.ModTime()) {
+				changed += "time"
+			}
+			if err != nil || nowErr != nil || !os.SameFile(was, now) || changed != row.changed {
+				t.Errorf("%s: not the same file with its %q alone changed: %v %v, changed %q", row.name, row.changed, err, nowErr, changed)
+			}
+		}
+		w := askOffice(t, d, "/owner/open?id="+card.ID, d.access.WindowKey, "", nil)
+		ownerBeforeOpen = saved
+		if w.Code != row.status || row.status != http.StatusOK && w.Body.String() != ownerChangedWords {
+			t.Errorf("%s: %d %q", row.name, w.Code, w.Body)
+		}
+	}
+	if copies, _ := filepath.Glob(filepath.Join(supportDir, ownerOpenFolder, "*")); len(*opened) != 1 || len(copies) != 1 {
+		t.Errorf("opened %v, copies %v: only the file left as it was", *opened, copies)
+	}
+}
+
+// A file that checks but can't be read, left as it was, isn't said to have changed: tapping again wouldn't open it.
+func TestAnUnreadableFileIsNotSaidToHaveChanged(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file whatever its mode")
+	}
+	d, opened, add := openRig(t)
+	page := filepath.Join(homeDir, "unreadable.md")
+	if err := os.WriteFile(page, []byte("the file checked"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	card := add(page)
+	if w := askOffice(t, d, "/owner/open?id="+card.ID, d.access.WindowKey, "", nil); w.Code != http.StatusConflict || w.Body.String() != ownerFileWords {
+		t.Errorf("an unreadable file: %d %q", w.Code, w.Body)
+	}
+	if len(*opened) != 0 {
+		t.Errorf("opened %v", *opened)
 	}
 }
 

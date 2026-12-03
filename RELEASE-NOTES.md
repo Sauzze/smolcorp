@@ -1,3 +1,27 @@
+# Smolcorp 1.26.5 (beta)
+
+A fix release for 1.26.4: on Windows, you can now fire a General Manager or a hire whose window is gone, and the phone's HTTPS help is Windows' own. Your board also says when a card's file changed as you opened it.
+
+## Fire a General Manager or a hire whose window is gone (Windows)
+- **Force now takes your General Manager off the team when Smolcorp can't reach its window.** If Setup's **Fire…** on your General Manager answers that it couldn't reach its window (one Smolcorp runs for it that was closed, or hasn't connected again since Smolcorp restarted, or one of its own), tick force and fire again: it's marked fired, and its token stops working unless another General Manager is still hired. Nothing is closed, so close its window yourself if it's still open. While another General Manager is hired, close it now: the token they share still works there, and Setup says so.
+- **The same for a team hire in a window Smolcorp runs for it,** from **Fire…** on its row in Setup. It's marked fired, nothing is closed, and mail still waiting for it fails.
+- **Its worktree stays,** since its window may still be at work in it. If you asked to remove a hire's worktree, Setup says it was kept, and why: remove it yourself once its window is closed.
+- **Force waits while the window may still come back.** It's refused while the desk is still starting, and while a window that may be its own has connected again in its worktree or folder without its id: close that window there, then try again.
+- **Only you can do this, from Setup.** Your General Manager's own fire of a team hire whose window is gone is refused as before, with or without force, and now tells it to ask you to fire it with force from Setup.
+- **On a Mac and Linux, and for a desk in tmux,** firing works as before. See [Windows and Linux](docs/windows-linux.md#windows-and-linux).
+
+## The phone over HTTPS on Windows
+- **The phone guide now says Windows takes `tailscale serve`.** It said Smolcorp on Windows refused what `tailscale serve` hands on. As 1.26.0's notes say, Tailscale hands the deck on there to the port after Smolcorp's (7711 for 7710), on this computer only, and Smolcorp takes it from the Tailscale service alone. [HTTPS through tailscale serve](docs/phone.md#https-through-tailscale-serve) now says so, with the line Setup shows, and that notifications can't be turned on through it yet.
+- **502 Bad Gateway on Windows, explained.** Setup and [the phone guide](docs/phone.md#if-the-phone-shows-502-bad-gateway) now give Windows' own two causes: Smolcorp couldn't open that port as it started, for example because another program holds it, which then gets what your phone sends (quit that program, then quit Smolcorp and open it again); or what connected wasn't the Tailscale service, as Windows names it, such as a tailscaled you started yourself (run Tailscale as its installer sets it up). The socket causes show on the Mac and Linux only.
+- **Another program in Smolcorp's place behind `tailscale serve`.** [What this doesn't stop](docs/keys-and-guard.md#what-this-doesnt-stop) now says it: on Windows, any program on your computer can take that port while Smolcorp is stopped; on the Mac and Linux, a program of yours can put a socket of its own where Smolcorp's is. Either way, Tailscale hands what your phone sends to that program, not to Smolcorp.
+- **Setup's steps for `tailscale serve` say "In a terminal on this computer",** not "In Terminal", which Windows doesn't have.
+
+## Your board
+- **A file that changed as you opened it says so (Mac).** If a card's file is replaced, removed or written to just as you tap **Open the page**, nothing opens and the office says "This card's file changed as Smolcorp opened it: tap Open again." It used to say the file wasn't one Smolcorp opens. Smolcorp now checks the file's size and time too as it opens it, so a file written to just then is caught as well.
+
+## Updating
+As for 1.26.0: quit Smolcorp, then put the new one in its place. Your team, office, Claude accounts, settings and roles are kept. Coming from 1.24, read [Updating to 1.26](docs/upgrade-1.26.md) first. Coming from 1.26.3 or earlier, read [1.26.4's notes](#smolcorp-1264-beta) too.
+
 # Smolcorp 1.26.4 (beta)
 
 Your board and twelve more roles: your General Manager now pins what waits on you to a board on the office's ground floor, and the twelve briefs of setup's brief library are roles you can hire.

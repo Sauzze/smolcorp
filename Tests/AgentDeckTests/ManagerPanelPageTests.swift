@@ -83,6 +83,10 @@ final class ManagerPanelPageTests: XCTestCase {
         // (fireOwnWindowHire), and both ways named when the page doesn't know the computer. No promise about its
         // conversation on any way.
         XCTAssertTrue(markup.contains(#"<span id="gm-force-launcher" hidden>This General Manager is in a window Smolcorp runs for it, and nothing is ever typed into it. Force gets past a turn under way or something typed and not sent, and both are lost when it's stopped. A question, or a window Smolcorp can't read or doesn't recognise, still stops the fire.</span>"#))
+        // On Windows, force marks a GM whose window Smolcorp can't reach fired (fireUnreachedHire): said after a launcher's
+        // words, and in words of its own for a GM in a window of its own there.
+        XCTAssertTrue(markup.contains(#"<span id="gm-force-launcher-gone" hidden> If Smolcorp can't reach its window (it was closed, or hasn't connected again since Smolcorp restarted), force takes it off the team instead: it's marked fired and nothing is closed, and its token stops working unless another General Manager is still hired.</span>"#))
+        XCTAssertTrue(markup.contains(#"<span id="gm-force-own-windows" hidden>This General Manager is in a window of its own, which Smolcorp can't reach on this computer. Force takes it off the team: it's marked fired and its token stops working, unless another General Manager is still hired. Nothing is looked at or closed, so close its window there yourself.</span>"#))
         XCTAssertTrue(markup.contains(#"<span id="gm-force-own" hidden>This General Manager is in a window of its own (one hired by 1.24). Force only marks it fired: nothing is looked at or closed, so close its window there yourself.</span>"#))
         XCTAssertTrue(markup.contains(#"<span id="gm-force-window" hidden>This General Manager doesn't run in tmux, so force does less here, and nothing is ever typed into its window."#))
         XCTAssertTrue(markup.contains("In a window Smolcorp runs for it (Windows), force gets past a turn under way or something typed and not sent, and both are lost when it's stopped; a question, or a window Smolcorp can't read or doesn't recognise, still stops the fire."))
@@ -98,7 +102,10 @@ final class ManagerPanelPageTests: XCTestCase {
         XCTAssertTrue(render.contains("$('gm-fire-menu').hidden = !gm;"))
         XCTAssertTrue(render.contains("const inTmux = !!(gm && gm.tmuxSocket), platform = state.platform;"))
         XCTAssertTrue(render.contains("$('gm-force-tmux').hidden = !inTmux;"))
-        XCTAssertTrue(render.contains("$('gm-force-launcher').hidden = inTmux || platform !== 'windows';"))
+        XCTAssertTrue(render.contains("const ownOnWindows = !inTmux && platform === 'windows' && !!gm && !gm.viaLauncher;"))
+        XCTAssertTrue(render.contains("$('gm-force-launcher').hidden = inTmux || platform !== 'windows' || ownOnWindows;"))
+        XCTAssertTrue(render.contains("$('gm-force-launcher-gone').hidden = inTmux || platform !== 'windows' || ownOnWindows;"))
+        XCTAssertTrue(render.contains("$('gm-force-own-windows').hidden = !ownOnWindows;"))
         XCTAssertTrue(render.contains("$('gm-force-own').hidden = inTmux || !platform || platform === 'windows';"))
         XCTAssertTrue(render.contains("$('gm-force-window').hidden = inTmux || !!platform;"))
         // Another GM, or none, closes and unticks a menu left open, and a new GM starts without the last answer; while
@@ -153,7 +160,13 @@ final class ManagerPanelPageTests: XCTestCase {
         XCTAssertTrue(page.contains(#"    own: 'It runs in a window of its own (one hired by 1.24), so force only marks it fired: nothing is looked at, closed or removed. Close its window there yourself.',"#))
         XCTAssertTrue(page.contains(#"    unknown: "It doesn't run in tmux, so force does less. In a window Smolcorp runs for it (Windows), changes nobody committed are kept, but a turn under way, or something typed and not sent, is lost; a question, or a window Smolcorp can't read or doesn't recognise, still stops the fire. In a window of its own (one hired by 1.24), force only marks it fired: nothing is looked at, closed or removed, so close its window there yourself.","#))
         XCTAssertTrue(page.contains("  const teamWay = (r) => r.tmuxSocket ? 'tmux' : state.platform === 'windows' ? 'launcher' : state.platform ? 'own' : 'unknown';"))
-        XCTAssertTrue(page.contains("  const teamForce = (r) => TEAM_FORCE[teamWay(r)];"))
+        // A second General Manager listed there, on Windows and not in tmux, gets the GM row's words for a window Smolcorp
+        // can't reach (FXGMFIREGONER1 N3).
+        XCTAssertTrue(page.contains("  const teamForce = (r) => r.role === 'gm' && teamWay(r) === 'launcher'"))
+        XCTAssertTrue(page.contains("    ? (r.viaLauncher ? TEAM_FORCE.launcher + $('gm-force-launcher-gone').textContent : $('gm-force-own-windows').textContent)"))
+        // A team hire in a launcher's window on Windows gets the same sentence, with no token (FXHIREFIREGONE).
+        XCTAssertTrue(page.contains(#"  const TEAM_FORCE_GONE = " If Smolcorp can't reach its window (it was closed, or hasn't connected again since Smolcorp restarted), force takes it off the team instead: it's marked fired, nothing is closed and its worktree stays.";"#))
+        XCTAssertTrue(page.contains("    : TEAM_FORCE[teamWay(r)] + (teamWay(r) === 'launcher' && r.viaLauncher ? TEAM_FORCE_GONE : '');"))
         XCTAssertTrue(page.contains("forceLabel.append(force, Object.assign(document.createElement('span'), { textContent: teamForce(r) }));"))
         for gone in ["a question open", "a question nobody answered", "Whatever it has not saved is lost"] {
             XCTAssertFalse(page.contains(gone), gone)

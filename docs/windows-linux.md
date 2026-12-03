@@ -39,6 +39,14 @@ pairing, the same agents, roles and hiring. What's different from the Mac:
   windows is the Mac's. A General Manager started by hand (`smolcorp gm
   login`) works on Windows with WebView2, not on Linux. See
   [Run a team](team.md#run-a-team).
+- **Firing a General Manager or a team hire whose window is gone** (on
+  Windows): if Setup's **Fire…** answers that it couldn't reach its window,
+  tick force and fire again. It's marked fired and nothing is closed: if its
+  window is still open, close it yourself. A General Manager's token stops
+  working unless another General Manager is still hired. Only you can do
+  this from Setup: the General Manager's own fire of a team hire is refused
+  as before, and tells it to ask you. A team hire's worktree stays, even if
+  you asked to remove it.
 - **No sandbox for hires yet.** Hires here run as you, held by the guard
   only, and Setup says so. The Windows and Linux sandboxes come in a
   later release.

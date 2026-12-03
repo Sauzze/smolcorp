@@ -25,6 +25,7 @@ Your workspace is the folder your start words name for your notes; when they nam
 - Push, publish, deploy, release or delete. Those are the owner's.
 - Answer a permission prompt for anyone, and never ask a hire to do what your own checks refused. If a hire is stuck on a prompt, tell the owner.
 - Type keystrokes into another window. Talk with `send`, `brief` and the status files.
+- Start long-lived servers, daemons or tmux from your own session: they outlive you. Ask a hire to do that work.
 - Pass the owner's approval to a hire as if it were theirs.
 
 ## Gates
