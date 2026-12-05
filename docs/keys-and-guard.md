@@ -56,6 +56,47 @@ last section says plainly what's still open.
   such token across a restart while no General Manager is hired, so after
   Smolcorp starts again (an update, say), run `smolcorp gm login` again. A
   General Manager you hire from Setup keeps its token.
+- **Remember this General Manager** (Windows with WebView2, and a Mac). Smolcorp still
+  keeps no token across a restart, but when you click **Allow** you can tick
+  **Remember this General Manager**, for 7, 30 or 90 days (30 unless you
+  choose; never for good). Smolcorp then keeps the exact command you allowed,
+  the conversation it goes on with, its folder and its Claude folder, in
+  Windows' Credential Manager or, on a Mac, in an item of Smolcorp's own in
+  your Keychain, never in a file. It keeps one: a new Remember
+  replaces the one before. When that same command asks again, Smolcorp gives
+  it a new token without a click, as your Allow would, and the office says so
+  each time; on Windows, a notice titled Smolcorp also comes up from its tray
+  icon, with Windows' notification sound. If **Let a General Manager run your team** was off, that turns it
+  on too, as your Allow does, but no window says so first: the office's line
+  that your General Manager came in is the only sign. Only a login that goes
+  on with one named conversation can be remembered: `smolcorp-cli gm login
+  -- claude --resume <id>`, with no `--continue`, `--fork-session` or
+  `--session-id`. It isn't let in that way while the General Manager you
+  started by hand still runs, while one is hired, or more than 3 times between
+  two starts of Smolcorp: then you click as before. Using it doesn't make it
+  last longer: tick Remember again at a click to start a new 7, 30 or 90 days.
+  Forget it in Setup, in the office or on your phone, and a General Manager it
+  let in is signed out at once (one you let in with a click goes on). Turning
+  off **Allow a General Manager started by hand**, or hiring or firing a
+  General Manager, forgets it too. On Windows, after an update, the
+  remembered command no longer gets in by itself, because Smolcorp's program
+  changed: the next login asks you again and says why. Tick Remember again
+  only if you updated Smolcorp. **On Windows, hires have no sandbox: a hire, or
+  any program of yours, that runs the same command gets in too, and one can
+  write such a record itself.** On a Mac, only Smolcorp's own `smolcorp`
+  program, signed by Smolcorp's team, can be remembered, so it still gets in
+  after an update that team signs, and a copy of Smolcorp you built yourself
+  always asks. A login from a hire in its sandbox always asks too. Remember is
+  off on a Mac while **My local database asks for a password** is on, and
+  while a desk that started with it on still runs, even across a restart of
+  Smolcorp: your hires can then reach a database that can run programs as you,
+  so each login asks you and says why. Restart that desk in Setup, or fire it
+  and hire it again if Setup has no Restart for it. If your keychain is locked
+  when you press Forget, Smolcorp says so and takes it out once it can: at the
+  next unlock of your Mac, or the next `smolcorp gm login`. If Smolcorp
+  restarts before that, press Forget again.
+  See [What this doesn't stop](#what-this-doesnt-stop). Linux has no General
+  Manager started by hand, so there's nothing to remember there.
 
 ## Records nobody else can write (Mac)
 
@@ -299,7 +340,8 @@ It refuses:
   id>` in `/tmp`), the support folder, or a socket whose name starts with
   `smolcorp-` (a hire's or the team grid's: `smolcorp attach` shows those);
 - to run inside a desk: with a hire's key, a desk's hook key or the General
-  Manager's token in its environment, or, on a Mac, in a sandbox;
+  Manager's token in its environment, or, on a Mac, the marks that stand in
+  for them there, or in a sandbox;
 - `-c`, which makes tmux a login shell.
 
 `smolcorp gm login --tmux <name>` uses it to keep a General Manager started by
@@ -390,9 +432,41 @@ Said plainly, so you can judge for yourself:
   `smolcorp serve` refuses that.
 - **Secrets outside Smolcorp's memory.** On Windows and Linux, any program of
   yours can read and write the system's secret store (the Secret Service, or
-  the Credential Manager), where the API key is kept. It can also read a desk's
-  keys, the General Manager's token among them, from that desk's environment. A
-  hire on your API key holds that key in its own environment, on every system.
+  the Credential Manager), where the API key is kept.
+- **A desk's keys, on Windows and Linux.** There, each desk's keys are in its
+  environment: a hire's send key, its desk's hook key, the API key of a hire on
+  your API key (Linux), and your General Manager's token, a hired one's or one
+  you start by hand. So is everything the desk starts: the commands it runs,
+  its MCP servers and plugins, and any tmux server, daemon or development
+  server, some of which keep running, and keep the keys, after the desk ends.
+  Any program of yours can read them from that desk's environment, and so can
+  a hire: hires there have no sandbox yet.
+- **On a Mac, no desk's key is in any environment** (since 1.26.6). Each
+  `smolcorp` command a desk runs, and Claude Code's `apiKeyHelper` on a hire on
+  your API key, asks Smolcorp for the key it needs, and Smolcorp gives it only
+  to its own program running under that desk. What's left in a desk's
+  environment only marks what kind of desk it is. A hire in its sandbox can't
+  reach another desk's keys; it can get its own, so a hire on your API key can
+  read that key (the guard refuses a command that names `api-key-helper`, so
+  the key doesn't land in its transcript by mistake, but that's a fence, not a
+  wall). A program of yours, or a hire Setup lists as **No sandbox**, can
+  still act through a running desk: type into its terminal, which on a desk on
+  your API key can show the key, or take over one of the programs it runs that
+  lacks the hardened runtime, such as a Node MCP server. Smolcorp also holds
+  its own port: it listens on 127.0.0.1 and ::1 themselves, so no other
+  program can listen on either beside it, and it doesn't start while another
+  program holds either. And when your General Manager, a hire or a desk's hook
+  sends Smolcorp its key, it first checks that Smolcorp itself holds the other
+  end of the connection.
+  Before 1.26.6, a hire in its sandbox, or any program of yours, could read
+  every desk's keys from their environments, and could listen on 127.0.0.1 on
+  Smolcorp's port to take the keys sent there.
+- **Other programs' environments, on a Mac.** macOS lets a hire in its sandbox,
+  like any program of yours, read the environment and command line of any
+  process of yours that isn't one of macOS's own: a token you export in your
+  shell, one a General Manager you start by hand inherits from your terminal,
+  or one a development server you run holds. Keep secrets out of environments
+  and command lines while hires work.
 - **On a Mac, a program that can sign as Smolcorp** reads its Keychain items:
   see [your signing key](#if-you-build-smolcorp-yourself-your-signing-key).
   Replacing your whole login keychain also works, but breaks every app's
@@ -502,6 +576,68 @@ Said plainly, so you can judge for yourself:
   desk starts or stops while it's mounted. Smolcorp says which one it is:
   unmount it to go on.
 - **A General Manager you started by hand** runs without the guard.
+- **On Windows, a remembered General Manager.** Hires have no sandbox there,
+  so a hire, or any program of yours, that runs the same command gets in too,
+  without a click, and turns **Let a General Manager run your team** on if it
+  was off. What Smolcorp checks, and what each check is worth:
+  - **The command.** "The same command" means the same words, not the same
+    program: what `claude` turns out to be depends on your PATH, PATHEXT and
+    any `.cmd` file on the way, and the program that asks chooses those.
+    Smolcorp reads the words from the asking program's own memory, which that
+    program, or any other program of yours, can change.
+  - **The program that asks.** It must look like Smolcorp's own program, by
+    where it is and what it holds. That turns away a script that only talks
+    to Smolcorp, not a program of yours that runs the real one.
+  - **The folder and the Claude folder** are what the login says of itself.
+    Smolcorp takes them on the login's word: reading them from the program's
+    memory would prove no more than the command does.
+  - **The programs that started it.** A login started from a desk isn't
+    refused: it can't be remembered, so it waits for a click like any other.
+    This catches a hire that doesn't hide where it runs. It isn't a wall: a
+    program can start the login through a scheduled task (`schtasks`), WMI, a
+    parent it names itself, a program that has already quit, or a git hook
+    that Smolcorp runs for a desk.
+  - **The conversation.** A hire can change what the remembered conversation
+    holds in `~/.claude`, so your General Manager goes on with what it put
+    there, as it could before.
+
+  Every use is announced: Remember helps you notice a misuse, it doesn't
+  prevent one. If that isn't enough, leave it off.
+- **On Windows, a planted grant.** Any program of yours can read, write or
+  delete the record in Credential Manager (`smolcorp-gm:remembered-gm`), and
+  put back one you forgot. If Credential Manager refuses a Forget, Smolcorp
+  notes it in `config.json` so that what you forgot doesn't count after a
+  restart (if it can't note it there either, Forget says so: press it again
+  if Smolcorp restarts first), and any program of yours can write that file
+  too. That keeps your own Forget working; it doesn't stop a program that
+  means harm. A planted grant still needs **Allow a General Manager started
+  by hand** on, and the office says so at each use.
+- **On a Mac, a remembered General Manager.** A hire in its sandbox can't
+  run the login so that it's let in without a click, but any program of yours
+  outside the sandbox can, and turns **Let a General Manager run your team**
+  on if it was off:
+  - **What you run yourself**, and **a desk with no sandbox** (or every desk,
+    with the sandbox switched off): its hires run as you.
+  - **A local server that runs programs for whoever connects:** a debugger
+    port (`node --inspect`), a notebook server, a dev tool's remote control.
+    If one runs on your Mac, a hire can reach it and have it run the login.
+    Your local database is one such server, which is why Remember is off while
+    **My local database asks for a password** is on, and while a desk that
+    started with it on still runs. A program it started for a hire while that
+    hire could reach it may still be running as you.
+  - **A file a hire wrote that one of your programs runs later:** a start
+    file the sandbox doesn't keep hires from writing (an editor's or a tool's),
+    or a script in its branch. It runs as you, and could start your remembered
+    General Manager.
+  - **The command, not the program it starts.** Smolcorp matches the words,
+    the folder and the Claude folder, not your PATH or the rest of the
+    environment: a program that can run the login can choose which `claude`
+    gets the token.
+
+  The record is Smolcorp's own Keychain item, sealed with the records' key: a
+  record another program writes counts for nothing, and one you forgot counts
+  for nothing if it's put back. Every use shows in the office and in Setup:
+  if that isn't enough, leave it off.
 - **The hook key** stays readable in `hook-key`. A program that reads it can
   report events as if they came from your agents, and connect as a desk's
   launcher.

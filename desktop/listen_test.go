@@ -362,6 +362,54 @@ func TestAPortInUseIsAnError(t *testing.T) {
 	}
 }
 
+// RTGMHANDR3 N4: a start whose port is in use tries it again for listenInUseWait, and takes it once it's let go; one
+// still in use after that is said, as a port in use; any other failure is said at once. Windows waits 10 s (a port held
+// exclusively may stay taken while the connections it accepted close), everywhere else nothing, as before.
+func TestAStartTriesAPortInUseAgainForAWhile(t *testing.T) {
+	if want := map[bool]time.Duration{true: 10 * time.Second, false: 0}[runtime.GOOS == "windows"]; listenInUseWaitHere != want {
+		t.Errorf("a start here waits %v for a port in use, want %v", listenInUseWaitHere, want)
+	}
+	var none []string
+	withTailscale(t, &none)
+	swap(t, &listenInUseWait, 5*time.Second)
+	port := freePort(t)
+	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	// The port let go of by its own goroutine, and the one held throughout, are two variables: the goroutine reads
+	// letGo alone, which nothing writes again while it may run.
+	letGo, err := net.Listen("tcp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { time.Sleep(500 * time.Millisecond); letGo.Close() }()
+	began := time.Now()
+	if listener, err := listenerFor(listenThisComputer, port); err != nil {
+		t.Errorf("a port let go of after 500ms wasn't taken: %v (after %v)", err, time.Since(began))
+	} else {
+		listener.Close()
+	}
+
+	held, err := net.Listen("tcp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	swap(t, &listenInUseWait, 600*time.Millisecond)
+	began = time.Now()
+	if listener, err := listenerFor(listenThisComputer, port); err == nil {
+		listener.Close()
+		t.Error("Smolcorp started on a port another program still holds")
+	} else if took := time.Since(began); !portInUseHere(err) || took < 600*time.Millisecond {
+		t.Errorf("a port held throughout: %v after %v, want a port in use after 600ms", err, took)
+	}
+
+	swap(t, &listenInUseWait, 5*time.Second)
+	swap(t, &listenAddress, func(string) (net.Listener, error) { return nil, errors.New("no such address here") })
+	began = time.Now()
+	if _, err := listenerFor(listenThisComputer, freePort(t)); err == nil || time.Since(began) > time.Second {
+		t.Errorf("another failure: %v after %v, want it said at once", err, time.Since(began))
+	}
+}
+
 func TestPhonesAreGivenTailscalesAddressWhenThatIsTheWayIn(t *testing.T) {
 	addresses := []string{"100.101.102.103"}
 	withTailscale(t, &addresses)

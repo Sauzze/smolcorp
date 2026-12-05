@@ -5,9 +5,11 @@ package desktop
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -61,7 +63,10 @@ func openServePort(port int) (net.Listener, error) {
 // listenExclusive listens on a TCP address that no other socket can bind while it's open, whoever asks and with
 // whatever option (SO_EXCLUSIVEADDRUSE): without it, Windows lets a program of the same user bind it again with
 // SO_REUSEADDR, and share what is sent there.
-func listenExclusive(address string) (net.Listener, error) {
+func listenExclusive(address string) (net.Listener, error) { return listenExclusiveOn("tcp", address) }
+
+// listenExclusiveOn is listenExclusive on network: "tcp4" or "tcp6" for a socket of that family alone.
+func listenExclusiveOn(network, address string) (net.Listener, error) {
 	config := net.ListenConfig{Control: func(_, _ string, raw syscall.RawConn) error {
 		var err error
 		if controlErr := raw.Control(func(fd uintptr) {
@@ -71,8 +76,53 @@ func listenExclusive(address string) (net.Listener, error) {
 		}
 		return err
 	}}
-	return config.Listen(context.Background(), "tcp", address)
+	return config.Listen(context.Background(), network, address)
 }
+
+// listenEveryHere opens port on every interface, held exclusively: IPv4's 0.0.0.0 and IPv6's [::], each a socket of
+// its own family ([::] IPv6's alone), so no other socket can then bind the port on any address, 127.0.0.1, ::1 and
+// IPv4's addresses written as IPv6's (::ffff:127.0.0.1) included, whatever option it sets (listen.go's
+// loopbackBesideEverywhere, RTGMHANDR2 N1). One [::] socket for both families would leave it to Windows whether
+// holding it exclusively holds IPv4's side of the port too (RTGMHANDR3 N1). Another's socket on [::] stops the start;
+// [::] failing any other way (no IPv6 here) is said in the log, as ::1 is in the other scopes.
+func listenEveryHere(port int) (net.Listener, error) {
+	four, err := listenExclusiveOn("tcp4", fmt.Sprintf("0.0.0.0:%d", port))
+	if err != nil {
+		return nil, err
+	}
+	address, _ := four.Addr().(*net.TCPAddr)
+	if address == nil {
+		four.Close()
+		return nil, fmt.Errorf("listening on every interface gave no port: %v", four.Addr())
+	}
+	set := newListenerSet(address.Port)
+	set.listen = func(address string) (net.Listener, error) { return listenExclusiveOn("tcp6", address) }
+	set.keep("0.0.0.0", four)
+	if err := set.add("::"); portInUseHere(err) {
+		set.Close()
+		return nil, err
+	} else if err != nil {
+		log.Printf("smolcorp: no listening on [::]: %v", err)
+	}
+	return set, nil
+}
+
+// listenAddressHere opens one address of a scope that names its addresses ("tailscale", a test copy's
+// "this-computer"), held exclusively, as every interface is in the scope "all": with a plain socket Windows would let
+// another program of the owner's bind 127.0.0.1 or ::1 at the port again with SO_REUSEADDR, and share what is sent to
+// Smolcorp there, keys included (RTGMHANDR3 N3).
+func listenAddressHere(address string) (net.Listener, error) { return listenExclusive(address) }
+
+// portInUseHere is whether err says another socket holds the address already: Winsock's WSAEADDRINUSE, or WSAEACCES,
+// which Windows may give where a socket holding the port won't share it.
+func portInUseHere(err error) bool {
+	return errors.Is(err, windows.WSAEADDRINUSE) || errors.Is(err, windows.WSAEACCES)
+}
+
+// listenInUseWaitHere: a socket held exclusively that accepted connections may keep its port from another exclusive
+// socket for a while after it's closed, until those connections are done, so a Smolcorp that starts again at once
+// (a restart, an update making way) tries its port again for this long before it says it's in use (RTGMHANDR3 N4).
+const listenInUseWaitHere = 10 * time.Second
 
 // identifyServePeerHere reads the other end of a connection to the serve port and judges it (judgeWindowsPeer): the
 // service, then the client's row in the TCP table, then the service again.

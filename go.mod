@@ -32,3 +32,6 @@ require (
 	golang.org/x/crypto v0.56.0 // indirect
 	golang.org/x/sync v0.18.0 // indirect
 )
+
+// The tray: fyne.io/systray v1.12.2 with one addition, ShowBalloon on Windows (third_party/systray/SMOLCORP.md).
+replace fyne.io/systray => ./third_party/systray

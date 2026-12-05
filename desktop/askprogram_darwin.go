@@ -111,9 +111,14 @@ static int smolcorpAskSandboxed(const audit_token_t *token) {
 import "C"
 
 import (
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
+	"time"
 	"unsafe"
+
+	"github.com/Sauzze/smolcorp/internal/gm"
 )
 
 // askingProgramHere is what macOS says of the program that sent a terminal's ask (askprogram.go): whether it's in a
@@ -123,19 +128,62 @@ func askingProgramHere(r *http.Request) askAsker {
 	if local == nil {
 		return askAsker{sandbox: sandboxUnknown}
 	}
-	return askAsker{sandbox: askSandboxOf(r.RemoteAddr, local.String(), askHolderLook{
-		list: reapList,
-		holds: func(pid int, from, to *net.TCPAddr) int {
-			return int(C.smolcorpAskHolds(C.int(pid), askAddr(from.IP), C.int(from.Port), askAddr(to.IP), C.int(to.Port), askV6(from.IP)))
-		},
+	var holders []int
+	asker := askAsker{sandbox: askSandboxOf(r.RemoteAddr, local.String(), askHolderLook{
+		list:  reapList,
+		holds: askHolds,
 		in: func(pid int) int {
-			var token C.audit_token_t
-			if C.smolcorpAskToken(C.int(pid), &token) != 0 {
+			token, ok := askToken(pid)
+			if !ok {
 				return -1
 			}
-			return int(C.smolcorpAskSandboxed(&token))
+			return askSandboxed(token)
 		},
+		held: func(pid int) { holders = append(holders, pid) },
 	})}
+	from, fromErr := net.ResolveTCPAddr("tcp", r.RemoteAddr)
+	to, toErr := net.ResolveTCPAddr("tcp", local.String())
+	if asker.sandbox == sandboxOutside && len(holders) == 1 && fromErr == nil && toErr == nil {
+		asker.login = askLogin(holders[0], func() bool { return askHolds(holders[0], from, to) == 1 })
+	}
+	return asker
+}
+
+// askLogin is the one process holding an ask's connection, pid, by its pid, start time and pidversion (run): only
+// while its audit token is the same before and after (the same run of the same process), and it still holds the
+// connection.
+func askLogin(pid int, stillHolds func() bool) gmRoot {
+	before, ok := askToken(pid)
+	if !ok {
+		return gmRoot{}
+	}
+	proc, ok := gmProcHere(pid)
+	if !ok || !stillHolds() {
+		return gmRoot{}
+	}
+	if after, ok := askToken(pid); !ok || before != after {
+		return gmRoot{}
+	}
+	return gmRoot{pid: pid, started: proc.started, run: before[7]}
+}
+
+// askHolds is whether process pid holds a TCP socket from one address to another: 1 it does, 0 not, -1 unread.
+func askHolds(pid int, from, to *net.TCPAddr) int {
+	return int(C.smolcorpAskHolds(C.int(pid), askAddr(from.IP), C.int(from.Port), askAddr(to.IP), C.int(to.Port), askV6(from.IP)))
+}
+
+// askToken is the audit token of the program process pid runs now, false when there's none.
+func askToken(pid int) (auditToken, bool) {
+	var token C.audit_token_t
+	if C.smolcorpAskToken(C.int(pid), &token) != 0 {
+		return auditToken{}, false
+	}
+	return *(*auditToken)(unsafe.Pointer(&token)), true
+}
+
+// askSandboxed is whether the run token names is in a sandbox: 1 in one (or ended), 0 in none, -1 not answered.
+func askSandboxed(token auditToken) int {
+	return int(C.smolcorpAskSandboxed((*C.audit_token_t)(unsafe.Pointer(&token))))
 }
 
 // askAddr is ip's bytes as the kernel keeps them, for C: 4 for IPv4, else 16. Go keeps them alive past the call.
@@ -153,4 +201,94 @@ func askV6(ip net.IP) C.int {
 		return 0
 	}
 	return 1
+}
+
+// CoreHoldsConn is why conn, a CLI's connection to 127.0.0.1 on Smolcorp's port for a key of kind, may not reach the
+// core: nil when the core holds its server end. What cmd/smolcorp puts in gm.CoreHolds on a Mac (RTGMHANDR2 N2).
+func CoreHoldsConn(conn net.Conn, kind string) error {
+	to, _ := conn.RemoteAddr().(*net.TCPAddr)
+	if to == nil {
+		return errCoreUnchecked
+	}
+	return coreHolds(conn, GMHandoverSocket(to.Port), kind)
+}
+
+// errCoreUnchecked: the core couldn't be asked who it is, or its connections couldn't be read.
+var errCoreUnchecked = errors.New("Smolcorp didn't answer on its own socket, so whether what listens on its port is " +
+	"Smolcorp can't be checked: is it running?")
+
+// errCoreSocketSilent: something answers on Smolcorp's port, but nothing on its desk-start socket. For the GM's token,
+// that's a General Manager started by hand after Smolcorp started again: no socket is opened for it until it logs in
+// again (RTGMHANDR3 O-I). A desk's key is told its own next step (coreSocketSilent).
+var errCoreSocketSilent = errors.New("Smolcorp didn't answer on its own socket, so whether what listens on its port is " +
+	"Smolcorp can't be checked. If Smolcorp started again since this General Manager logged in, log in again with " +
+	"smolcorp gm login")
+
+// coreSocketSilent is errCoreSocketSilent in the words of the caller whose key it is: the GM logs in again, and a
+// desk's kind takes its own next step (gm.DeskNextStep), never the GM's login.
+func coreSocketSilent(kind string) error {
+	if kind == gm.KindGM {
+		return errCoreSocketSilent
+	}
+	return errors.New("Smolcorp didn't answer on its own socket, so whether what listens on its port is Smolcorp can't " +
+		"be checked. " + gm.DeskNextStep(kind))
+}
+
+// coreEnded: the core's process was found holding the connection, but its run ended before it was checked again
+// (RTGMHANDR3 O-H). The GM's words are these; a desk's kind is told its own next step too (gm.DeskNextStep).
+func coreEnded(kind string) error {
+	const ended = "the program on Smolcorp's own socket ended while its connection was looked for"
+	if kind == gm.KindGM {
+		return errors.New(ended)
+	}
+	return errors.New(ended + ". " + gm.DeskNextStep(kind))
+}
+
+// coreHoldsWait is how long a connection is looked for among the core's: one it hasn't accepted yet is in no process's.
+const coreHoldsWait = 2 * time.Second
+
+// coreHoldsFound is called once the core's process is found holding the connection, before its run is checked
+// again: a variable, for the rows.
+var coreHoldsFound = func() {}
+
+// coreHolds: the core is the process listening on socket, its desk-start (the audit token the kernel gives for the
+// socket's other end), running Smolcorp's own program by that token, as the core checks the CLI (gmProgramOurs). It
+// must hold conn's server end, as the kernel lists that process's sockets (smolcorpAskHolds, as for a terminal's ask).
+// That list is read by pid, so the run is checked again once its pid is found holding it: a token names nothing once
+// its process has ended, and a pid is given again only after that, so a process given the core's pid while the
+// connection was looked for can't pass for it (RTGMHANDR3 O-H). kind is the key's that would go on conn: a refusal
+// that has a next step says that caller's own (coreSocketSilent, coreEnded).
+func coreHolds(conn net.Conn, socket, kind string) error {
+	from, _ := conn.LocalAddr().(*net.TCPAddr)
+	to, _ := conn.RemoteAddr().(*net.TCPAddr)
+	if from == nil || to == nil || socket == "" {
+		return errCoreUnchecked
+	}
+	core, err := net.DialTimeout("unix", socket, time.Second)
+	if err != nil {
+		return coreSocketSilent(kind)
+	}
+	defer core.Close()
+	run, ok := gmPeerRunHere(core)
+	ours := func() bool {
+		return gmProgramOurs(gmOwnSigning(), func(r, team string) (bool, uint32) { return gmRunSigned(run, r, team) })
+	}
+	if !ok || !ours() {
+		return errors.New("the program on Smolcorp's own socket isn't Smolcorp")
+	}
+	for end := time.Now().Add(coreHoldsWait); ; time.Sleep(10 * time.Millisecond) {
+		switch C.smolcorpAskHolds(C.int(run.pid()), askAddr(to.IP), C.int(to.Port), askAddr(from.IP), C.int(from.Port), askV6(to.IP)) {
+		case 1:
+			coreHoldsFound()
+			if !ours() {
+				return coreEnded(kind)
+			}
+			return nil
+		case -1:
+			return errCoreUnchecked
+		}
+		if time.Now().After(end) {
+			return fmt.Errorf("another program, not Smolcorp, is listening on %s", to)
+		}
+	}
 }

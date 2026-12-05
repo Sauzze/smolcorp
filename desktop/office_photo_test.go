@@ -66,8 +66,8 @@ const win = { document: doc, innerHeight: 800, setTimeout: (f, ms) => { timers.p
     const [w, h] = file.turned ? [file.h, file.w] : [file.w, file.h], width = win.resizes && how && how.resizeWidth ? how.resizeWidth : w;
     return { width, height: Math.round((h * width) / w), file, close() {} };
   } };
-// The waits the page asked for (a busy computer's), not the bubble's own looks and fades
-const busyWaits = (from) => waits.slice(from).filter((ms) => ms >= 1000 && ms !== B.EVERY);
+// The waits the page asked for (a busy computer's), not the bubble's own looks and fades, nor a red line's QUIET
+const busyWaits = (from) => waits.slice(from).filter((ms) => ms >= 1000 && ms !== B.EVERY && ms !== P.QUIET);
 const settle = () => new Promise((r) => setTimeout(r, 5));
 const tick = async () => { timers.splice(0).forEach((f) => f()); await settle(); };
 const P = TALK_PHOTO;
@@ -615,6 +615,73 @@ func TestTheOfficeHoldsImagesOnTheirWayFromAnotherSend(t *testing.T) {
   await settle();
   await tick();
   same(chips(term()).length, 0, 'sent once: gone');
+  finished = true;
+})().catch((e) => { console.error(e); process.exit(1); });
+`)
+}
+
+// FXPHOTOHAND: what's said in red over the input about images never stays for good. A desk whose card says no (a
+// session started by hand), a red chip's words: each goes at the next key pressed in the input, at Send, at the next
+// image added, or after P.QUIET (8 s, on the page's clock), whichever comes first; a timer set for an older line leaves a
+// newer one alone, and a red chip stays red, its words on it.
+func TestTheOfficesRedImageLineGoes(t *testing.T) {
+	runNode(t, talkPhotoSources(t)+talkSame+talkDOM+talkPhotoDraw+talkPhotoLive+`
+const quiet = [], plainSet = win.setTimeout;
+win.setTimeout = (f, ms) => (ms === P.QUIET ? quiet.push(f) : plainSet(f, ms));
+const red = () => (panel().find('talk-photo-line')[0] || { className: '' }).className.includes('refused');
+const drop = (files) => panel().dispatch('drop', { dataTransfer: { types: ['Files'], files } });
+const key = () => input().dispatch('keydown', { key: 'a' });
+const no = 'Images go only to Claude Code desks for now.';
+(async () => {
+  same(P.QUIET, 8000, 'the notes say 8 seconds');
+  bubble.open('s2');
+  await settle();
+  // A key pressed in the box
+  drop([image('bo.png', 'image/png', 10, 10)]);
+  same([line(), red(), quiet.length], [no, true, 1], 'the card\'s why, in red, a timer set');
+  key();
+  same([line(), red()], ['', false], 'gone at a key');
+
+  // The page's clock: 8 seconds, and a timer for an older line leaves a newer one alone
+  drop([image('bo.png', 'image/png', 10, 10)]);
+  same([line(), quiet.length], [no, 2], 'said again, a timer of its own');
+  const [older, newer] = quiet.splice(0);
+  older();
+  same([line(), red()], [no, true], 'the older line\'s timer: the newer line stays');
+  newer();
+  same([line(), red()], ['', false], 'its own timer: gone after 8 seconds');
+
+  // Send, even with no image on its way: the line goes, the words go
+  drop([image('bo.png', 'image/png', 10, 10)]);
+  input().value = 'look at the screenshot on your desktop';
+  await submit();
+  same([line(), posts('/talk/say').pop()], ['', ['post', '/talk/say', { session: 's2' }, { text: 'look at the screenshot on your desktop', send: true }]], 'gone at Send');
+
+  // A red chip: its words go from the line (a key), the chip stays red with them; the next image added says no more of it
+  bubble.open('s1');
+  await settle();
+  await tick();
+  quiet.length = 0;
+  stageAnswers.push(res(409, 'Images go only to desks in their sandbox, and this one isn\'t.'));
+  paste([image('no.jpg', 'image/jpeg', 100, 100)]);
+  await ready();
+  same([line(), red(), quiet.length], ['Images go only to desks in their sandbox, and this one isn\'t.', true, 1], 'refused by the computer: red, a timer set');
+  key();
+  same([line(), red(), chips().map((c) => c.className), chips()[0].title], [note, false, ['talk-photo refused'], 'Images go only to desks in their sandbox, and this one isn\'t.'],
+    'gone at a key: the note in grey; the chip still red, its words on it');
+  out(0).dispatch('click');
+  paste([image('draw.svg', 'image/svg+xml', 10, 10)]);
+  same([line(), red()], [P.WORDS.svg, true], 'an SVG refused at once');
+  paste([image('fine.png', 'image/png', 10, 10)]);
+  await ready();
+  same([line(), red(), chips().map((c) => c.className)], [note, false, ['talk-photo refused', 'talk-photo staged']], 'the next image added: the note, no red');
+  // Refused as it's drawn (over 8 MB): red, a timer set
+  quiet.length = 0;
+  paste([image('glass.png', 'image/png', 2400, 1800, { alpha: true, sizes: { 'image/png': 8 * 1024 * 1024 + 1 } })]);
+  await ready();
+  same([line(), red(), quiet.length], [P.WORDS.big, true, 1], 'refused as it\'s drawn: red, a timer set');
+  quiet.shift()();
+  same([line(), red()], [note, false], 'gone after 8 seconds');
   finished = true;
 })().catch((e) => { console.error(e); process.exit(1); });
 `)

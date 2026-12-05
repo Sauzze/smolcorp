@@ -5,7 +5,6 @@ package desktop
 import (
 	"net/http"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -18,11 +17,10 @@ func TestAManagedDeskReportsWithTheHookKeyItsTicketHolds(t *testing.T) {
 	if !ok {
 		t.Fatal("no ticket")
 	}
-	i := slices.IndexFunc(plan.Changes, func(c envChange) bool { return c.Name == hookKeyEnvironment })
-	if i < 0 || plan.Changes[i].Value == "" {
+	key := handedKey(t, plan, hookKeyEnvironment)
+	if key == "" {
 		t.Fatalf("its changes: %+v", plan.Changes)
 	}
-	key := plan.Changes[i].Value
 	if got := readRegistry(registryPath(), false).hookKeys[hire.ID]; got != hashKey(key) {
 		t.Errorf("the registry keeps %q", got)
 	}

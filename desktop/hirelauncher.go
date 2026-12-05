@@ -166,6 +166,8 @@ func runLauncherHire(r engineRequest, o launcherEngineOptions) (hire Hire, token
 	// its sandbox holds. The launcher of an engine hire (--hire-id) never starts its agent in one (launcher.go), so
 	// nothing is said here, which is true: no row holds its git.
 	message += deskStartWords(deskBranchWords(runtime.GOOS, false, r.Role.ID == gmRole, place.Branch))
+	// What waits on the owner goes to the GM as a proposal, as the engine's hire is told (FXHIREBOARDLINE).
+	message += deskStartWords(hireBoardWords(r.Role))
 	if brief != "" && place.Worktree == "" {
 		undoSettings := undo
 		undo = func() {

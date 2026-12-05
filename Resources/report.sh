@@ -14,17 +14,23 @@
 # else SMOLCORP_PORT, else 7710: as `smolcorp hook`, but stricter: a --port
 # outside 1024-65535 sends nothing, where `smolcorp hook` uses its own port.
 #
-# The event JSON arrives on stdin and is passed on as it is. The hook's key:
-#   - in a desk Smolcorp started, the desk's own (SMOLCORP_HOOK_KEY, from its
-#     start), and then hook-header is never read: the owner's sessions' key
-#     reaches no such desk, and a desk under the sandbox can't read it;
-#   - else hook-header, which the app keeps in its support folder: the one
-#     --support names, else a test copy's (SMOLCORP_TEST_SUPPORT_DIR), else the
-#     one beside a copy of this script, else the app's.
-# Either way curl reads it from a file (a pipe, for the desk's key), so it never
-# appears on a command line, where any process on the Mac could see it with
-# `ps`. Five more things, and two more for a
-# headless run, are added as headers:
+# The event JSON arrives on stdin and is passed on as it is.
+#
+# In a desk Smolcorp started (any of SMOLCORP_HOOK_START, SMOLCORP_HIRE_START
+# or SMOLCORP_HOOK_KEY set), this script sends nothing itself: it hands the
+# event to the app's own smolcorp (bin/smolcorp beside it, signed with the app),
+# with exec, so the hook's process stays the same, as `smolcorp hook --port P
+# agent`. That asks Smolcorp for the desk's own hook key, which Smolcorp gives
+# only to its own program running under that desk. hook-header is then never
+# read: the owner's sessions' key reaches no desk. With no smolcorp beside it,
+# the event is dropped.
+#
+# Anywhere else the key is hook-header, which the app keeps in its support
+# folder: the one --support names, else a test copy's
+# (SMOLCORP_TEST_SUPPORT_DIR), else the one beside a copy of this script, else
+# the app's. curl reads it from that file, so it never appears on a command
+# line, where any process on the Mac could see it with `ps`. Five more things,
+# and two more for a headless run, are added as headers:
 #   - the agent, so the app reads the event in that agent's terms.
 #   - the time the event was raised. Hooks run in the background, so two events
 #     a few milliseconds apart can arrive in either order.
@@ -83,28 +89,27 @@ if [ -z "$PORT" ]; then
 fi
 
 AGENT="${1:-claude}"
-AT="$(perl -MTime::HiRes=time -e 'printf "%d", time * 1000')"
 DIR="$(cd "$(dirname "$0")" && pwd)"
 
-# The hook's key, as a header line in a file curl reads (see the top). The
-# desk's own comes through a pipe, never a file on disk or an argument; one
-# that isn't a key's shape sends nothing, rather than the owner's.
-if [ -n "$SMOLCORP_HOOK_KEY" ]; then
-  [[ "$SMOLCORP_HOOK_KEY" =~ ^[A-Za-z0-9_-]+$ ]] || exit 0
-  exec 3< <(printf 'X-AgentDeck-Token: %s\n' "$SMOLCORP_HOOK_KEY")
-  KEY_FILE=/dev/fd/3
-else
-  if [ -z "$SUPPORT" ]; then
-    if [[ "$SMOLCORP_TEST_SUPPORT_DIR" == /* ]]; then
-      SUPPORT="$SMOLCORP_TEST_SUPPORT_DIR"
-    elif [ -f "$DIR/hook-header" ]; then
-      SUPPORT="$DIR"
-    else
-      SUPPORT="$HOME/Library/Application Support/AgentDeck"
-    fi
-  fi
-  KEY_FILE="$SUPPORT/hook-header"
+# A desk Smolcorp started: the app's own smolcorp sends its event (see the top).
+if [ -n "$SMOLCORP_HOOK_START$SMOLCORP_HIRE_START$SMOLCORP_HOOK_KEY" ]; then
+  [ -x "$DIR/bin/smolcorp" ] || exit 0
+  exec "$DIR/bin/smolcorp" hook --port "$PORT" "$AGENT"
 fi
+
+AT="$(perl -MTime::HiRes=time -e 'printf "%d", time * 1000')"
+
+# The hook's key, as a header line in a file curl reads (see the top).
+if [ -z "$SUPPORT" ]; then
+  if [[ "$SMOLCORP_TEST_SUPPORT_DIR" == /* ]]; then
+    SUPPORT="$SMOLCORP_TEST_SUPPORT_DIR"
+  elif [ -f "$DIR/hook-header" ]; then
+    SUPPORT="$DIR"
+  else
+    SUPPORT="$HOME/Library/Application Support/AgentDeck"
+  fi
+fi
+KEY_FILE="$SUPPORT/hook-header"
 
 tty=""
 tab=""

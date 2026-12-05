@@ -25,6 +25,25 @@ func (m *macStandIn) requests(action string) []bridgeRequest {
 	return found
 }
 
+// theStartsForget is the one change a deck's start asks of the stand-in's items on its own: with "by hand" off, as a
+// test deck's config has it, the start forgets any General Manager remembered (NewDeck in deck.go, a revocation as
+// switching "by hand" off is), and the app is asked to remove remembered-gm whether or not it holds one (RTRMBCORER1
+// O7; TestOnAMacRemovingNoGrantIsDone pins that ask). The GM's grant alone: never an item these rows keep.
+// TestOnAMacTheGrantIsTheAppsItemSealedAndComesBack is the row that a start forgetting a grant with "by hand" on fails.
+func theStartsForget(request bridgeRequest) bool {
+	return request.Action == "secret-delete" && request.Item == rememberItem
+}
+
+// withoutTheStartsForget is requests without the first of theStartsForget: every other request, and a second
+// remove of remembered-gm, are still there.
+func withoutTheStartsForget(requests []bridgeRequest) []bridgeRequest {
+	i := slices.IndexFunc(requests, theStartsForget)
+	if i < 0 {
+		return requests
+	}
+	return slices.Delete(slices.Clone(requests), i, i+1)
+}
+
 // set changes the stand-in, safely: the deck's rounds may be asking it.
 func (m *macStandIn) set(change func(m *macStandIn)) {
 	m.mu.Lock()
@@ -240,8 +259,14 @@ func TestTheSummaryKeyIsKeptInTheMacsKeychain(t *testing.T) {
 		}
 		return nil
 	})
-	if code, _ := pageCall(t, d, "POST", "/setup/summary/key?remove=1"); code != http.StatusOK || len(mac.requests("secret-delete")) != 1 {
-		t.Errorf("removed: %d", code)
+	// The key removed, and no other item: the start's forget of a remembered GM isn't the key's.
+	code, _ := pageCall(t, d, "POST", "/setup/summary/key?remove=1")
+	var items []string
+	for _, request := range withoutTheStartsForget(mac.requests("secret-delete")) {
+		items = append(items, request.Item)
+	}
+	if code != http.StatusOK || !slices.Equal(items, []string{summaryKeyItem}) {
+		t.Errorf("removed: %d, the items %v", code, items)
 	}
 	if d.summaryKeys.Saved() != "" {
 		t.Error("a removed key is gone")

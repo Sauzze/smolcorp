@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -751,5 +752,32 @@ func TestAPortInUseEndsTheEngineWithItsOwnStatus(t *testing.T) {
 		if status := coreFailedStatus(other); status != 1 {
 			t.Errorf("%v ended with %d, want 1", other, status)
 		}
+	}
+}
+
+// RTGMHANDR2 O-F: another program on the port at this Mac's own address ends the engine with a status of its own, so
+// the app's menu names that cause, and the app tries again as for a taken port. (The every-interface socket is a
+// stand-in here: listenloopback_test.go.)
+func TestThisMacsOwnAddressTakenEndsTheEngineWithItsOwnStatus(t *testing.T) {
+	var made []*everyStandIn
+	withEveryStandIn(t, &made)
+	port := freePort(t)
+	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	if bound, said, _ := loopbackTake(t, address); !bound {
+		t.Fatalf("the other program couldn't listen on %s first: %s", address, said)
+	}
+	listener, taken := listenerFor(listenAll, port)
+	if taken == nil {
+		listener.Close()
+		t.Fatalf("Smolcorp started with another program on %s", address)
+	}
+	failed := make(chan error, 1)
+	failed <- taken
+	err := waitUntilServing(port, failed, 5*time.Second)
+	if status := coreFailedStatus(err); status != coreLoopbackTaken || status == corePortInUse || status == 1 {
+		t.Errorf("the start said %v: status %d, want %d", err, status, coreLoopbackTaken)
+	}
+	if status := coreFailedStatus(fmt.Errorf("listen: %w", syscall.EADDRINUSE)); status != corePortInUse {
+		t.Errorf("the port itself taken: status %d, want %d", status, corePortInUse)
 	}
 }

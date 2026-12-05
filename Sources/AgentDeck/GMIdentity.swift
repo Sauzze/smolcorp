@@ -60,6 +60,77 @@ struct GMKeychain: GMTokenStore {
     func remove() { Keychain.delete(match) }
 }
 
+/// The General Manager the core remembers (desktop/gmremember.go, DSGMREMEMBER §5): a grant, never a token, sealed by
+/// the core under the record key, in this app's own Keychain item (smolcorp-gm, remembered-gm), in the login keychain
+/// opened by its path, added sealed and read back, and read only while its dates and its seal show this app added it
+/// as it is (`Keychain`, `ItemSeal`); after the first unlock, on this Mac alone. Only this app reads or writes it, for
+/// the core over the bridge's `remembered-gm`: the `smolcorp` program never asks the Keychain. Nothing here ever
+/// prompts (`kSecUseAuthenticationUIFail`): a locked keychain is a failed read, and the core then lets no login in
+/// without a click. A test copy and the test suite keep it in a file of their own (`TestCopySecrets`).
+struct RememberedGM {
+    static let service = GMKeychain.service
+    static let account = "remembered-gm"
+
+    var look: () -> GMTokenRead
+    var write: (String) -> Bool
+    /// Whether none is left: one that wasn't there is removed already (RTRMBCORER1 O7).
+    var remove: () -> Bool
+
+    /// The bridge's `remembered-gm`: a failed read is said as failed, never none, and a remove that failed as a no.
+    var secret: HostBridge.Secret {
+        HostBridge.Secret(read: {
+            if case .token(let value) = look(), !value.isEmpty { return value }
+            return nil
+        }, write: write, delete: { _ = remove() }, look: look, removed: remove)
+    }
+
+    /// The login keychain's item, or the item in `keychain`, a test's own throwaway file (`open` then stands for the gate).
+    static func keychain(_ keychain: SecKeychain? = nil, open: Bool? = nil) -> RememberedGM {
+        let match: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                    kSecAttrAccount as String: account]
+        // Asked of the Keychain with no prompt, ever: what it can't answer without one is a no.
+        var asked = match
+        asked[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+        return RememberedGM(
+            look: {
+                var query = asked
+                query[kSecReturnData as String] = true
+                query[kSecMatchLimit as String] = kSecMatchLimitOne
+                var found: CFTypeRef?
+                let status = Keychain.copyMatching(query, &found, in: keychain, open: open)
+                return GMKeychain.result(status: status, data: found as? Data)
+            },
+            write: { value in
+                // The app only ever adds its items, never changes one: an item changed since has dates that differ.
+                Keychain.delete(asked, in: keychain, open: open)
+                var item = match
+                item[kSecAttrLabel as String] = "Smolcorp remembered General Manager"
+                item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+                item[kSecValueData as String] = Data(value.utf8)
+                return Keychain.add(item, in: keychain, open: open) == errSecSuccess
+            },
+            remove: { [errSecSuccess, errSecItemNotFound].contains(Keychain.delete(asked, in: keychain, open: open)) })
+    }
+
+    /// In a file of a test copy's own: see `TestCopySecrets`. No file is none; one there that can't be read isn't.
+    static func file(_ file: URL) -> RememberedGM {
+        let store = GMTokenFile(file: file)
+        return RememberedGM(look: { store.read() }, write: { store.write($0) }, remove: {
+            store.remove()
+            return !FileManager.default.fileExists(atPath: file.path)
+        })
+    }
+
+    /// The Keychain, or in a test copy a file in its own support folder (the Keychain is never asked there).
+    static func defaultStore(testCopy: Bool = TestCopy.isOn, support: URL? = TestCopy.support, underTest: Bool = Paths.underTest,
+                             keychain: () -> RememberedGM = { RememberedGM.keychain() }) -> RememberedGM {
+        if testCopy, let support { return .file(support.appendingPathComponent(TestCopySecrets.rememberedGMName)) }
+        // The test suite never reads or replaces the owner's own item.
+        if underTest { return .file(Paths.testSupport.appendingPathComponent(TestCopySecrets.rememberedGMName)) }
+        return keychain()
+    }
+}
+
 /// Where the General Manager's token's verifier is kept on this Mac. The Go core makes the
 /// token, gives it to the GM alone, and checks who sends it against the verifier; this app only holds the
 /// Keychain item for that verifier (the bridge's "gm-token" secret), and reads it only if no other program

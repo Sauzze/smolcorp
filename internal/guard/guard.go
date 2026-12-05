@@ -359,9 +359,13 @@ var fullFolds = strings.NewReplacer(
 // protectedNames (lex.go): phones.json is there too (GUARDPS1). The night
 // shift's jobs are kept as the guard file is (nightFile). And the paste
 // hold's key and file (hold-key, paste-hold: desktop/pastehold.go), whose
-// hold keeps what the office types into desks waiting.
+// hold keeps what the office types into desks waiting. And the API key
+// helper (api-key-helper: desktop/apikeyhelper.go), which Claude Code runs
+// for a desk on the owner's API key, and which prints that key: run from a
+// command, the key would land in the desk's transcript.
 var always = []string{"gm-token", "SMOLCORP_GM_TOKEN", "disableAllHooks", "grants-key", "grants.jsonl",
-	"phones.json", "phones-seal", "claude-install", "push-key-kept", "gm-memory", "hold-key", "paste-hold"}
+	"phones.json", "phones-seal", "claude-install", "push-key-kept", "gm-memory", "hold-key", "paste-hold",
+	"api-key-helper"}
 
 // foldedAlways is always, each name folded once (Fold), as namesAlways compares them.
 var foldedAlways = func() []string {

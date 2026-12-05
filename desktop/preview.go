@@ -386,9 +386,19 @@ func (t *launcherTab) process() int {
 		to, terr := net.ResolveTCPAddr("tcp", t.connTo)
 		if err == nil && terr == nil && from.IP != nil && to.IP != nil {
 			t.pid = connectionOwner(from, to)
+			t.started = launcherStartedAt(t.pid)
 		}
 	}
 	return t.pid
+}
+
+// stamp is the launcher's own process and when it started (launcherStartedAt, Windows alone), so it can't be taken
+// for a later process given its number (gmrememberwin.go's desk parents). 0s when unread.
+func (t *launcherTab) stamp() (int, int64) {
+	pid := t.process()
+	t.conn.Lock()
+	defer t.conn.Unlock()
+	return pid, t.started
 }
 
 // previewRootOf is where a desk's processes start, from its tab, asked of its terminal now: a tmux pane's own

@@ -201,7 +201,7 @@ func (d *Deck) staleWords(t imageTarget) string {
 	d.mu.Lock()
 	roles, saved, off := slices.Clone(d.config.Roles), slices.Clone(d.config.ClaudeProfiles), d.config.SandboxOff
 	d.mu.Unlock()
-	if _, _, why := restartRefusal(*t.hire, roles, saved, off, true); why != "" {
+	if _, _, why := restartRefusal(*t.hire, roles, saved, off, imageRestartWords); why != "" {
 		return why
 	}
 	return photoRestartInSetup

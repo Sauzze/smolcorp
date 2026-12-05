@@ -91,6 +91,14 @@
     font: 600 12px/1.2 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; cursor: pointer;
     color: #1f2129; background: #f4f1ea; border: 2px solid #1f2129; border-radius: 999px; box-shadow: 0 2px 0 #1f2129; }
   .memory-badge[hidden] { display: none; }
+  /* Your General Manager came back in without a click (gmremember.go): the core's line, with Forget. Under the asks. */
+  .remembered { position: fixed; z-index: 7; left: 50%; top: calc(env(safe-area-inset-top) + 44px); transform: translateX(-50%);
+    width: min(92vw, 420px); display: flex; gap: 10px; align-items: center; padding: 8px 10px; font-size: 13px; line-height: 1.35;
+    color: #1f2129; background: #f4f1ea; border: 2px solid #1f2129; border-radius: 12px; box-shadow: 0 3px 0 #1f2129; }
+  .remembered[hidden] { display: none; }
+  .remembered span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .remembered button { min-height: 36px; padding: 0 10px; border-radius: 8px; cursor: pointer; font: 600 13px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+    color: #1f2129; background: #fff; border: 2px solid #1f2129; box-shadow: 0 2px 0 #1f2129; }
   /* In Windows' own window it's no button (see checkMemory): muted, flat, and its words say where Setup is. */
   .memory-badge:disabled { cursor: default; color: #605c55; background: #e8e4db; border-color: #b8b2a6; box-shadow: none; }
   .waiting-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid rgba(31,33,41,.12); }
@@ -296,6 +304,7 @@
   <div><b>Add Smolcorp to your Home Screen.</b><br><span id="install-how">Tap Share, then “Add to Home Screen”.</span> It opens full screen and stays paired.</div>
   <button id="install-close" aria-label="Dismiss">✕</button>
 </div>
+<div class="remembered" id="remembered" role="status" hidden><span id="remembered-said"></span><button id="remembered-forget">Forget</button></div>
 <button class="memory-badge" id="memory-badge" title="Your General Manager suggested notes to remember. Keep, edit or drop them in Setup." hidden></button>
 <div class="waiting" id="waiting" role="status" aria-label="Waiting for you" hidden>
   <div class="summary-head"><span>⏳</span><b>Waiting for you</b></div>
@@ -2325,6 +2334,7 @@
     windowSnapshot = data;
     t3Snapshot = data;
     office.show({ ...withMacKeys(data), theme: {} });
+    showRemembered(data.rememberedLetIn);
     if (gitHere && !gitAt) askGit();
     $('status').classList.remove('off');
     render();
@@ -2562,6 +2572,25 @@
   $('setup-ask-allow').onclick = () => answerSetupAsk('allow');
   $('setup-ask-deny').onclick = () => answerSetupAsk('deny');
   $('setup-ask-close').onclick = () => { setupAskClosed = setupAskOn ? setupAskOn.why : ''; showSetupAsk(null); };
+
+  /*
+   * Your General Manager came back in without a click (gmremember.go): the core's own words, as the stream gives them
+   * to this office's own window and to a paired phone (rememberedLetIn: never to the screen saver), with Forget, POST
+   * /remembered/forget. A phone may forget; only Smolcorp's own Settings window may remember one. Gone once forgotten.
+   */
+  function showRemembered(line) {
+    const said = line && typeof line.said === 'string' ? line.said : '';
+    $('remembered').hidden = !said;
+    $('remembered-said').textContent = said;
+  }
+  $('remembered-forget').addEventListener('click', async () => {
+    tick();
+    const res = await post('/remembered/forget');
+    if (!res) return flash("Can't reach your computer. Is Smolcorp running?");
+    if (!res.ok) return flash(await problemText(res));
+    const answer = await res.json().catch(() => ({}));
+    if (typeof answer.said === 'string' && answer.said) flash(answer.said);
+  });
 
   /*
    * The General Manager's notes waiting for you (memoryowner.go): a count alone, in the office's own window, every

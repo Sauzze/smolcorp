@@ -76,6 +76,52 @@ type deskStarter struct {
 	refused map[string]string
 	// unpinned are the tickets whose process tmux hasn't said yet, by hire.
 	unpinned map[string]*deskTicket
+	// kinds answer a line asking for a key, by its first word (handKinds): "gm" with the GM's token (gmhandover.go),
+	// "hire", "hook" and "api" with a desk's key (deskroots.go), or why not. A Mac's deck's; none elsewhere.
+	kinds map[string]func(conn net.Conn, startID string) string
+	// gmRooted makes a GM's pane process its root as it takes its ticket (gmhandover.go): a Mac's deck's, nil
+	// elsewhere.
+	gmRooted func(pid int, started int64, startID, check string)
+}
+
+// handOverTo has the socket answer a GM's "gm" lines with answer, and tell rooted of a GM's start.
+func (s *deskStarter) handOverTo(answer func(net.Conn, string) string, rooted func(int, int64, string, string)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.handKind(handKindGM, answer)
+	s.gmRooted = rooted
+}
+
+// handKeysTo has the socket answer a desk's "hire", "hook" and "api" lines with answer.
+func (s *deskStarter) handKeysTo(answer func(conn net.Conn, kind, startID string) string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, kind := range []string{handKindHire, handKindHook, handKindAPI} {
+		if answer == nil {
+			s.handKind(kind, nil)
+			continue
+		}
+		s.handKind(kind, func(conn net.Conn, startID string) string { return answer(conn, kind, startID) })
+	}
+}
+
+// handKind sets kind's entry in the table, or takes it away for nil. With s.mu.
+func (s *deskStarter) handKind(kind string, answer func(net.Conn, string) string) {
+	if answer == nil {
+		delete(s.kinds, kind)
+		return
+	}
+	if s.kinds == nil {
+		s.kinds = map[string]func(net.Conn, string) string{}
+	}
+	s.kinds[kind] = answer
+}
+
+// listenForGM makes sure the core listens, for a GM started by hand or kept from the last run to ask on.
+func (s *deskStarter) listenForGM() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = s.listening()
 }
 
 var deskStarts = &deskStarter{tickets: map[string]*deskTicket{}, refused: map[string]string{}, unpinned: map[string]*deskTicket{}}
@@ -195,6 +241,7 @@ func (s *deskStarter) forget(hireID string) string {
 	delete(s.unpinned, hireID)
 	why := s.refused[hireID]
 	delete(s.refused, hireID)
+	forgetDeskKeys(hireID) // a start that didn't go ahead keeps no key (deskroots.go)
 	return why
 }
 
@@ -216,13 +263,72 @@ func (s *deskStarter) answer(conn net.Conn) {
 	if err != nil {
 		return
 	}
+	text := strings.TrimSpace(string(line))
+	// A `smolcorp` asking for a key: "<kind> <port> <start id>" (handKinds: the GM's token, a desk's send, hook or API
+	// key; gmhandover.go, deskroots.go). One line back: the key, or a reason that starts "no: ". A ticket is one hex
+	// word, so never a kind, nor two words.
+	if fields := strings.Fields(text); len(fields) > 1 || len(fields) == 1 && slices.Contains(handKinds, fields[0]) {
+		_, _ = conn.Write([]byte(s.handOver(conn, fields) + "\n"))
+		return
+	}
 	peer, err := peerPid(conn)
 	if err != nil {
 		peer = 0
 	}
-	launch := s.redeem(strings.TrimSpace(string(line)), peer)
+	launch := s.redeem(text, peer)
 	answer, _ := json.Marshal(launch)
 	_, _ = conn.Write(append(answer, '\n'))
+}
+
+// Why a key's ask is refused whatever its kind: fixed words, each with a space (the CLI takes a line with none for a
+// key). A kind not handed out gets deskHandUnknown.
+const (
+	handoverNotThisPort = "no: the ask doesn't name the port this Smolcorp serves, so no key is handed over."
+	handoverNotServing  = "no: Smolcorp isn't serving on its port yet, so no key is handed over."
+)
+
+// handOver answers a key's ask, its line's words: "<kind> <port>", then the asker's start id when it has one. port is
+// where the asker will send the key, so every kind is refused unless it's the port this core serves (Port: the
+// office's, or the one the app started this test copy's core on, with that copy's folder). A key handed to Smolcorp's
+// own program then goes back to this core alone, never to whatever listens on a port the asker was told to use
+// (RTGMHAND B1). A line without a port is refused too. Nor is any kind answered before this core holds that port
+// (serving): until then whatever listens there isn't this core (RTGMHANDR2 B3). Then the kind's own checks, by the
+// kind table (kinds), so the GM's token and a desk's send, hook and API keys all come after both. The kind's checks
+// walk processes and may take a while: if the core stopped serving meanwhile, another program may hold the port by
+// now, so serving is read again after them, and the answer is a refusal then (RTDESKKEYSR3 O2).
+func (s *deskStarter) handOver(conn net.Conn, fields []string) string {
+	if len(fields) < 2 || len(fields) > 3 || fields[1] != strconv.Itoa(Port) {
+		keyRefusedLog("smolcorp: a key wasn't handed over: " + strings.TrimPrefix(handoverNotThisPort, gmRefusalStart))
+		return handoverNotThisPort
+	}
+	if !serving.Load() {
+		return notServing()
+	}
+	startID := ""
+	if len(fields) == 3 {
+		startID = fields[2]
+	}
+	kind := fields[0]
+	s.mu.Lock()
+	answer := s.kinds[kind]
+	s.mu.Unlock()
+	switch {
+	case answer != nil:
+		said := answer(conn, startID)
+		if !serving.Load() {
+			return notServing()
+		}
+		return said
+	case kind == handKindGM:
+		return gmHandNotHere
+	}
+	return deskHandUnknown
+}
+
+// notServing is handOver's refusal while the core doesn't serve its port, said in its log.
+func notServing() string {
+	keyRefusedLog("smolcorp: a key wasn't handed over: " + strings.TrimPrefix(handoverNotServing, gmRefusalStart))
+	return handoverNotServing
 }
 
 // Why a start ticket opens nothing.
@@ -234,6 +340,8 @@ const (
 	// for that one (any desk can read another's ticket from ps: RT126SWEEP3 F3).
 	deskTicketNotTheWindow = "This desk's start ticket was given by a program that isn't the desk's own window, so nothing was started for it. Hire again."
 	deskTicketNotOurs      = "This desk's start ticket was given by a program that isn't Smolcorp's own, so it was thrown away and nothing was started. Hire again."
+	// deskNotRooted: the desk's root couldn't be kept (deskroots.go), so nothing it asked for would be answered.
+	deskNotRooted = "Smolcorp couldn't note this desk's start, so nothing was started. Hire again."
 )
 
 // deskPeerRuns is whether process pid runs Smolcorp's own program, cli (peerRunsProgram: agentcheck_darwin.go,
@@ -324,9 +432,22 @@ func (s *deskStarter) redeem(ticket string, peer int) deskLaunch {
 	if err != nil {
 		return refuse(err.Error())
 	}
+	// This process, which runs the agent in place next, is the desk's root from now on, with the keys this start was
+	// given (deskroots.go); and the GM's root for the GM's start (gmhandover.go). Its start time is read once.
+	since, read := int64(0), false
+	if t.plan.StartID != "" || t.plan.GMStart != "" {
+		since, read = deskProcStarted(peer)
+	}
+	if t.plan.StartID != "" && (!read || !rootDesk(t.hireID, peer, since, t.plan)) {
+		return refuse(deskNotRooted)
+	}
 	s.mu.Lock()
 	delete(s.refused, t.hireID) // another process's try, before this one, isn't why it didn't start
+	rooted := s.gmRooted
 	s.mu.Unlock()
+	if t.plan.GMStart != "" && rooted != nil && read {
+		rooted(peer, since, t.plan.GMStart, t.plan.GMCheck)
+	}
 	return deskLaunch{Program: program, Args: slices.Clone(t.plan.Words), Env: env}
 }
 

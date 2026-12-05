@@ -40,6 +40,58 @@ func mustSay(t *testing.T, name, text string, wants ...string) {
 	}
 }
 
+// this1266Raw is 1.26.6's release text as the publish script reads it, line breaks kept: RELEASE-NOTES.md after its
+// title line, up to the next release's "# Smolcorp " heading.
+func this1266Raw(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "RELEASE-NOTES.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(data), "\n")
+	if len(lines) == 0 || !strings.HasPrefix(lines[0], "# Smolcorp 1.26.6") {
+		t.Fatalf("RELEASE-NOTES.md doesn't start with 1.26.6's title: %q", lines[0])
+	}
+	for i, line := range lines[1:] {
+		if strings.HasPrefix(line, "# Smolcorp ") {
+			return strings.Join(lines[1:1+i], "\n")
+		}
+	}
+	return strings.Join(lines[1:], "\n")
+}
+
+// windowsLinePassages is every line, and every paragraph or list item with its line breaks and runs of spaces folded,
+// that names Windows (any case) with 127.0.0.1, ::1 or "holds its port": the publish script's check of the release
+// text before it takes "REMOVED" for the Windows line. A passage ends at a blank line, a heading or a "-", "*" or "+"
+// bullet, as there.
+func windowsLinePassages(text string) []string {
+	hit := func(s string) bool {
+		s = strings.ToLower(s)
+		return strings.Contains(s, "windows") &&
+			(strings.Contains(s, "127.0.0.1") || strings.Contains(s, "::1") || strings.Contains(s, "holds its port"))
+	}
+	ends := regexp.MustCompile(`^\s*$|^#|^\s*[-*+]\s`)
+	var found []string
+	passage := ""
+	flush := func() {
+		if hit(passage) {
+			found = append(found, strings.TrimSpace(passage))
+		}
+		passage = ""
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if hit(line) {
+			found = append(found, line)
+		}
+		if ends.MatchString(line) {
+			flush()
+		}
+		passage = strings.Join(strings.Fields(passage+" "+line), " ")
+	}
+	flush()
+	return found
+}
+
 // The keys page says each thing the owner will notice, on each system, and its honest limits.
 func TestTheKeysPageSaysWhatChangesAndWhatItCantStop(t *testing.T) {
 	page := repoText(t, "docs", "keys-and-guard.md")
@@ -91,13 +143,36 @@ func TestTheKeysPageSaysWhatChangesAndWhatItCantStop(t *testing.T) {
 		"from that desk's environment", "runs without the guard",
 		// The rest of SANDBOX-PLAN §5: the hook key (5.10), a copy of the app (5.14), the kind of Claude Code (5.12).
 		"**The hook key** stays readable in `hook-key`", "a copy of Smolcorp.app started while yours is closed",
-		"the first Claude Code Smolcorp sees after the update")
+		"the first Claude Code Smolcorp sees after the update",
+		// On a Mac since 1.26.6, no desk's key is in an environment, what was readable before, and what macOS still
+		// shows of other programs (DSGMKEYSENV §7.2).
+		"**On a Mac, no desk's key is in any environment**",
+		"Before 1.26.6, a hire in its sandbox, or any program of yours, could read every desk's keys",
+		"**Other programs' environments, on a Mac.**",
+		// Its own port, and who checks who holds it: the General Manager, a hire and a desk's hook (RT1266R2's
+		// nit).
+		"it listens on 127.0.0.1 and ::1 themselves, so no other program can listen on either beside it",
+		"And when your General Manager, a hire or a desk's hook sends Smolcorp its key, it first checks that Smolcorp itself holds the other end")
+	mustNotSay(t, "docs/keys-and-guard.md", page, "::1 by name", "And a `smolcorp` command sends a key to Smolcorp")
 	// What the code doesn't back stays out (RT126SD1 B1–B3, nits).
 	mustNotSay(t, "docs/keys-and-guard.md", page, "No file holds a key", "can't be loosened or switched off by a hire",
 		"this line never shows for it", "doesn't yet", "starts no more hires", "or forge a record on a Mac",
 		"programs nobody signs", "Windows, a program of yours can take the port",
 		// A plain hire's tmux server is its own since SA-M10, and reads no start file (RT126DOCSP3R1 O1).
-		"tmux's usual server", "which runs your `~/.tmux.conf`")
+		"tmux's usual server", "which runs your `~/.tmux.conf`",
+		// 1.26.5's line that a hire on your API key holds it in its environment on every system, and a draft's "can
+		// read them too" for a Mac's hire in its sandbox: neither holds since 1.26.6.
+		"holds that key in its own environment, on every system", "a hire in its sandbox can read them too",
+		// Smolcorp holds its port on a Mac only: on Windows, in the scope "all", another program could still listen on
+		// every interface at the port beside it (the Windows line came out of 1.26.6's notes).
+		"On Windows, Smolcorp now holds its port", "On Windows, Smolcorp holds its port", "holds its port on 127.0.0.1 and ::1")
+	if raw, err := os.ReadFile(filepath.Join("..", "docs", "keys-and-guard.md")); err != nil {
+		t.Fatal(err)
+	} else {
+		for _, passage := range windowsLinePassages(string(raw)) {
+			t.Errorf("docs/keys-and-guard.md names Windows with Smolcorp's own addresses or its port: %q", passage)
+		}
+	}
 	for _, link := range []string{"README.md", filepath.Join("docs", "setup.md")} {
 		if !strings.Contains(repoText(t, strings.Split(link, string(filepath.Separator))...), "keys-and-guard.md") {
 			t.Errorf("%s doesn't link the keys page", link)
@@ -230,6 +305,36 @@ func TestTheReleaseNotesCoverTheKeysOnEverySystem(t *testing.T) {
 		"can't read Setup's key or loosen", "aren't signed, so they can't be checked",
 		// As on the keys page (RT126DOCSP3R1 O1).
 		"still run your `~/.tmux.conf`")
+	// 1.26.6's own section: what was readable before it on a Mac, and the one thing the owner must do. A
+	// repository's own proxy isn't in it: that line comes with its fix.
+	from, to := strings.Index(notes, "# Smolcorp 1.26.6"), strings.Index(notes, "# Smolcorp 1.26.5")
+	if from < 0 || to < from {
+		t.Fatalf("RELEASE-NOTES.md has no 1.26.6 section above 1.26.5's (at %d and %d)", from, to)
+	}
+	this1266 := notes[from:to]
+	mustSay(t, "1.26.6's release notes", this1266,
+		"**If you ever hired on your API key on a Mac, replace that key.**",
+		"Fixed in 1.26.6: before this, on a Mac, a hire in its sandbox, or any program of yours, could read the keys",
+		// Setup's mark, as Setup shows it: fire and hire again, as Setup has no Restart for a desk on the API key
+		// (RT1266R2 O-C1).
+		`with "`+cutOverKeyWords+`"`,
+		// The port: the Mac's exact addresses, said for a Mac, and who checks who holds it: the General Manager, a hire
+		// and a desk's hook (RT1266R2 N1 and its nit).
+		"**On Windows and Linux, a desk's keys stay where they were.**",
+		"Smolcorp now holds its own port on a Mac: it also listens on 127.0.0.1 and ::1 themselves, so no other program can listen on either beside it",
+		"And when your General Manager, a hire or a desk's hook sends Smolcorp its key, it first checks that Smolcorp itself holds the other end")
+	mustNotSay(t, "1.26.6's release notes", this1266, "A repository's own proxy", "then restart this hire",
+		"so that no other program can listen there beside it", "**On Windows and Linux, nothing changes.**", "::1 by name",
+		"And a `smolcorp` command sends a key to Smolcorp",
+		// The Windows line came out: on Windows, in the scope "all", another program could still listen on every
+		// interface at Smolcorp's port beside it (TestOnWindowsScopeAllShutsOutAProgramThatReusesTheAddress failed on
+		// the Windows CI), so nothing here says Smolcorp holds its port there.
+		"On Windows, Smolcorp now holds its port", "holds its port on 127.0.0.1 and ::1")
+	// Nor in other words: as the publish script's check reads the release text, no line, and no paragraph or list item
+	// with its line breaks folded, names Windows with 127.0.0.1, ::1 or "holds its port".
+	for _, passage := range windowsLinePassages(this1266Raw(t)) {
+		t.Errorf("1.26.6's release notes name Windows with Smolcorp's own addresses or its port: %q", passage)
+	}
 	// Nothing promises the desks' memory: each line that says memory is protected names Smolcorp, never a desk.
 	for _, sentence := range regexp.MustCompile(`[^.]*memory[^.]*\.`).FindAllString(this, -1) {
 		if regexp.MustCompile(`(?i)(desk|agent|hire)s?'? (own )?memory (is|are) (protected|safe|covered)`).MatchString(sentence) {

@@ -573,8 +573,13 @@ func (s *sessionInfos) report(desk infoDesk, now float64, home string) map[strin
 		if found, ok := s.account(deskPlace, claudeProfilePath(folder, home), now); ok {
 			account = &found
 		}
-		apiKey = hasKeyHelper(deskPlace, []string{filepath.Join(folder, "settings.json"), filepath.Join(desk.projectPath, ".claude", "settings.json"),
-			filepath.Join(desk.projectPath, ".claude", "settings.local.json")})
+		settings := []string{filepath.Join(folder, "settings.json"), filepath.Join(desk.projectPath, ".claude", "settings.json"),
+			filepath.Join(desk.projectPath, ".claude", "settings.local.json")}
+		// A desk's own sealed settings, beside its Claude folder, name its apiKeyHelper on a Mac (hiresettings.go).
+		if deskPlace != "" {
+			settings = append(settings, filepath.Join(filepath.Dir(deskPlace), hireSettingsFile))
+		}
+		apiKey = hasKeyHelper(deskPlace, settings)
 	}
 	s.trim(own)
 	s.billingMu.Lock()

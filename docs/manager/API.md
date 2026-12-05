@@ -11,7 +11,7 @@ The app tells callers apart by what they send. Every request is local, and has t
 | Caller | Sends | Notes |
 |---|---|---|
 | **page** | the setup page's session cookie | Opened from the menu's one-time link. |
-| **GM** | `x-smolcorp-gm-token: <token>` | The token lives in the GM's environment only. A hire can't use it. Smolcorp keeps it in the Mac's Keychain (on Linux and Windows, the computer's secret store, else a file in Smolcorp's folder: on Linux only you can read it, and on Windows it is as private as that folder), so a hired GM keeps working after Smolcorp restarts or updates. |
+| **GM** | `x-smolcorp-gm-token: <token>` | On a Mac, the token is in no environment, and neither is a hire's send key: each `smolcorp gm` the GM or a hire runs asks Smolcorp for its key as it starts, on Smolcorp's own port only (with `$SMOLCORP_PORT` naming another, it gets none and says it can't reach Smolcorp). On Windows and Linux, both live in the desk's environment, and so in every program it starts; a hire's start leaves the GM's token out. Who else can read them: see [What this doesn't stop](../keys-and-guard.md#what-this-doesnt-stop). Smolcorp keeps the token in the Mac's Keychain (on Linux and Windows, the computer's secret store, else a file in Smolcorp's folder: on Linux only you can read it, and on Windows it is as private as that folder), so a hired GM keeps working after Smolcorp restarts or updates. |
 | **tool** | `x-smolcorp-setup-key: <a tool's key>` | For your own scripts and apps. No file holds it: a tool asks Smolcorp for one (`POST /terminal/ask?kind=tool`), and gets it once you click Allow in Smolcorp's own Settings window after checking its code, on a Mac or on Windows (see [Getting a tool's key](#getting-a-tools-key)). A tool can do less than the GM. The `selftest-key` file opens `GET /setup/selftest` alone, sent as `x-smolcorp-selftest-key`. |
 | nobody | none of these | Answered `401`. |
 
@@ -132,7 +132,7 @@ curl -s -H 'x-agentdeck-setup: 1' -H "x-smolcorp-gm-token: $SMOLCORP_GM_TOKEN" \
 # {"id":"gm-001","state":"delivered","to":"abcdef123456","size":38}
 ```
 
-The port is the one the app is on; tests never use 7710, 7720 or 7730.
+The port is the one the app is on; tests never use 7710, 7720 or 7730. `$SMOLCORP_GM_TOKEN` is there on Windows and Linux only: on a Mac no environment holds the token, so the GM sends with `smolcorp gm send`.
 
 ## Other routes the GM can reach
 

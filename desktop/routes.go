@@ -160,6 +160,9 @@ var goOnlyRoutes = []routeRow{
 	{"POST", "/setup/records/reset", []string{"page"}},
 	// The owner's answer to a terminal's ask for a key (terminalask.go): the page alone, under the Mac app its own window.
 	{"POST", "/setup/terminal/answer", []string{"page"}},
+	// Forget the General Manager Smolcorp remembers (gmremember.go): the page alone, and only its own window's, never
+	// the GM's token, though /setup/gm/* would let it in.
+	{"POST", "/setup/gm/remembered/forget", []string{"page"}},
 	// "I've seen it" for a Setup link used first (setuplink.go): the page alone, and only the Mac's own window's.
 	{"POST", "/setup/used-first/seen", []string{"page"}},
 	// A setup page's ask for the owner's tap on the phone, and its wait (setupask.go, OLD-TAP1): keyless, from this
@@ -319,14 +322,32 @@ func (d *Deck) windowOnlyRefusal(r *http.Request, who caller) string {
 }
 
 // forABrowserBesideTheWindow is GET /setup/state for a browser's Setup beside Smolcorp's own Settings window: the
-// phone's pairing code and the webhook's secret left out, as they are for a tool, and the note that says where things
-// change.
+// phone's pairing code and the webhook's secret left out, as they are for a tool, the General Manager Smolcorp
+// remembers and what a GM's login says it runs too (gmremember.go: the window's alone), and the note that says where
+// things change.
 func forABrowserBesideTheWindow(state map[string]any, mac bool) map[string]any {
 	if pairing, ok := state["pairing"].(map[string]any); ok {
 		delete(pairing, "code")
 	}
 	if webhook, ok := state["webhook"].(map[string]any); ok {
 		webhook["secret"] = ""
+	}
+	if manager, ok := state["manager"].(map[string]any); ok {
+		delete(manager, "remembered")
+	}
+	if asks, ok := state["terminalAsks"].([]map[string]any); ok {
+		for _, ask := range asks {
+			delete(ask, "command")
+			delete(ask, "rememberable")
+			delete(ask, "argv")
+			delete(ask, "programScripts")
+			delete(ask, "conversation")
+			delete(ask, "rememberSaid")
+			delete(ask, "claimsDiffer")
+			delete(ask, "rememberedRunning")
+			delete(ask, "rememberedBeforeUpdate")
+			delete(ask, "rememberedChangedSaid")
+		}
 	}
 	state["windowOnly"] = windowOnlyNote(mac)
 	return state

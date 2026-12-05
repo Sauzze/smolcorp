@@ -140,6 +140,33 @@ func engineBrief(r engineRequest, place hirePlace, hireID string, now time.Time)
 	return message, brief, nil
 }
 
+// hireBoardLine is what each hire Smolcorp starts from 1.26.6 on with its own send key is told of the owner's board
+// (FXHIREBOARDLINE): when something waits on the owner, it proposes a card, with a kind the board takes, and tells the
+// GM; it never puts one up. Its own words, whatever its brief or role, so a brief you edited or a role on its own
+// instructions hears it too: a launcher hire handed no message hears it from its launcher (roleStartArguments). Only
+// the starts that hold a send key say it (the engine's, the launcher's, a sandbox restart): a hire in T3 Code or a plain
+// terminal has none, so it couldn't propose. Not told (FXHIREBOARDLINER1, N3): a desk already running at the update,
+// which carries on in its conversation; a Grok hire, which gets no first message; and a desk Hand back resumes, unless
+// its conversation was told before. The example's words go to the guard as a command's, so they're plain, in
+// straight single quotes; and none of cmd.exe's " % & | < > ^ is in it, or an agent npm installed on Windows wouldn't
+// start (forCmd). A refused card is fixed as the refusal says, as the GM's are (FXHIREBOARDLINER1, N1); one that still
+// can't go (across the sandbox, AQ10, say) is said in the hire's terminal instead.
+const hireBoardLine = "When something waits on the owner (a signature, a decision, a page to look at, something to install), " +
+	"propose it for the owner's board and tell the GM; never put it up yourself. For example: " +
+	"`smolcorp gm owner propose --kind sign --project shop --title 'Sign the hosting contract'`, " +
+	"then `smolcorp gm send gm --text 'Proposed a card: sign the hosting contract'`. " +
+	"The kind is sign, look, decide, install, run, write, sign-in, tidy or other; add --detail and --page if they help. " +
+	"If it's refused, fix what the refusal says; if it still can't go, say what waits on the owner in your terminal, " +
+	"and in your status file if you keep one."
+
+// hireBoardWords are hireBoardLine for role's hire, and "" for the General Manager's, which keeps the board itself.
+func hireBoardWords(role Role) string {
+	if role.ID == gmRole {
+		return ""
+	}
+	return hireBoardLine
+}
+
 // pickedIn is the project the office picked for this hire, with the branch of its own worktree of it in place, or
 // the zero value for none picked.
 func (r engineRequest) pickedIn(place hirePlace) pickedStart {

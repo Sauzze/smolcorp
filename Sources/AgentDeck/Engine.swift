@@ -29,7 +29,7 @@ enum Engine {
 /// sure, by its pid.
 final class GoCore {
     enum Failure: LocalizedError {
-        case noProgram, didNotStart(String), notReady(String), portInUse(UInt16)
+        case noProgram, didNotStart(String), notReady(String), portInUse(UInt16), loopbackTaken(UInt16)
 
         var errorDescription: String? {
             switch self {
@@ -37,6 +37,7 @@ final class GoCore {
             case .didNotStart(let why): return "The Go engine didn't start: \(why)"
             case .notReady(let why): return "The Go engine didn't get ready: \(why)"
             case .portInUse(let port): return "Port \(port) is in use. Is Smolcorp already running?"
+            case .loopbackTaken: return "Another program is using Smolcorp's port on this Mac's own address."
             }
         }
     }
@@ -52,6 +53,11 @@ final class GoCore {
     /// The status the core ends with when its port is taken (EADDRINUSE as macOS numbers it; `corePortInUse`
     /// in desktop/core_darwin.go): `start` then throws `Failure.portInUse`, for the shell to say so and try again.
     static let portInUseStatus: Int32 = 48
+
+    /// The status the core ends with when another program holds its port on this Mac's own address
+    /// (`coreLoopbackTaken` in desktop/core_darwin.go): `start` then throws `Failure.loopbackTaken`, said and tried
+    /// again as a taken port is.
+    static let loopbackTakenStatus: Int32 = 4
 
     let program: URL
     let port: UInt16
@@ -264,6 +270,7 @@ final class GoCore {
             let ended = process.isRunning ? nil : process.terminationStatus
             _ = stop()
             if ended == GoCore.portInUseStatus { throw Failure.portInUse(port) }
+            if ended == GoCore.loopbackTakenStatus { throw Failure.loopbackTaken(port) }
             throw Failure.notReady(why)
         }
         lock.lock()

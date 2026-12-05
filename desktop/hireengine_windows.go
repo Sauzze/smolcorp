@@ -75,6 +75,9 @@ func tmuxFor(socket string) (program, guard string) { return tmuxProgramFor(sock
 // deskPaneRuns: no desk runs in tmux here.
 func deskPaneRuns(string, string) (runs, known bool) { return false, false }
 
+// startProcessRuns: no desk runs in tmux here, nor in a sandbox.
+func startProcessRuns(Hire) bool { return false }
+
 // startStillOurs: no desk runs in tmux here, so only a start under way is.
 func (d *Deck) startStillOurs() func(Hire) bool {
 	return func(h Hire) bool { return startUnderWay(h.ID) }
@@ -82,6 +85,12 @@ func (d *Deck) startStillOurs() func(Hire) bool {
 
 // markRespawnedDesks: no desk runs in tmux here.
 func (d *Deck) markRespawnedDesks() {}
+
+// deadDesksSwept and sweepDeadDesks: no desk runs in tmux here, and a launcher's window connects again without its id
+// (deaddesk.go), so no desk is marked failed at the start.
+var deadDesksSwept = false
+
+func (d *Deck) sweepDeadDesks() {}
 
 // deskSandboxed: no desk starts in a sandbox on Windows (none in 1.26): each one is tagged "No sandbox on this computer yet."
 const deskSandboxed = false

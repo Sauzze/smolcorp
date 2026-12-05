@@ -34,8 +34,10 @@ func TestARoleHireAtAChosenDeskGoesThroughTheEngine(t *testing.T) {
 				d.mu.Lock()
 				token := d.gmToken
 				d.mu.Unlock()
-				if token == "" || !strings.Contains(r.script(got[0]), token) || !strings.Contains(settings, `"--profile","gm"`) {
-					t.Errorf("the GM at a chosen desk has no token or no GM profile: %s", settings)
+				// Its start as gmStartExport says: on a Mac its marker alone, the token handed over when it asks
+				// (gmhandover.go).
+				if token == "" || gmStartExport(r.script(got[0]), token) < 0 || !strings.Contains(settings, `"--profile","gm"`) {
+					t.Errorf("the GM at a chosen desk has no token (or on a Mac its marker) or no GM profile: %s", settings)
 				}
 			} else if scriptSendKey(r.script(got[0])) == "" || settings == "" || strings.Contains(settings, "--profile") {
 				t.Errorf("the hire has no send key or the wrong profile: %s", settings)

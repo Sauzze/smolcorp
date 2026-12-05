@@ -346,14 +346,15 @@ func TestADesksHookKeyIsKeptAsItsHashAndRenewedAtEachStart(t *testing.T) {
 	}
 }
 
-// A desk's start gives its own hook key in its environment, and no desk inherits another's from the core's.
+// A desk's start gives its own hook key (on a Mac when it asks, deskroots.go; elsewhere in its environment), and no
+// desk inherits another's from the core's.
 func TestADesksStartHoldsItsOwnHookKey(t *testing.T) {
 	isolate(t)
 	plan, err := hireStart{Role: testHireRole(), Message: "go", HookKey: "hook-fake-own"}.plan()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(plan.Changes, envChange{Name: hookKeyEnvironment, Value: "hook-fake-own"}) {
+	if handedKey(t, plan, hookKeyEnvironment) != "hook-fake-own" {
 		t.Errorf("its changes: %+v", plan.Changes)
 	}
 	t.Setenv(hookKeyEnvironment, "hook-fake-someone-elses")

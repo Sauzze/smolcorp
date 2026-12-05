@@ -147,9 +147,11 @@ hire the GM again from Setup.
 
 --json prints the app's answer as it was served. The port is $SMOLCORP_PORT
 (default 7710); the token is $SMOLCORP_GM_TOKEN, which a GM hired from Setup and
-one started with login have. No file holds it.
-With $SMOLCORP_HIRE_KEY set you are a hire: only send, preview and owner
-propose work, signed with that key; the GM token is never read or sent.
+one started with login have. No file holds it. On a Mac no environment holds it
+either: each smolcorp the GM runs asks Smolcorp for it, and keeps it in memory.
+With $SMOLCORP_HIRE_KEY or $SMOLCORP_HIRE_START set you are a hire: only send,
+preview and owner propose work, signed with the hire's own key, which on a Mac
+each smolcorp the hire runs asks Smolcorp for; the GM token is never read or sent.
 
 Exit codes: 0 ok, 1 refused or an error from the app, 2 usage, 3 app not running.
 `

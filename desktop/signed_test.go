@@ -573,6 +573,8 @@ var phoneRoutes = map[string]bool{
 	"/memory/waiting": false,
 	// The owner's board's Done and Open (OB1 R1, ownerboard.go): a card's id in the query, no body, no text.
 	"/owner/done": false, "/owner/open": false,
+	// The office's Forget of the General Manager Smolcorp remembers (RMB-CORE, gmremember.go): no body, no text.
+	"/remembered/forget": false,
 }
 
 // phoneRouteCode is one route's code as this test reads it: its paths, its code, and whether only the window reaches it.

@@ -95,6 +95,10 @@ func main() {
 		os.Exit(desktop.RunLauncher(args[1:]))
 	case "hook":
 		os.Exit(desktop.RunHook(args[1:]))
+	case "api-key-helper":
+		// Not in the usage: on a Mac, Claude Code runs it as the apiKeyHelper of a desk on your API key, as that desk's
+		// sealed settings name it (desktop/apikeyhelper.go).
+		os.Exit(desktop.RunAPIKeyHelper(args[1:]))
 	case "desk-start":
 		// Not in the usage: Smolcorp starts a desk's tmux pane on it, with that desk's ticket (deskstart.go).
 		os.Exit(desktop.RunDeskStart(args[1:]))

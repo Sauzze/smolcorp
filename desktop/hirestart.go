@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -21,8 +22,12 @@ import (
 //
 // A hire never acts as the GM: its start unsets any SMOLCORP_GM_TOKEN, and
 // hireEnvironment (hire.go) strips it from the hire's tmux too. Only the GM's
-// own start sets the token (GMToken, made new at its hire), and a GM never
-// has a send key. Any other hire's own send key is the only secret it gets.
+// start is the GM's (GMToken, made new at its hire), and a GM never has a send
+// key. On a Mac a start puts no key in the desk's environment: only markers
+// (its start id), and its pane's process becomes its root as it takes its
+// ticket; each key is handed over when the desk asks for it (gmhandover.go,
+// deskroots.go). Elsewhere the GM's token, a hire's send key, a desk's hook key
+// and the API key go in its environment, as before.
 
 // shellQuoted is text as one word to a shell, whatever it holds.
 func shellQuoted(text string) string { return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'" }
@@ -48,9 +53,13 @@ type hireStart struct {
 	SendKey        string // the hire's own send key
 	HookKey        string // the desk's own hook key, made for this start (hookkeys.go)
 	GMToken        string // the GM's token, for the gm role's start only
-	APIKey         bool   // run on the API key in the secret store, never written down
-	// Under the Mac app, the API key itself, read through the bridge for this hire alone (hireapikey.go), handed
-	// to the pane by its ticket. "" reads the secret store when the pane asks.
+	GMStart        string // its start id, on a Mac its marker in place of the token (gmhandover.go): made by plan
+	// StartID is the start's id on a Mac, every marker's value and its root's (deskroots.go): made by plan.
+	StartID string
+	APIKey  bool // run on the API key in the secret store, never written down
+	// Under the Mac app, the API key itself, read through the bridge for this hire alone (hireapikey.go). On a Mac it
+	// is only checked: the desk's Claude Code asks for the key through its apiKeyHelper. Elsewhere "" reads the
+	// secret store when the pane asks.
 	KeyText string
 	// Settings are the hire's own Claude Code settings file and its seal (writeHireSettings), for Claude Code only.
 	Settings sealedSettings
@@ -92,6 +101,16 @@ type deskPlan struct {
 	APIKey bool
 	// Settings are the agent's settings file, checked against its seal just before it starts (Claude Code's alone).
 	Settings sealedSettings
+	// GMStart is the GM's start id on a Mac, and GMCheck its token's hash: its pane's process becomes the GM's root
+	// as it takes its ticket, while the token is still that one (gmhandover.go).
+	GMStart, GMCheck string
+	// StartID is the start's id on a Mac, and SendKey and HookKey the keys it was given: its pane's process becomes
+	// the desk's root as it takes its ticket, and the keys are kept for its asks (deskroots.go), never in its
+	// environment.
+	StartID, SendKey, HookKey string
+	// APIKeyHelper is set, on a Mac, for a start on the API key, whose sealed settings name its apiKeyHelper
+	// (hireSettingsOptions.APIKeyHelper): its root is then the one the API key is handed to (deskroots.go).
+	APIKeyHelper bool
 }
 
 // deskToolEnvironment is set on every desk Smolcorp starts, whatever its agent, after its own variables: tools
@@ -171,6 +190,13 @@ func (h hireStart) plan() (deskPlan, error) {
 		return deskPlan{}, errors.New(acpNotHiredYet)
 	}
 	claude := agent == Claude
+	// On a Mac, one id for the start: every marker's, and its root's.
+	if gmHandOverHere && h.StartID == "" && (h.GMToken != "" || h.SendKey != "" || h.HookKey != "" || h.APIKey) {
+		h.StartID = cmp.Or(h.GMStart, newGMStartID())
+	}
+	if h.GMToken != "" && gmHandOverHere && h.GMStart == "" {
+		h.GMStart = h.StartID
+	}
 	secrets, err := h.environmentChanges()
 	if err != nil {
 		return deskPlan{}, err
@@ -235,7 +261,13 @@ func (h hireStart) plan() (deskPlan, error) {
 		changes = append(changes, envChange{Name: deferredToolResumeOff, Value: "1"})
 	}
 	plan := deskPlan{Agent: string(agent), Words: words, Changes: slices.Concat(changes, secrets, deskToolEnvironment), PathFirst: h.CLIDir,
-		APIKey: h.APIKey && h.KeyText == ""}
+		APIKey: h.APIKey && h.KeyText == "" && !gmHandOverHere}
+	if h.GMToken != "" && gmHandOverHere {
+		plan.GMStart, plan.GMCheck = h.GMStart, hashKey(h.GMToken)
+	}
+	if gmHandOverHere {
+		plan.StartID, plan.SendKey, plan.HookKey, plan.APIKeyHelper = h.StartID, h.SendKey, h.HookKey, h.APIKey
+	}
 	if claude {
 		plan.Settings = h.Settings
 	}
@@ -243,9 +275,10 @@ func (h hireStart) plan() (deskPlan, error) {
 }
 
 // environmentChanges are the hire's own variables: its ports, its send key, a test copy's port and folder (T704),
-// on the API-key account under the Mac app the key the bridge gave (KeyText), and its own hook key (X10). Elsewhere the API key is read
-// from the secret store when the pane asks (deskPlan.APIKey), so the start stops rather than fall back to the
-// subscription.
+// and its own hook key (X10). Elsewhere than a Mac, the API key is read from the secret store when the pane asks
+// (deskPlan.APIKey), so the start stops rather than fall back to the subscription. On a Mac, the send and hook keys'
+// markers in their place, and a desk on the API-key account has none of Anthropic's key variables: its Claude Code
+// asks for the key through its apiKeyHelper (hiresettings.go).
 func (h hireStart) environmentChanges() ([]envChange, error) {
 	var changes []envChange
 	set := func(name, value string) { changes = append(changes, envChange{Name: name, Value: value}) }
@@ -256,13 +289,23 @@ func (h hireStart) environmentChanges() ([]envChange, error) {
 		if h.Role.ID != gmRole || h.SendKey != "" {
 			return nil, errors.New("only the General Manager's start holds its token, and never with a send key")
 		}
-		set("SMOLCORP_GM_TOKEN", h.GMToken)
+		// On a Mac its marker alone: any program, a desk's too, can read a process's environment there, so the
+		// token is handed over when the GM asks (gmhandover.go). Elsewhere the token, as before.
+		if !gmHandOverHere {
+			set("SMOLCORP_GM_TOKEN", h.GMToken)
+		} else if gmStartIDShaped(h.GMStart) {
+			set(gmStartEnvironment, h.GMStart)
+		} else {
+			return nil, errors.New("the General Manager's start has no start id")
+		}
 	}
 	if h.Ports != "" {
 		set("SMOLCORP_HIRE_PORTS", h.Ports)
 	}
-	if h.SendKey != "" {
+	if h.SendKey != "" && !gmHandOverHere {
 		set(hireKeyEnvironment, h.SendKey)
+	} else if h.SendKey != "" {
+		set(hireStartEnvironment, h.StartID)
 	}
 	if h.TestPort != 0 || h.TestSupportDir != "" {
 		if h.TestPort <= 0 || h.TestPort > 65535 || h.TestSupportDir == "" {
@@ -280,10 +323,21 @@ func (h hireStart) environmentChanges() ([]envChange, error) {
 		if !h.APIKey || !isHireKeyText(h.KeyText) {
 			return nil, errors.New("only a hire on the API-key account is given a key, and only one that is a key")
 		}
-		set("ANTHROPIC_API_KEY", h.KeyText)
+		if !gmHandOverHere {
+			set("ANTHROPIC_API_KEY", h.KeyText)
+		}
 	}
-	if h.HookKey != "" {
+	if h.APIKey && gmHandOverHere {
+		// Either of these would go before its apiKeyHelper.
+		changes = append(changes, envChange{Name: "ANTHROPIC_API_KEY", Unset: true}, envChange{Name: "ANTHROPIC_AUTH_TOKEN", Unset: true})
+	}
+	if h.HookKey != "" && !gmHandOverHere {
 		set(hookKeyEnvironment, h.HookKey)
+	} else if h.HookKey != "" {
+		set(hookStartEnvironment, h.StartID)
+	}
+	if gmHandOverHere && (h.SendKey != "" || h.HookKey != "") && !gmStartIDShaped(h.StartID) {
+		return nil, errors.New("a desk's start has no start id")
 	}
 	return changes, nil
 }

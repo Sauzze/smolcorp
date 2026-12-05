@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -88,8 +89,9 @@ func runReportScript(t *testing.T, d *Deck, script string, args []string, env ma
 
 // The report.sh the app ships runs from the app as it is (SA-X11). Its tab is a pane's when a tty is above this test
 // (the variables name a desk's socket) and headless:<session id> when none is; each row below has the same answer
-// either way. It sends a desk's own key in a desk, and then never reads hook-header; elsewhere the hook-header of
-// the folder it is told, a test copy's, or the app's.
+// either way. In a desk it sends nothing itself, and never reads hook-header: the app's own smolcorp sends the desk's
+// event (TestReportShHandsADesksEventToTheAppsSmolcorp); elsewhere it sends the hook-header of the folder it is told,
+// a test copy's, or the app's.
 func TestTheAppsReportShSendsItsDesksKeyAndNoOthers(t *testing.T) {
 	script, _ := shippedReportScript(t)
 	before, _ := os.ReadFile(script)
@@ -111,38 +113,30 @@ func TestTheAppsReportShSendsItsDesksKeyAndNoOthers(t *testing.T) {
 	}
 	port := []string{"--port", "$PORT"}
 
-	// In Ann's desk: her own key, never the owner's, which hook-header holds.
-	got := runReportScript(t, d, script, port, inDesk(ann, sockets["aaa111"]), hookEvent("SessionStart", "s-ann", annWork))
-	if got.key != ann || got.answer != http.StatusNoContent {
-		t.Errorf("in Ann's desk: sent %q, answered %d", got.key, got.answer)
-	}
-	// Naming Bea's session from there: refused.
-	got = runReportScript(t, d, script, port, inDesk(ann, sockets["aaa111"]), hookEvent("UserPromptSubmit", "s-bea", annWork))
-	if got.key != ann || got.answer != http.StatusForbidden {
-		t.Errorf("Ann naming Bea's session: sent %q, answered %d", got.key, got.answer)
+	// In Ann's desk, by her key or her markers: report.sh sends nothing itself (the app's smolcorp does), so never the
+	// owner's key, which hook-header holds, and Bea's session is untouched. A key that isn't a key's shape, as one with
+	// a line break and a header after it, is no different.
+	for _, desk := range []map[string]string{
+		inDesk(ann, sockets["aaa111"]),
+		inDesk(ann+"\r\nX-AgentDeck-Tab: "+tmuxTabOn(sockets["bbb222"]), sockets["aaa111"]),
+		withVar(inDesk("", sockets["aaa111"]), hookStartEnvironment, "fake-start-1"),
+		withVar(inDesk("", sockets["aaa111"]), hireStartEnvironment, "fake-start-1"),
+	} {
+		for _, event := range []string{hookEvent("SessionStart", "s-ann", annWork), hookEvent("UserPromptSubmit", "s-bea", annWork)} {
+			if got := runReportScript(t, d, script, port, desk, event); got != (reportRun{}) {
+				t.Errorf("in Ann's desk (%v): sent %q, answered %d", desk, got.key, got.answer)
+			}
+		}
 	}
 	if s := d.sessions.Get("s-bea"); s == nil || s.IsBusy() {
 		t.Errorf("Bea's session after Ann's report.sh: %+v", s)
 	}
-	// With hook-header gone, Ann's desk reports all the same: it never needed the file (a desk under the sandbox
-	// can't read it).
-	if err := os.Rename(filepath.Join(appSupport, "hook-header"), filepath.Join(appSupport, "hook-header.away")); err != nil {
-		t.Fatal(err)
-	}
-	if got := runReportScript(t, d, script, port, inDesk(ann, sockets["aaa111"]), hookEvent("Stop", "s-ann", annWork)); got.key != ann || got.answer != http.StatusNoContent {
-		t.Errorf("Ann with no hook-header: sent %q, answered %d", got.key, got.answer)
-	}
-	if err := os.Rename(filepath.Join(appSupport, "hook-header.away"), filepath.Join(appSupport, "hook-header")); err != nil {
-		t.Fatal(err)
-	}
-	// A key that isn't a key's shape, as one with a line break and a header after it, sends nothing: not the owner's.
-	smuggled := inDesk(ann+"\r\nX-AgentDeck-Tab: "+tmuxTabOn(sockets["bbb222"]), sockets["aaa111"])
-	if got := runReportScript(t, d, script, port, smuggled, hookEvent("SessionStart", "s-smuggled", annWork)); got.key != "" || d.sessions.Get("s-smuggled") != nil {
-		t.Errorf("a key with a header in it: sent %q, answered %d", got.key, got.answer)
+	if d.sessions.Get("s-ann") != nil {
+		t.Error("report.sh sent Ann's event itself")
 	}
 
 	// No key of its own: the owner's sessions' key, from the app's support folder. It reaches no desk's session.
-	got = runReportScript(t, d, script, port, inDesk("", sockets["ccc333"]), hookEvent("SessionStart", "s-owner", annWork))
+	got := runReportScript(t, d, script, port, inDesk("", sockets["ccc333"]), hookEvent("SessionStart", "s-owner", annWork))
 	if got.key != owner || got.answer != http.StatusNoContent {
 		t.Errorf("the owner's session: sent %q, answered %d", got.key, got.answer)
 	}
@@ -234,13 +228,14 @@ func TestAnEarlierCopyOfReportShRunsTheApps(t *testing.T) {
 		t.Errorf("after the app moved:\n%s", text)
 	}
 
-	// The pointer, run (made for a stand-in core's port, which each run fills in, never the app's): it sends what the
-	// app's script sends, the owner's key from this folder's hook-header, or a desk's own.
+	// The pointer, run (made for a stand-in core's port, which each run fills in, never the app's): it does what the
+	// app's script does: the owner's key from this folder's hook-header, or, in a desk, nothing itself (the app's
+	// smolcorp sends a desk's event, TestReportShHandsADesksEventToTheAppsSmolcorp).
 	stand := filepath.Join(t.TempDir(), reportScriptName)
 	writeReleaseFile(t, stand, strings.Replace(reportScriptPointer(moved, 1111, supportDir), "--port 1111", `--port "$STAND_IN_PORT"`, 1), 0o700)
 	for _, row := range []struct{ name, key, want string }{
 		{"the owner's session", "", a.HookKey},
-		{"a desk", "a-desks-own-key", "a-desks-own-key"},
+		{"a desk", "a-desks-own-key", ""},
 	} {
 		env := map[string]string{"STAND_IN_PORT": "$PORT", "SMOLCORP_HEADLESS": "1"}
 		if row.key != "" {
@@ -282,5 +277,77 @@ func TestAnEarlierCopyOfReportShRunsTheApps(t *testing.T) {
 	// No temp file is left behind in the support folder.
 	if matches, _ := filepath.Glob(filepath.Join(supportDir, ".report.sh-*")); len(matches) != 0 {
 		t.Errorf("left behind: %v", matches)
+	}
+}
+
+// withVar is env with name set to value.
+func withVar(env map[string]string, name, value string) map[string]string {
+	out := map[string]string{name: value}
+	for k, v := range env {
+		out[k] = v
+	}
+	return out
+}
+
+// L5: in a desk (any of its markers, or a hook key from before), report.sh hands its event to the app's own smolcorp
+// beside it with exec (its pid stays the hook's), as `smolcorp hook --port P agent`, and never opens hook-header; with
+// no smolcorp there, it drops the event. Anywhere else it reads hook-header as before. The smolcorp is a stand-in that
+// records its pid, its words and its stdin; each hook-header is a FIFO, so an open of one is seen.
+func TestReportShHandsADesksEventToTheAppsSmolcorp(t *testing.T) {
+	script, program := shippedReportScript(t)
+	record := filepath.Join(t.TempDir(), "ran")
+	writeReleaseFile(t, program, "#!/bin/sh\nprintf '%s\\n' \"$$ $*\" > '"+record+"'\ncat > '"+record+".in'\n", 0o755)
+	support := t.TempDir()
+	header := filepath.Join(support, "hook-header")
+	watch := watchKeyFiles(t, []string{header})
+	free := httptest.NewServer(http.NotFoundHandler())
+	port := fmt.Sprint(mustPort(t, free.URL))
+	free.Close() // nothing listens there: a send fails at once
+	event := hookEvent("Stop", "s-desk", "/proj")
+	run := func(vars map[string]string) (pid int) {
+		t.Helper()
+		os.Remove(record)
+		os.Remove(record + ".in")
+		cmd := exec.Command(script, "--port", port, "--support", support, "claude")
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + homeDir, "SMOLCORP_HEADLESS=1"}
+		for name, value := range vars {
+			cmd.Env = append(cmd.Env, name+"="+value)
+		}
+		cmd.Stdin = strings.NewReader(event)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %v %s", vars, err, out)
+		}
+		return cmd.Process.Pid
+	}
+
+	for _, vars := range []map[string]string{
+		{hookStartEnvironment: "fake-start-1"},
+		{hireStartEnvironment: "fake-start-1"},
+		{hookKeyEnvironment: "fake-hook-key-from-before"},
+	} {
+		pid := run(vars)
+		ran, _ := os.ReadFile(record)
+		in, _ := os.ReadFile(record + ".in")
+		if want := fmt.Sprintf("%d hook --port %s claude\n", pid, port); string(ran) != want || string(in) != event {
+			t.Errorf("%v: the app's smolcorp ran as %q (want %q), given %q", vars, ran, want, in)
+		}
+		if opened := watch.take(); len(opened) > 0 {
+			t.Errorf("%v: opened %q", vars, opened)
+		}
+	}
+	// No smolcorp it can run beside it: dropped, nothing opened.
+	if err := os.Chmod(program, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if run(map[string]string{hookStartEnvironment: "fake-start-1"}); fileExists(record) || len(watch.take()) > 0 {
+		t.Error("with no smolcorp to run: ran it, or opened hook-header")
+	}
+	if err := os.Chmod(program, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Not a desk: hook-header, as before, and not the app's smolcorp.
+	run(nil)
+	if fileExists(record) || !slices.Contains(watch.take(), header) {
+		t.Error("the owner's session: ran the app's smolcorp, or didn't read hook-header")
 	}
 }

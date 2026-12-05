@@ -23,9 +23,11 @@ const managerOffAnswer = "The manager is off. Turn on Let a General Manager run 
 
 // managerStaysOpen is the routes that work with the manager off: the version (a
 // tool asks it first) and the switch itself, as turning it on has to be
-// possible; and POST /setup/gm/by-hand, as on the Mac, served under the Mac app (gmbyhand.go).
+// possible; and POST /setup/gm/by-hand, as on the Mac, served under the Mac app (gmbyhand.go), and the Forget of a
+// General Manager Smolcorp remembers, a revocation (gmremember.go).
 func managerStaysOpen(method, path string) bool {
-	return method == http.MethodGet && path == "/setup/gm/version" || method == http.MethodPost && (path == "/setup/gm/manager" || path == "/setup/gm/by-hand")
+	return method == http.MethodGet && path == "/setup/gm/version" || method == http.MethodPost &&
+		(path == "/setup/gm/manager" || path == "/setup/gm/by-hand" || path == "/setup/gm/remembered/forget")
 }
 
 // managerRefuses is whether a request is answered 409: any method on a /setup/gm/
