@@ -95,7 +95,7 @@ subsystem of its own. "–" where there is nothing to port.
 | dictationEnabled, dictationLanguage, dictationForClaude, dictationCleanup, dictationGlossary, keystrokesAllowed, keystrokeApps, showInDock | ✓ | read under the Mac app (engine=go), which does what they say through the bridge; kept, not read, on Linux and Windows | Mac only | – |
 | viewer | ✓ | ✓ | **done** | – |
 | phoneMicEnabled, phoneMicSkipsConfirm | ✓ | ✓ | read (I5): the phone's text on or off (on by default, as on the Mac), and an older page's text sent from three words; no Setup switch here yet | S |
-| ownerListFile | – | ✓ | **Go only**: Setup › Office and look's "Also show the list in this file" for the owner's board, "" (off) unless set; the page alone sets it (`/setup/owner-list`) | – |
+| ownerListFile | – | ✓ | **Go only**: Setup › General's "Also show the list in this file" for the owner's board, "" (off) unless set; the page alone sets it (`/setup/owner-list`) | – |
 | unknown keys kept on save | ✓ | ✓ | none | – |
 
 ### Roles and the office

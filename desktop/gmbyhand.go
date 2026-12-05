@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // A General Manager started by hand, and a new GM token, under the Mac app, as the Swift engine had them
@@ -40,6 +41,11 @@ type gmByHandState struct {
 	// its session ends (Make this my hired General Manager offers it, gmadopt.go), which counts as the GM's again only
 	// once a live session has exactly that id. Neither outlives the run.
 	session, remembered string
+	// For "Remember this General Manager" (gmremember.go): whether its token came through the grant, when it was
+	// given, and when it last signed a request; kept is when this run started with a GM token kept from the last
+	// one, which a GM may still hold, idle. All go with the token.
+	viaGrant            bool
+	given, signed, kept time.Time
 }
 
 func gmTokenPath() string   { return filepath.Join(supportDir, gmTokenFileName) }
@@ -73,11 +79,21 @@ func validGMSession(text string) string {
 // token anything could read opens nothing now, and the session's file was never read back (gmByHandState). The caller
 // holds d.mu.
 func (d *Deck) loadByHandGM() {
+	// With the setting off, a verifier kept with a login's root (a switch the store couldn't take) opens nothing.
+	if root, _ := d.gmKept.rootKept(); !d.byHandAllowed() && d.gmToken == "" && d.gmVerifier != "" && gmRootFrom(root).kind == gmRootByHand {
+		d.gmVerifier = ""
+		d.gmKept.keep("")
+	}
 	if !d.ownSettingsWindowHeld() {
 		return
 	}
 	_ = os.Remove(gmSessionPath())
 	d.applyByHand()
+	// A token kept from the last run (restore keeps one only while a GM is hired) may be in the hands of a GM that
+	// still runs, idle: for a while it counts as running (byHandLive).
+	if d.byHandAllowed() && d.gmToken == "" && d.gmVerifier != "" {
+		d.gmHand.kept = rememberClock()
+	}
 }
 
 // applyByHand follows the setting: while it's allowed there is a token to give at a login (made if there is none);
@@ -113,6 +129,9 @@ func (d *Deck) syncGMTokenFile() error {
 // goes too. The caller holds d.mu.
 func (d *Deck) forgetByHand() {
 	d.gmHand = gmByHandState{}
+	if d.gmRoot.kind == gmRootByHand {
+		d.gmRoot = gmRoot{} // its login's handover goes with it (gmhandover.go)
+	}
 	_ = os.Remove(gmSessionPath())
 }
 
@@ -121,8 +140,9 @@ func (d *Deck) forgetByHand() {
 // GM can be started by hand at any time: one taken away (its GM fired, or its hire failed) is replaced by a new one.
 func (d *Deck) gmTokenChanged() {
 	d.forgetByHand()
-	// The token made now (or none) replaces any verifier kept from the last run.
-	d.gmVerifier = ""
+	// The token made now (or none) replaces any verifier kept from the last run, and its root (gmhandover.go): a
+	// hired GM's is set again as its pane takes its start, a login's at the owner's Allow.
+	d.gmVerifier, d.gmRoot, d.gmTokenHired = "", gmRoot{}, false
 	if d.gmToken == "" && d.byHandAllowed() {
 		d.gmToken = randomKey()
 	}
@@ -140,7 +160,7 @@ func (d *Deck) noteGM(header string, gmUp bool, desks hookDesks) {
 	if !d.byHandAllowed() {
 		return
 	}
-	d.gmHand.seen = true
+	d.gmHand.seen, d.gmHand.signed = true, rememberClock()
 	id := validGMSession(header)
 	if id == "" || gmUp {
 		return
@@ -263,6 +283,15 @@ func (d *Deck) setGMByHandHeld(on bool) string {
 	}
 	d.config.GMByHand = on
 	d.config.save()
+	// Off is a revocation: the General Manager Smolcorp remembers goes too, and on again brings nothing back. So does
+	// the token, unless it's a hired GM's: one a login got stops working, held or not, now and after a restart.
+	if !on {
+		d.dropRemembered()
+		if d.gmCheck() != "" && !d.gmTokenHired {
+			d.gmToken = ""
+			d.gmTokenChanged()
+		}
+	}
 	_ = d.applyByHand()
 	// The owner's own switch stands: an adopted GM's failed start no longer turns it back (gmadopt.go).
 	d.gmAdopt = gmAdoptState{}
@@ -280,11 +309,13 @@ func (d *Deck) rotateGMToken() bool {
 	old := d.gmToken
 	d.mu.Unlock()
 	fresh := randomKey()
-	if d.gmKept.writeNow(gmVerifierForm(hashKey(fresh))) != nil {
+	if d.gmKept.writeNow(gmKeptForm(hashKey(fresh), gmRoot{})) != nil {
 		return false
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	// The token is a login's from now on (gmKeyHeld gives it), whichever this is.
+	d.gmTokenHired = false
 	if d.gmToken != old {
 		// A GM was hired or fired meanwhile: its change stands, and the old token already doesn't work.
 		d.keepGMToken()
@@ -293,5 +324,7 @@ func (d *Deck) rotateGMToken() bool {
 	d.gmToken = fresh
 	_ = d.syncGMTokenFile()
 	d.forgetByHand()
+	// A rotate is a revoke: the GM running loses its root too, so no handover gives it the new token (gmhandover.go).
+	d.gmRoot = gmRoot{}
 	return true
 }

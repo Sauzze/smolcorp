@@ -131,7 +131,9 @@ func TestStartHereSaysWhetherDesksRunInTheirSandbox(t *testing.T) {
 	}
 	writeRegistryRows(t, Hire{ID: "in0000000001", Name: "Ada", Sandboxed: true, State: "working"},
 		Hire{ID: "old000000001", Name: "Secretname", State: "working"}, Hire{ID: "old000000002", Name: "Gone", State: "fired"})
-	if c := line(); c.Status != checkTodo || !strings.Contains(c.Detail, "while 1 desk runs without it") || strings.Contains(c.Detail, "Secretname") {
+	// One desk: "restart it there, or let it finish" (RTRMBFINALR3's grammar nit).
+	if c := line(); c.Status != checkTodo || !strings.HasSuffix(c.Detail, "while 1 desk runs without it. See which in Hires and roles, "+
+		"under Sandbox, and restart it there, or let it finish.") || strings.Contains(c.Detail, "Secretname") {
 		t.Errorf("one desk without it: %+v", c)
 	}
 	if answer := sandboxAnswer(t, d); answer["unsandboxed"] != float64(1) {
@@ -204,7 +206,8 @@ func TestOffAMacNothingClaimsASandbox(t *testing.T) {
 		}
 	}
 	for _, said := range []string{"the fence and the guard", "Setup's key stays in Smolcorp's memory", "keys of its own",
-		"only in its own desk's environment", "Keys, records and the guard"} {
+		"in its own environment and in everything it starts, where any program of yours can read it",
+		"Keys, records and the guard"} {
 		if !strings.Contains(noSandboxHere, said) {
 			t.Errorf("the protections don't say %q", said)
 		}
@@ -356,7 +359,7 @@ func TestStartHereDialsNothingAndOneLookAtATimeDials(t *testing.T) {
 	start := make(chan struct{})
 	for range 8 {
 		wg.Add(1)
-		go func() { defer wg.Done(); <-start; restartToApply(false) }()
+		go func() { defer wg.Done(); <-start; restartToApply(false, nil, 0) }()
 	}
 	close(start)
 	wg.Wait()

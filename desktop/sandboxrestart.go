@@ -78,7 +78,8 @@ func restartDesk(h Hire, role Role, account string, profiles []claudeProfile, o 
 	if err != nil {
 		return stopped("its hook key couldn't be made.")
 	}
-	start := hireStart{Role: role, Message: restartedMessage(h), ConfigDir: account, DefaultAccount: account == "", Settings: settings,
+	// Its earlier conversation, and what it was told of the owner's board in it, isn't here: told again (FXHIREBOARDLINE).
+	start := hireStart{Role: role, Message: restartedMessage(h) + deskStartWords(hireBoardWords(role)), ConfigDir: account, DefaultAccount: account == "", Settings: settings,
 		CLIDir: filepath.Dir(o.CLI), Ports: h.Ports, SendKey: sendKey, HookKey: hookKey, DeskClaude: deskClaudeFolder(supportDir, h.ID),
 		DeskTemp: deskTempFolder(supportDir, h.ID)}
 	if testPort != 0 {
@@ -159,7 +160,8 @@ func restartDesk(h Hire, role Role, account string, profiles []claudeProfile, o 
 	deskStarts.pin(h.ID, started)
 	// Its new pane's process and pane, as Hand back's resume says them: what a respawn and a closed tab are told by.
 	return t3Resumed{Socket: socket, Program: tmux.program, Server: tmux.server, Pane: started, PaneStarted: paneStartedAt(started),
-		PaneID: paneID, Sandboxed: startedInSandbox(tmux)}, nil
+		PaneID: paneID, Sandboxed: startedInSandbox(tmux),
+		Database: startDatabaseOf(h.ID, startedInSandbox(tmux))}, nil
 }
 
 // deskTrusted is the folder desk h's own Claude folder trusts at a start in its place again, as its hire trusted it:
@@ -219,8 +221,9 @@ func (d *Deck) restartInSandbox(id string) (int, any) {
 	o := d.engine
 	o.SandboxOff, o.DatabaseOptIn = off, d.config.LocalDatabaseAsksPassword
 	o.Worktrees = d.worktreesFolder(o.Worktrees)
+	offAt := d.config.DatabaseOptInOffAt
 	d.mu.Unlock()
-	apply := toApply(o.DatabaseOptIn, true, []Hire{h}, roles)[id] != ""
+	apply := toApply(o.DatabaseOptIn, true, []Hire{h}, roles, offAt)[id]
 	role, account, why := restartRefusal(h, roles, saved, off, apply)
 	if why != "" {
 		return http.StatusConflict, why
@@ -264,6 +267,7 @@ func (d *Deck) restartInSandbox(id string) (int, any) {
 	}
 	if t3SaveOpen(id, func(r *Hire) {
 		r.TmuxSocket, r.TmuxProgram, r.TmuxServer, r.Sandboxed = resumed.Socket, resumed.Program, resumed.Server, resumed.Sandboxed
+		r.StartDatabase = resumed.Database
 		// The process its restart made, not the earlier start's: markRespawned and the prune round compare with this one.
 		// An earlier mark was about the earlier pane, so it goes, as at Hand back: the new pane is looked at again.
 		r.TmuxPane, r.TmuxPaneStarted, r.TmuxPaneID, r.Unguarded = resumed.Pane, resumed.PaneStarted, resumed.PaneID, ""

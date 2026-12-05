@@ -10,17 +10,21 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
 // Where the server listens.
 //
 //   - "all": every interface, as the Mac app does and as this server always did.
-//     Anything that can reach the computer's address can reach the port.
+//     Anything that can reach the computer's address can reach the port. On a Mac, also 127.0.0.1 and ::1 exactly,
+//     and on Windows every interface held exclusively, so no other program can listen there in front of it
+//     (loopbackBesideEverywhere, listenEveryHere).
 //   - "tailscale": this computer itself (127.0.0.1 and ::1: the setup page, the
 //     hooks, the launcher and the office window are all local) and the address
 //     Tailscale gave this computer. The home network, the Wi-Fi of a cafe, the
-//     other side of the box: none of them can open the port at all.
+//     other side of the box: none of them can open the port at all. On Windows each address is held exclusively,
+//     as every interface is in "all" (listenAddressHere).
 //
 // The default is "tailscale" on Windows and Linux, and "all" elsewhere. The
 // setting is "listen" in config.json ("all" or "tailscale"), read at start:
@@ -219,17 +223,45 @@ func phoneTailnet() string {
 	return fmt.Sprintf("http://%s:%d", tailscale[0], Port)
 }
 
-// listenerFor opens what the scope asks for on port.
+// listenerFor opens what the scope asks for on port. A port in use is tried again every listenInUseRetry for
+// listenInUseWait (Windows' alone) before the start says so.
 func listenerFor(scope string, port int) (net.Listener, error) {
+	end := time.Now().Add(listenInUseWait)
+	for {
+		listener, err := listenerForOnce(scope, port)
+		if err == nil || !portInUseHere(err) || !time.Now().Before(end) {
+			return listener, err
+		}
+		time.Sleep(listenInUseRetry)
+	}
+}
+
+// listenInUseWait is how long a start tries a port in use again (listenInUseWaitHere): 0 but on Windows. A variable,
+// for the rows.
+var listenInUseWait = listenInUseWaitHere
+
+const listenInUseRetry = 250 * time.Millisecond
+
+// listenAddress opens each address of a scope that names its addresses: held exclusively on Windows
+// (listenAddressHere). A variable, for the rows.
+var listenAddress = listenAddressHere
+
+func listenerForOnce(scope string, port int) (net.Listener, error) {
 	if scope != listenTailscale && scope != listenThisComputer {
-		return net.Listen("tcp", fmt.Sprintf(":%d", port))
+		return listenEverywhere(port)
 	}
 	set := newListenerSet(port)
+	set.listen = listenAddress
 	if err := set.add("127.0.0.1"); err != nil {
 		return nil, err
 	}
-	// Where there's no IPv6 on loopback, 127.0.0.1 is all there is.
-	if err := set.add("::1"); err != nil {
+	// Another program on ::1 at the port first stops the start, as in the scope "all": a browser opening localhost may
+	// try ::1 first, and reach it instead (RTGMHANDR4 O-M). Any other failure is said in the log: where there's no IPv6
+	// on loopback, 127.0.0.1 is all there is.
+	if err := set.add("::1"); portInUseHere(err) {
+		set.Close()
+		return nil, loopbackTaken("::1", port, err)
+	} else if err != nil {
 		log.Printf("smolcorp: no listening on ::1: %v", err)
 	}
 	if scope == listenThisComputer {
@@ -243,6 +275,79 @@ func listenerFor(scope string, port int) (net.Listener, error) {
 		}
 		return tailscaleAddresses()
 	}, tailscaleRecheck)
+	return set, nil
+}
+
+// loopbackBesideEverywhere: with the scope "all", a Mac's server also listens on this computer's own addresses,
+// 127.0.0.1 and ::1, exactly. Another program of the same user may otherwise listen on 127.0.0.1 at the same port,
+// beside the server's every-interface socket, and take every connection made to 127.0.0.1 there: what `smolcorp gm`, a
+// hook or a hire sends to Smolcorp, a key in its header (RTGMHANDR1 B2). The server's own exact sockets shut it out,
+// whatever options it sets, and one taken earlier stops the start. Linux refuses such a program itself, beside a
+// listening every-interface socket, and would refuse the server's own exact sockets too. Windows would let one in
+// that sets SO_REUSEADDR, beside exact sockets as beside the every-interface one, so there the every-interface socket
+// is held exclusively instead (listenEveryHere), which shuts out any later socket on the port, on any address, and
+// the server's own exact ones too (RTGMHANDR2 N1). On both it's off. A variable, for the tests.
+var loopbackBesideEverywhere = runtime.GOOS == "darwin"
+
+// listenOnEvery opens port on every interface: held exclusively on Windows (listenEveryHere). A variable so a row on a
+// Mac can stand in for it: there a test program listening on every interface can have the firewall ask the owner.
+var listenOnEvery = listenEveryHere
+
+// listenExact opens one of this computer's own addresses exactly, beside the every-interface socket. A variable, for
+// the tests.
+var listenExact = func(address string) (net.Listener, error) { return net.Listen("tcp", address) }
+
+// loopbackTakenError is why the server won't start: it can't listen on host, one of this computer's own addresses, on
+// its port, most likely because another program listens there already (127.0.0.1 or ::1 in the scope "all", ::1 in the
+// others). Said in the start's error, which keeps err (a port in use, as for the port itself), and the Mac app says it
+// in its menu (coreFailedStatus), then tries again.
+type loopbackTakenError struct {
+	host string
+	port int
+	err  error
+}
+
+func (e *loopbackTakenError) Error() string {
+	return fmt.Sprintf("can't also listen on %s, this computer's own address on Smolcorp's port: another program "+
+		"may be listening there, and what's sent to Smolcorp on this computer would reach it instead, so Smolcorp "+
+		"won't start until it's gone (%v)", net.JoinHostPort(e.host, fmt.Sprint(e.port)), e.err)
+}
+
+func (e *loopbackTakenError) Unwrap() error { return e.err }
+
+func loopbackTaken(host string, port int, err error) error {
+	return &loopbackTakenError{host: host, port: port, err: err}
+}
+
+// listenEverywhere is the scope "all": every interface, and, where loopbackBesideEverywhere says, 127.0.0.1 and ::1
+// exactly, all in one listenerSet. 127.0.0.1 not listened on stops the start. ::1 only where the every-interface
+// socket is IPv6's too (without IPv6 there's no ::1 for anyone to listen on), and only another's socket there stops the
+// start: any other failure (no ::1 on this Mac's loopback) is said in the log, as the other scopes do (RTGMHANDR2 O-E).
+func listenEverywhere(port int) (net.Listener, error) {
+	every, err := listenOnEvery(port)
+	if err != nil || !loopbackBesideEverywhere {
+		return every, err
+	}
+	address, _ := every.Addr().(*net.TCPAddr)
+	if address == nil {
+		every.Close()
+		return nil, fmt.Errorf("listening on every interface gave no port: %v", every.Addr())
+	}
+	set := newListenerSet(address.Port)
+	set.listen = listenExact
+	set.keep("", every)
+	if err := set.add("127.0.0.1"); err != nil {
+		set.Close()
+		return nil, loopbackTaken("127.0.0.1", address.Port, err)
+	}
+	if address.IP.To4() == nil {
+		if err := set.add("::1"); errors.Is(err, syscall.EADDRINUSE) {
+			set.Close()
+			return nil, loopbackTaken("::1", address.Port, err)
+		} else if err != nil {
+			log.Printf("smolcorp: no listening on ::1: %v", err)
+		}
+	}
 	return set, nil
 }
 
@@ -306,6 +411,15 @@ func (s *listenerSet) addListener(host string, managed bool) error {
 	s.managed[host] = managed
 	go s.pump(host, listener)
 	return nil
+}
+
+// keep adds listener, already open, as host's: the scope "all"'s every-interface socket (host "").
+func (s *listenerSet) keep(host string, listener net.Listener) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.open[host] = listener
+	s.managed[host] = false
+	go s.pump(host, listener)
 }
 
 // pump hands a listener's connections to Accept until it is closed.

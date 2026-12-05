@@ -255,6 +255,8 @@ func TestEveryResumePathCopiesThroughTheOneStrippingCopy(t *testing.T) {
 	// checks, its opened source, and Hand back's resume itself (t3ResumeInTmux, whose start is the line above).
 	sites := []string{
 		"gmbringback.go: hireStart{Resume: copied}",
+		// A recorded id, never a start: the conversation a remembered General Manager's grant names (gm.ResumeOf).
+		"gmremember.go: rememberGrant{Resume: id}",
 		"hireengine.go: start.Resume = r.Resume.ID",
 		// The one start line with a resume: a hireStart's own Resume, as above.
 		"hirestart.go: h.Role.resumeArguments",

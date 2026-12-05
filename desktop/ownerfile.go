@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-// The owner's board's list file (1.26.4, OB3; OB-CONTRACT §1, §3): Setup › Office and look's "Also show the list in this
+// The owner's board's list file (1.26.4, OB3; OB-CONTRACT §1, §3): Setup › General's "Also show the list in this
 // file", a .json list someone else keeps (its "by"), whose items the board shows beside its own cards, read-only.
 //
 // What holds here:

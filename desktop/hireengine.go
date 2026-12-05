@@ -285,7 +285,7 @@ func runManagedHire(r engineRequest, o engineOptions) (Hire, error) {
 	claude := agentOrClaude(r.Role.Agent) == Claude
 	settings, err := writeHireSettings(hireSettingsOptions{HireID: id, Auto: engineAutoMode, Profile: profile, CLI: o.CLI, Support: supportDir,
 		ReportPort: r.TestPort, Profiles: r.Profiles, Run: o.Guard, IsExec: o.IsExec, OwnClaude: claude, Kept: deskKeptFolder(runtime.GOOS, tmux.sandboxed, id),
-		Workspace: workspace, ReadsOwnFolder: !engineAutoMode})
+		Workspace: workspace, ReadsOwnFolder: !engineAutoMode, APIKeyHelper: r.APIKey && gmHandOverHere})
 	if err != nil {
 		undo()
 		return Hire{}, err
@@ -295,6 +295,9 @@ func runManagedHire(r engineRequest, o engineOptions) (Hire, error) {
 	if err != nil {
 		return fail(http.StatusInternalServerError, err.Error())
 	}
+	// What waits on the owner goes to the GM as a proposal (FXHIREBOARDLINE): before the branch and projects words,
+	// which end the start words.
+	message += deskStartWords(hireBoardWords(r.Role))
 	if brief != "" && place.Worktree == "" {
 		undoSettings := undo
 		undo = func() {
@@ -506,7 +509,11 @@ func runManagedHire(r engineRequest, o engineOptions) (Hire, error) {
 			}
 		}()
 	}
-	// Its start goes to its pane alone, by a ticket (deskstart.go): no script, no shell.
+	// Its start goes to its pane alone, by a ticket (deskstart.go): no script, no shell. On a Mac the ticket holds no
+	// way to the API key: its Claude Code asks for it (deskroots.go).
+	if gmHandOverHere {
+		key = nil
+	}
 	command, err := deskStarts.issue(o.CLI, id, tmux, plan, key)
 	if err != nil {
 		return fail(http.StatusInternalServerError, err.Error())
@@ -558,10 +565,13 @@ func runManagedHire(r engineRequest, o engineOptions) (Hire, error) {
 		// As tmux spells it (it may say /private/var for /var): the same file, which isHireSocket allows. A sandboxed
 		// desk's server pid, as the core checked it (§A5.2 step 9), goes with it: its guarded tmux talks to that one.
 		// Its tag goes with it too (SA-X13): in its sandbox only with that server checked.
+		// So is whether this start opened the local databases to it (StartDatabase), which a restart's core reads.
 		hire.TmuxSocket, hire.TmuxServer, hire.Sandboxed = socket, tmux.server, startedInSandbox(tmux)
+		hire.StartDatabase = startDatabaseOf(id, hire.Sandboxed)
 		if err := updateRegistry(func(f *registryFile) {
 			if i := slices.IndexFunc(f.hires, func(h Hire) bool { return h.ID == id }); i >= 0 {
 				f.hires[i].TmuxSocket, f.hires[i].TmuxServer, f.hires[i].Sandboxed = socket, tmux.server, hire.Sandboxed
+				f.hires[i].StartDatabase = hire.StartDatabase
 				f.hires[i].TmuxPane, f.hires[i].TmuxPaneStarted, f.hires[i].TmuxPaneID = hire.TmuxPane, hire.TmuxPaneStarted, hire.TmuxPaneID
 			}
 		}); err != nil {
@@ -889,6 +899,8 @@ func (d *Deck) managedHireWith(roleID, folder, picked string, terminal hireOpene
 	var hire Hire
 	var err error
 	// On the API-key account, under the Mac app: the key, from its Keychain through the bridge, for this hire alone.
+	// On a Mac this read only checks the key is there now: the desk's Claude Code asks for it at each use
+	// (deskroots.go), and nothing of it goes in the desk's start.
 	if request.APIKey {
 		request.APIKeyText, err = d.hireAPIKeyText()
 	}

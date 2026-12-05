@@ -151,6 +151,157 @@ func TestUnderTheMacAppAGMCanBeStartedByHand(t *testing.T) {
 	d.mu.Unlock()
 }
 
+// asTheGM is GET /setup/gm/version with token alone, as the GM sends it: its status.
+func asTheGM(t *testing.T, d *Deck, token string) int {
+	t.Helper()
+	return serve(t, d, call{method: http.MethodGet, target: "/setup/gm/version", host: "localhost:7710", from: thisComputer,
+		withoutSetupKey: true, headers: map[string]string{setupHeader: "1", gmTokenHeader: token}}).Code
+}
+
+// Switching "Allow a General Manager started by hand" off is a revocation: the token a login got stops working at
+// once, held or not, and it stays ended after a restart, even with a GM row open, whose token the start would keep
+// otherwise: switching off ends a login's token, never a hired GM's.
+func TestSwitchingByHandOffEndsTheTokenALoginGot(t *testing.T) {
+	isolate(t)
+	withMac(t)
+	d := startDeck(t)
+	d.summaryProviders.set(map[summaryProvider]providerState{})
+	managerOn(d)
+	if code, _, body := fromPage(t, d, http.MethodPost, "/setup/gm/by-hand?enabled=1", nil); code != http.StatusOK {
+		t.Fatalf("by hand on: %d %s", code, body)
+	}
+	key, why := d.keyForAsk(askGM)
+	if key == "" || why != "" {
+		t.Fatalf("the login's token: %q", why)
+	}
+	if code := asTheGM(t, d, key); code != http.StatusOK {
+		t.Fatalf("the login's token before the switch: %d", code)
+	}
+	if code, _, body := fromPage(t, d, http.MethodPost, "/setup/gm/by-hand?enabled=0", nil); code != http.StatusOK {
+		t.Fatalf("by hand off: %d %s", code, body)
+	}
+	if code := asTheGM(t, d, key); code == http.StatusOK {
+		t.Errorf("the login's token still works with the setting off: %d", code)
+	}
+	d.gmKept.flush(time.Minute)
+	withHiredGM(t, "working")
+	stopDecksOf(t)
+	d = startDeck(t)
+	if code := asTheGM(t, d, key); code == http.StatusOK {
+		t.Errorf("after a restart with a GM row open, the login's token works again: %d", code)
+	}
+}
+
+// The same, when a hired GM's token came first: the owner's Allow for a login makes the token a login's, so the switch
+// ends it, whatever the hire's token was.
+func TestALoginAllowedOverAHiredGMsTokenEndsAtTheSwitch(t *testing.T) {
+	isolate(t)
+	withMac(t)
+	d := startDeck(t)
+	d.summaryProviders.set(map[summaryProvider]providerState{})
+	managerOn(d)
+	if code, _, body := fromPage(t, d, http.MethodPost, "/setup/gm/by-hand?enabled=1", nil); code != http.StatusOK {
+		t.Fatalf("by hand on: %d %s", code, body)
+	}
+	if d.newGMToken() == "" { // the hire's own token, as each hire makes it
+		t.Fatal("no hire token")
+	}
+	key, why := d.keyForAsk(askGM)
+	if key == "" || why != "" {
+		t.Fatalf("the login's token: %q", why)
+	}
+	if code, _, body := fromPage(t, d, http.MethodPost, "/setup/gm/by-hand?enabled=0", nil); code != http.StatusOK {
+		t.Fatalf("by hand off: %d %s", code, body)
+	}
+	if worksAsGM(d, key) {
+		t.Error("a login allowed over a hired GM's token still works with the setting off")
+	}
+}
+
+// "By hand" switched off once a login's token is made, before it is given (letIn stands in for the moment, the one
+// hook there): the login is told the setting is off, with where to turn it on, and the manager stays off.
+func TestASwitchOffWhileALoginsTokenIsMadeSaysSoAndTurnsNothingOn(t *testing.T) {
+	isolate(t)
+	withMac(t)
+	d := startDeck(t)
+	d.summaryProviders.set(map[summaryProvider]providerState{})
+	if code, _, body := fromPage(t, d, http.MethodPost, "/setup/gm/by-hand?enabled=1", nil); code != http.StatusOK {
+		t.Fatalf("by hand on: %d %s", code, body)
+	}
+	d.mu.Lock()
+	d.config.ManagerEnabled = false
+	d.mu.Unlock()
+	refused := "not switched"
+	key, why := d.gmKeyHeld(func() bool { refused = d.setGMByHandHeld(false); return true }, true)
+	if refused != "" {
+		t.Fatalf("by hand off: %s", refused)
+	}
+	d.mu.Lock()
+	on := d.config.ManagerEnabled
+	d.mu.Unlock()
+	if want := gmLoginOff(d.macHost() != nil, d.ownSettingsWindow()); key != "" || why != want || on {
+		t.Errorf("a key given %v, why %q (want %q), the manager turned on %v", key != "", why, want, on)
+	}
+}
+
+// On a Mac, a login's token whose verifier is still kept with the setting off (switched off while the store couldn't
+// be written) ends at the next start, even with a GM row open: its root, kept beside it, says it was a login's.
+func TestOnAMacALoginsTokenKeptPastTheSwitchEndsAtTheNextStart(t *testing.T) {
+	if !gmHandOverHere {
+		t.Skip("a root is kept beside the verifier on a Mac alone")
+	}
+	isolate(t)
+	withMac(t)
+	d := startDeck(t)
+	d.summaryProviders.set(map[summaryProvider]providerState{})
+	managerOn(d)
+	if code, _, body := fromPage(t, d, http.MethodPost, "/setup/gm/by-hand?enabled=1", nil); code != http.StatusOK {
+		t.Fatalf("by hand on: %d %s", code, body)
+	}
+	key, why := d.keyForAsk(askGM)
+	if key == "" || why != "" {
+		t.Fatalf("the login's token: %q", why)
+	}
+	d.mu.Lock()
+	rooted := d.rootGM(100, 1_000, gmRootByHand, newGMStartID(), d.gmCheck())
+	// The switch as the config saw it, with nothing else following: the store still holds the token's verifier.
+	d.config.GMByHand = false
+	d.config.save()
+	d.mu.Unlock()
+	if !rooted {
+		t.Fatal("the login didn't become the root")
+	}
+	d.gmKept.flush(time.Minute)
+	withHiredGM(t, "working")
+	stopDecksOf(t)
+	d = startDeck(t)
+	if code := asTheGM(t, d, key); code == http.StatusOK {
+		t.Errorf("after a restart with the setting off, a login's kept token works: %d", code)
+	}
+}
+
+// The adopt (Make this my hired General Manager) switches "by hand" off once its hire has made the hired GM's token:
+// that token goes on working, as it is no login's.
+func TestTheAdoptsSwitchKeepsTheHiredGMsToken(t *testing.T) {
+	isolate(t)
+	withMac(t)
+	d := startDeck(t)
+	d.summaryProviders.set(map[summaryProvider]providerState{})
+	if code, _, body := fromPage(t, d, http.MethodPost, "/setup/gm/by-hand?enabled=1", nil); code != http.StatusOK {
+		t.Fatalf("by hand on: %d %s", code, body)
+	}
+	token := d.newGMToken()
+	if token == "" {
+		t.Fatal("no hire token")
+	}
+	if refused := d.setGMByHand(false); refused != "" {
+		t.Fatal(refused)
+	}
+	if !worksAsGM(d, token) {
+		t.Error("the adopt's switch ended the hired GM's token")
+	}
+}
+
 // A new GM token (the page's alone, with the manager on): the old one stops working at once, the answer never carries
 // it, no file holds it, and the GM started by hand is forgotten. One taken away (its GM fired) is replaced, so a GM
 // can always be started by hand while the setting is on.

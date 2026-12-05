@@ -58,6 +58,8 @@ func cliWalkCommand(args []string) int {
 		return RunLauncher(args[1:])
 	case "hook":
 		return RunHook(args[1:])
+	case "api-key-helper":
+		return RunAPIKeyHelper(args[1:])
 	case "desk-start":
 		return RunDeskStart(args[1:])
 	case "tmux":
@@ -160,6 +162,7 @@ func walkArgs(port int) map[string][]string {
 		"serve":           {"serve"},
 		"run":             {"run", "--hire", strings.Repeat("AB", 16), "--hire-id", "walk-1", "--role", "tester"},
 		"hook":            {"hook", "--port", strconv.Itoa(port), "claude"},
+		"api-key-helper":  {"api-key-helper"},
 		"desk-start":      {"desk-start"},
 		"tmux":            {"tmux", "ls"},
 		"attach":          {"attach"},

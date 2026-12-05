@@ -207,12 +207,15 @@ func setContacts(path string, body []byte, shown map[string]string) ([]Contact, 
 // with d.mu held.
 func (d *Deck) newGMToken() string {
 	token := randomKey()
-	if d.gmKept.writeNow(gmVerifierForm(hashKey(token))) != nil {
+	if d.gmKept.writeNow(gmKeptForm(hashKey(token), gmRoot{})) != nil {
 		return ""
 	}
 	d.mu.Lock()
 	d.gmToken = token
 	d.gmTokenChanged()
+	d.gmTokenHired = true
+	// A General Manager hired (from Setup, adopted, brought back): the one Smolcorp remembered goes (gmremember.go).
+	d.dropRemembered()
 	d.mu.Unlock()
 	return token
 }

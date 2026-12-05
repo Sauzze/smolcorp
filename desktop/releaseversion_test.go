@@ -13,8 +13,8 @@ import (
 // The release this tree is, and its Mac app's build number. A release's bump changes both, with every string
 // TestReleaseVersionStringsNameThisRelease reads, and moves the release before it into releaseBuildsGivenOut.
 const (
-	thisRelease      = "1.26.5"
-	thisReleaseBuild = 50
+	thisRelease      = "1.26.6"
+	thisReleaseBuild = 53
 )
 
 // releaseBuildsGivenOut: Mac builds that went out already, each with the version it says. Smolcorp has no update check
@@ -25,11 +25,14 @@ const (
 //
 // A private build of a release (the signed public tree with a layer of its own laid on again) adds the public build to
 // this list and sets thisReleaseBuild to its own number, beside Info.plist's, in its own layer: this row then holds it
-// above both. In the public tree, thisReleaseBuild is the public build.
+// above both. In the public tree, thisReleaseBuild is the public build. 51 and 52 are kept for private builds of 1.26.5
+// only, so they fit only over 1.26.5's tree (50); a private build of a later release takes a number above that
+// release's.
 var releaseBuildsGivenOut = []struct {
 	version string
 	build   int
-}{{"1.26.0", 41}, {"1.26.1", 43}, {"1.26.1", 44}, {"1.26.2", 45}, {"1.26.2", 47}, {"1.26.3", 48}, {"1.26.4", 49}}
+}{{"1.26.0", 41}, {"1.26.1", 43}, {"1.26.1", 44}, {"1.26.2", 45}, {"1.26.2", 47}, {"1.26.3", 48}, {"1.26.4", 49},
+	{"1.26.5", 50}}
 
 // FXVERSION1262: every string that states the release's version says thisRelease in the tree that gets signed, so what
 // is signed is what ships, with nothing changed at publish time: the Mac app's short version and build number

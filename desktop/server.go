@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	agentdeck "github.com/Sauzze/smolcorp"
@@ -104,10 +105,11 @@ func Serve(deck *Deck) error {
 	if hasTmuxHires {
 		findTmux()
 	}
-	listener, err := listenerFor(scope, Port)
+	listener, err := listenServing(scope, Port)
 	if err != nil {
 		return err
 	}
+	defer serving.Store(false)
 	server := newServer(deck)
 	// serve.sock, where `tailscale serve` hands the deck on (SN1, peerowner.go): on a Mac and on Linux, and on Windows the
 	// serve port (OLD-SERVE2). Without it the deck still serves; only HTTPS through `tailscale serve` is off.
@@ -120,6 +122,22 @@ func Serve(deck *Deck) error {
 		}()
 	}
 	return server.Serve(&cappedListener{Listener: listener, byAddress: map[string]int{}})
+}
+
+// serving is whether this core holds its port: set by listenServing once it listens there, never when that failed.
+// Until then no key's ask on the desk-start socket is answered, whatever its kind (deskstart.go's handOver): a core
+// whose start fails because another program holds the port, which the Mac app starts again every 2 s, would otherwise
+// hand the GM a token to send to that program (RTGMHANDR2 B3).
+var serving atomic.Bool
+
+// listenServing is Serve's listener: what the scope asks for on port, and, once that holds it, serving set.
+func listenServing(scope string, port int) (net.Listener, error) {
+	listener, err := listenerFor(scope, port)
+	if err != nil {
+		return nil, err
+	}
+	serving.Store(true)
+	return listener, nil
 }
 
 // newServer is the deck's HTTP server. Each connection is recorded as it's accepted (recordConn), so a request
@@ -2298,6 +2316,9 @@ func (rt *router) setup(w http.ResponseWriter, r *request) {
 	// The owner's answer to a terminal's ask for a key (terminalask.go).
 	case r.Method == http.MethodPost && path == "/setup/terminal/answer":
 		rt.answerTerminalAsk(w, r)
+	// Forget the General Manager Smolcorp remembers (gmremember.go; goOnlyRoutes: the page alone, its own window's).
+	case r.Method == http.MethodPost && path == "/setup/gm/remembered/forget":
+		rt.forgetRoute(w, r)
 
 	// "I've seen it" for the warning that a link was used first (setuplink.go): Smolcorp's own Settings window alone,
 	// never a page a link opened, which may be the very program that used it. Off a Mac the tray clears it.
@@ -2904,15 +2925,22 @@ func (rt *router) setupStateFor(who caller) map[string]any {
 	// A terminal's ask for a key, for the page alone: its folder and code, never its ticket (terminalask.go).
 	if asks := d.asks.waiting(); asks != nil && who == callerPage {
 		// A General Manager's login, while a hired one's row is open: its Allow stops that one (a new token), named on
-		// the ask (DSGMRESUME §4, RT126GMRESUMED N9).
-		if hired := gmOf(registry.hires); hired.ID != "" {
-			for _, ask := range asks {
-				if ask["kind"] == askGM {
-					ask["stops"] = calledHire(hired)
-				}
+		// the ask (DSGMRESUME §4, RT126GMRESUMED N9). Remember isn't offered where nothing can keep it, nor while a GM
+		// is hired, as Allow would refuse it then (gmremember.go, RTRMBCORER1 O8).
+		hired, cantKeep := gmOf(registry.hires), d.remember.cantKeep() != ""
+		for _, ask := range asks {
+			if ask["kind"] == askGM && hired.ID != "" {
+				ask["stops"] = calledHire(hired)
+			}
+			if ask["kind"] == askGM && (cantKeep || hired.ID != "") {
+				ask["rememberable"] = false
 			}
 		}
 		state["terminalAsks"] = asks
+	}
+	// The General Manager Smolcorp remembers (gmremember.go): the page's alone, where Smolcorp has its own window.
+	if remembered := d.remember.shown(); remembered != nil && who == callerPage && d.ownSettingsWindowHeld() {
+		state["manager"].(map[string]any)["remembered"] = remembered
 	}
 	// Where Smolcorp has no Settings window of its own (Linux, a Windows without WebView2), no terminal is given a
 	// key: Setup says why, in the owner's words (terminalask.go).

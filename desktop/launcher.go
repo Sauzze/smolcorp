@@ -394,11 +394,9 @@ func launch(run *launcherRun) int {
 		fmt.Fprintf(os.Stderr, "smolcorp: %v No desk was started.\n", err)
 		return 126
 	}
-	if run.role != "" && program != args[0] && len(programArgs) > 0 && programArgs[0] == "/c" {
-		if programArgs, err = forCmd(programArgs); err != nil {
-			fmt.Fprintf(os.Stderr, "smolcorp: %v\n", err)
-			return 2
-		}
+	if programArgs, err = run.forItsCmd(args[0], program, programArgs, startEnv); err != nil {
+		fmt.Fprintf(os.Stderr, "smolcorp: %v\n", err)
+		return 2
 	}
 	// cmd.exe takes a line of at most 8191 characters, and a desk's settings, escaped twice for npm's script, can be
 	// longer: refused here rather than cut by cmd.exe.
@@ -701,7 +699,15 @@ func (run *launcherRun) roleStartArguments(folder, message, model string, told .
 	if run.hire != "" {
 		how = map[bool]roleStart{true: hiredAtPinnedDesk, false: hiredIntoGeneralFolder}[run.pinned]
 	}
-	return roleArgumentsIn(run.role, folder, how, pickedStart{project: run.project, branch: run.branch}, message, model, told...)
+	// An engine's hire on its role's own instructions is handed no message (runLauncherHire hands one only with a
+	// brief), yet it holds a send key: it hears the board line after its role's own first message, as the engine's
+	// hire does (FXHIREBOARDLINER1, B1). A message handed is said as it came, the line in it already. A plain --hire
+	// launch has no key, and the GM keeps the board, so neither is told.
+	after := ""
+	if run.hireID != "" {
+		after = deskStartWords(hireBoardWords(Role{ID: run.role}))
+	}
+	return roleArgumentsAfter(run.role, folder, how, pickedStart{project: run.project, branch: run.branch}, message, model, after, told...)
 }
 
 // roleArguments are the agent and its arguments for the role with the id
@@ -721,6 +727,11 @@ func roleArgumentsOn(id, folder string, how roleStart, message, model string, to
 // roleArgumentsIn is roleArgumentsOn for a hire whose project the office picked, when picked names one: the role's
 // own first message tells it so (Role.firstMessageIn).
 func roleArgumentsIn(id, folder string, how roleStart, picked pickedStart, message, model string, told ...string) ([]string, error) {
+	return roleArgumentsAfter(id, folder, how, picked, message, model, "", told...)
+}
+
+// roleArgumentsAfter is roleArgumentsIn with after added to the role's own first message: never to a message handed.
+func roleArgumentsAfter(id, folder string, how roleStart, picked pickedStart, message, model, after string, told ...string) ([]string, error) {
 	roles := loadConfig().Roles
 	for _, role := range roles {
 		if role.ID == id {
@@ -733,7 +744,7 @@ func roleArgumentsIn(id, folder string, how roleStart, picked pickedStart, messa
 				return nil, errors.New(acpNotHiredYet)
 			}
 			if message == "" {
-				message = role.firstMessageIn(folder, how, picked)
+				message = role.firstMessageIn(folder, how, picked) + after
 			}
 			for _, line := range told {
 				message += " " + line
@@ -751,15 +762,60 @@ func roleArgumentsIn(id, folder string, how roleStart, picked pickedStart, messa
 	return nil, fmt.Errorf("there's no role %q. Yours are: %s", id, strings.Join(names, ", "))
 }
 
+// forItsCmd is programArgs readied for cmd.exe (forCmd) when run's role starts through it, as resolveProgram has
+// cmd.exe start an agent npm installed as a .cmd script (/c), and programArgs as they were otherwise. Only when its
+// first message is the role's own (no engine hire's message in startEnv) may the started role's shipped words in it
+// hold what cmd.exe acts on (shippedRoleWords). An engine hire's message is checked as any other text, even where it
+// quotes those words (FXCMDROLEWORDSR1).
+func (run *launcherRun) forItsCmd(agent, program string, programArgs []string, startEnv *hireStartEnv) ([]string, error) {
+	if run.role == "" || program == agent || len(programArgs) == 0 || programArgs[0] != "/c" {
+		return programArgs, nil
+	}
+	var own []string
+	if startEnv == nil || startEnv.Message == "" {
+		own = shippedRoleWords(run.role)
+	}
+	return forCmd(programArgs, own...)
+}
+
+// shippedRoleWords are the questions and instructions of the shipped role with the id given, as the app ships them,
+// never as setup has them now: none for a role of your own. Builder's questions quote "done", and Issue sorter's "now,
+// later, never" (FXCMDROLEWORDS).
+func shippedRoleWords(id string) []string {
+	for _, role := range shippedRoles {
+		if role.ID == id {
+			return append(slices.Clone(role.Questions), role.Instructions)
+		}
+	}
+	return nil
+}
+
 // forCmd readies a role's arguments for an agent npm installed as a .cmd
 // script, which only cmd.exe can start. cmd.exe reads the command line again,
-// so the message's lines become spaces, and characters it would act on, such
-// as & or %, are refused rather than passed to it.
-func forCmd(args []string) ([]string, error) {
+// so the message's lines become spaces: it ends a command at a line break,
+// quoted or not. Characters it would act on, such as & or %, are refused
+// rather than passed to it, except inside copies of own's words, wherever
+// they stand in an argument: each of own in turn is taken out of a copy of the
+// argument (so a copy that taking out an earlier one makes counts too), only
+// what's left is checked, and the argument is passed on whole. The match is on
+// the text alone, not on who wrote it: own is what the caller vouches for, and
+// forItsCmd's is the started role's shipped words, only when the message is
+// the role's own. So own must hold nothing cmdLine can't carry: cmdLine
+// escapes it for cmd.exe, twice for a .cmd script, and
+// launcher_cmd_windows_test.go checks the shipped roles' words come through a
+// real cmd.exe as they were. Anything else in an argument, around those copies
+// or in place of them, is still refused.
+func forCmd(args []string, own ...string) ([]string, error) {
 	ready := make([]string, len(args))
 	for i, arg := range args {
 		arg = strings.Join(strings.FieldsFunc(arg, func(c rune) bool { return c == '\n' || c == '\r' }), " ")
-		if strings.ContainsAny(arg, `"%&|<>^`) {
+		rest := arg
+		for _, words := range own {
+			if words != "" {
+				rest = strings.ReplaceAll(rest, words, " ")
+			}
+		}
+		if strings.ContainsAny(rest, `"%&|<>^`) {
 			return nil, fmt.Errorf("this agent starts through cmd.exe, which would act on the role's \" %% & | < > or ^: take those out of its instructions on the setup page")
 		}
 		ready[i] = arg
@@ -1057,6 +1113,7 @@ type launcherTab struct {
 	conn             sync.Mutex
 	connFrom, connTo string
 	pid              int
+	started          int64 // when that process started (Unix nanoseconds), read as it was found: 0 if unread
 }
 
 func (t *launcherTab) send(command launcherCommand) error {

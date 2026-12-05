@@ -71,6 +71,11 @@ type Hire struct {
 	// before this version, while the sandbox was off, or anywhere else has it false, and keeps that tag until it starts
 	// again (inSandbox, sandboxswitch.go). Written only when true.
 	Sandboxed bool `json:"sandboxed,omitempty"`
+	// StartDatabase is what its last start in its sandbox did with the local databases, written with Sandboxed
+	// (startDatabaseOf): startDatabaseOpen when that start opened them to it (AQ21's opt-in on), startDatabaseShut when
+	// it didn't. "" for a row no such start wrote, one from before 1.26.6 among them: the database rule then goes by when
+	// its process started (gmremember.go's databaseRowOpen).
+	StartDatabase string `json:"startDatabase,omitempty"`
 	// ViaLauncher: the hire engine made it in a window run by the launcher, which is known by this hire's id.
 	ViaLauncher bool    `json:"viaLauncher,omitempty"`
 	Account     string  `json:"account"`
@@ -152,7 +157,10 @@ type registryFile struct {
 	contacts []Contact
 	keys     map[string]string
 	hookKeys map[string]string
-	rest     map[string]json.RawMessage
+	// roots are the desks' roots on a Mac, and handedOver whether their keys were made new for it (deskroots.go).
+	roots      map[string]deskRoot
+	handedOver bool
+	rest       map[string]json.RawMessage
 }
 
 // readRegistry is the registry the core holds (§3.2, RT126SK1 B4): the file is read once, the first time it's
@@ -210,12 +218,16 @@ func parseRegistry(data []byte) (registryFile, bool) {
 	var hires []Hire
 	var contacts []Contact
 	var keys, hookKeys map[string]string
+	var roots map[string]deskRoot
+	var handedOver bool
 	// Contacts and keys that can't be read make the file unreadable, as on the Mac (FrontDesk.swift load).
 	if json.Unmarshal(data, &raw) != nil || json.Unmarshal(raw["version"], &version) != nil || version > registryVersion ||
 		(raw["hires"] != nil && json.Unmarshal(raw["hires"], &hires) != nil) ||
 		(raw["contacts"] != nil && json.Unmarshal(raw["contacts"], &contacts) != nil) ||
 		(raw["keys"] != nil && json.Unmarshal(raw["keys"], &keys) != nil) ||
-		(raw["hookKeys"] != nil && json.Unmarshal(raw["hookKeys"], &hookKeys) != nil) {
+		(raw["hookKeys"] != nil && json.Unmarshal(raw["hookKeys"], &hookKeys) != nil) ||
+		(raw["roots"] != nil && json.Unmarshal(raw["roots"], &roots) != nil) ||
+		(raw["handedOver"] != nil && json.Unmarshal(raw["handedOver"], &handedOver) != nil) {
 		return registryFile{}, false
 	}
 	for i, h := range hires {
@@ -229,8 +241,10 @@ func parseRegistry(data []byte) (registryFile, bool) {
 	delete(raw, "contacts")
 	delete(raw, "keys")
 	delete(raw, "hookKeys")
+	delete(raw, "roots")
+	delete(raw, "handedOver")
 	delete(raw, sealedPartField)
-	return registryFile{hires: hires, contacts: contacts, keys: keys, hookKeys: hookKeys, rest: raw}, true
+	return registryFile{hires: hires, contacts: contacts, keys: keys, hookKeys: hookKeys, roots: roots, handedOver: handedOver, rest: raw}, true
 }
 
 // projectFolder is a hire's folder as the contract's registry.json has it: the project it was hired into.
@@ -287,8 +301,14 @@ func (f registryFile) saveAsking(path string) ([]string, error) {
 	return asked, f.write(path)
 }
 
-// write writes f as the registry at path, and holds it.
+// write writes f as the registry at path, and holds it. A desk no longer open keeps no root, nor any key in memory;
+// on a Mac the registry is marked as one whose desks' keys are handed over (deskroots.go: deskCutOver runs only on a
+// registry an older version wrote).
 func (f registryFile) write(path string) error {
+	var dropped []string
+	f.roots, dropped = openRoots(f)
+	forgetDeskKeys(dropped...)
+	f.handedOver = f.handedOver || gmHandOverHere
 	if filepath.Base(path) != registryName {
 		fields, err := f.fields()
 		if err != nil {
@@ -335,6 +355,12 @@ func (f registryFile) fields() (map[string]json.RawMessage, error) {
 	}
 	if len(f.hookKeys) > 0 {
 		out["hookKeys"] = f.hookKeys
+	}
+	if len(f.roots) > 0 {
+		out["roots"] = f.roots
+	}
+	if f.handedOver {
+		out["handedOver"] = true
 	}
 	data, err := json.Marshal(out)
 	if err != nil {

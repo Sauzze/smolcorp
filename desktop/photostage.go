@@ -44,6 +44,7 @@ const (
 	photoOffAMac      = "Images need this desk's sandbox, which isn't on this computer yet."
 	photoNotSandboxed = "Images go only to desks in their sandbox, and this one isn't."
 	photoNotOurs      = "Images go to desks Smolcorp started, and to Claude Code sessions you start with `smolcorp run claude`."
+	photoByHand       = "Smolcorp didn't start this session, so it can't hand it images: start it with `smolcorp run claude` next time."
 	photoStagedMost   = "At most 8 images can wait for a desk at once: send or take one out first."
 	photoNotStaged    = "That image isn't waiting to be sent any more: add it again."
 	photoTooMany      = "At most 4 images go with one message."
@@ -172,8 +173,14 @@ func (d *Deck) imageTargetOf(id string, agent Agent) (imageTarget, int, string) 
 		return imageTarget{}, http.StatusConflict, photoNoRunTemp
 	case byHand:
 		return imageTarget{}, http.StatusConflict, photoGMByHand
+	case kind == "launcher":
+		// A launcher's session whose launcher isn't connected (yet): a `smolcorp run` session between a restart of
+		// Smolcorp and its launcher's reconnect, say. Smolcorp may have started it, so it isn't told it didn't
+		// (RT1266R5 O1); its launcher, connected again, gives it its class.
+		return imageTarget{}, http.StatusConflict, photoNotOurs
 	}
-	return imageTarget{}, http.StatusConflict, photoNotOurs
+	// No launcher, no hire's socket: a session started by hand.
+	return imageTarget{}, http.StatusConflict, photoByHand
 }
 
 // stagePhoto is POST /photo and POST /talk/photo: the picture in r's body staged for session id's desk, typing

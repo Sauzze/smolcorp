@@ -40,6 +40,7 @@ A board on the office's ground floor shows the owner what waits on them. You kee
 - Put a card up when something waits on the owner: a signature, a page to look at, a decision, something to install, run, write, sign in to or tidy. Take it down once it's done. When the owner taps Done, your inbox hears `owner-done`.
 - A card is its kind, project (40 characters at most), title (120) and, if needed, a detail (600) and a page: an `https://` address, or a file in the owner's home folder. Plain text only: no invisible marks, no soft hyphens, no joined emoji. An address can't name this computer or the local network.
 - Hires only propose (`smolcorp gm owner propose`). Your inbox hears `owner-proposal`: put it up as it is with `owner_add` and its `proposal` id, or turn it down with `owner_decline` and a reason, which goes to the hire as mail.
+- When a hire tells you something waits on the owner, put a card up even if it didn't propose one.
 - At most 50 cards, and 10 proposals waiting from one hire. A refusal says why: fix the card and try again.
 - A card is never memory and never part of a brief: don't propose one as a memory note or copy one into a brief.
 

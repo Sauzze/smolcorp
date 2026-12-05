@@ -697,26 +697,26 @@ func TestRunningDesksAreTaggedWhenTheirStartAllowedMoreThanNow(t *testing.T) {
 	s := &pgStandIn{answer: func(string, string, bool) []byte { return map[bool][]byte{true: pgAuth(0), false: pgAuth(5)}[trust] }}
 	onlyPlaces(t, dbPlace{"Postgres", "tcp", fmt.Sprintf("127.0.0.1:%d", checkStandIn(t, s.serve))})
 	deskStartChecks("before", true)
-	if tags := restartToApply(true); len(tags) != 0 {
+	if tags := restartToApply(true, nil, 0); len(tags) != 0 {
 		t.Fatalf("nothing changed: %v", tags)
 	}
 	remoteLoginPort = checkStandIn(t, func(net.Conn) {})
 	deskStartChecks("after", true)
-	tags := restartToApply(true)
+	tags := restartToApply(true, nil, 0)
 	if !strings.Contains(tags["before"], "SSH keys") || len(tags) != 1 {
 		t.Errorf("Remote Login on since: %v", tags)
 	}
-	if tags := restartToApply(false); !strings.Contains(tags["after"], "local databases") {
+	if tags := restartToApply(false, nil, 0); !strings.Contains(tags["after"], "local databases") {
 		t.Errorf("the opt-in off since: %v", tags)
 	}
 	trust = true
 	deskStartChecks("third", true)
-	if tags := restartToApply(true); !strings.Contains(tags["after"], "local databases") || tags["third"] != "" {
+	if tags := restartToApply(true, nil, 0); !strings.Contains(tags["after"], "local databases") || tags["third"] != "" {
 		t.Errorf("a database letting in since: %v", tags)
 	}
 	deskChecksForgotten("before")
 	deskChecksForgotten("after")
-	if tags := restartToApply(false); len(tags) != 0 {
+	if tags := restartToApply(false, nil, 0); len(tags) != 0 {
 		t.Errorf("stopped desks tagged: %v", tags)
 	}
 }
@@ -1050,7 +1050,7 @@ func TestAnAddressThisComputerCantReachItselfOnDecidesNothing(t *testing.T) {
 	own("127.0.0.1", lanStandIn, tailscaleV6StandIn)
 	freshChecks(t)
 	deskStartChecks("running", false)
-	if tags := restartToApply(false); len(tags) != 0 {
+	if tags := restartToApply(false, nil, 0); len(tags) != 0 {
 		t.Errorf("Remote Login off, Tailscale's IPv6 address silent: %v", tags)
 	}
 }

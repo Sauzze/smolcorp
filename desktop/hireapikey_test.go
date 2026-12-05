@@ -6,8 +6,9 @@ import (
 	"testing"
 )
 
-// A stand-in key: short, and never one of Anthropic's.
-const fakeHireKey = "fk-m4c-key-0123456789XYZ"
+// A stand-in key, never one of Anthropic's: no shorter than a key `smolcorp` takes (gm.KeyShortest), as a desk is
+// handed none shorter (deskAPIKey).
+const fakeHireKey = "fk-m4c-key-0123456789XYZ-0123456789"
 
 // On Linux and Windows, the API-key account is offered only with a key in the
 // secret store (never ANTHROPIC_API_KEY alone) that the script can read, and
@@ -110,7 +111,12 @@ func TestAnAPIKeyHiresStartSetsTheKeyTheMacAppGave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(script, "export ANTHROPIC_API_KEY='"+fakeHireKey+"'\n") || strings.Count(script, fakeHireKey) != 1 {
+	// On a Mac the key is only checked: the desk's Claude Code asks for it (deskroots.go), and its start unsets
+	// Anthropic's key variables.
+	if gmHandOverHere && (strings.Contains(script, fakeHireKey) || !strings.Contains(script, "unset ANTHROPIC_API_KEY\nunset ANTHROPIC_AUTH_TOKEN\n")) {
+		t.Errorf("on a Mac the key is in the start, or Anthropic's variables aren't unset:\n%s", script)
+	}
+	if !gmHandOverHere && (!strings.Contains(script, "export ANTHROPIC_API_KEY='"+fakeHireKey+"'\n") || strings.Count(script, fakeHireKey) != 1) {
 		t.Errorf("the key isn't set once:\n%s", script)
 	}
 	if strings.Contains(script, "secret store") {
@@ -127,7 +133,7 @@ func TestAnAPIKeyHiresStartSetsTheKeyTheMacAppGave(t *testing.T) {
 		}
 	}
 	start.KeyText = ""
-	if plan, _ := start.plan(); !plan.APIKey || strings.Contains(planText(plan), "export ANTHROPIC_API_KEY='") {
-		t.Errorf("off the Mac app the start reads the secret store: %+v", plan)
+	if plan, _ := start.plan(); plan.APIKey == gmHandOverHere || strings.Contains(planText(plan), "export ANTHROPIC_API_KEY='") {
+		t.Errorf("off the Mac app the start reads the secret store (on a Mac, never): %+v", plan)
 	}
 }

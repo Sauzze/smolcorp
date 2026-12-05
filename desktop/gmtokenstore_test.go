@@ -22,8 +22,9 @@ const (
 	fakeOtherToken = "fake-gm-token-other-00000000000000000000000"
 )
 
-// keptAs is how a token's verifier is kept between runs (gmVerifierForm): never the token itself (SK1).
-func keptAs(token string) string { return gmVerifierForm(hashKey(token)) }
+// keptAs is how a token's verifier is kept between runs (gmKeptForm, with no GM root beside it): never the token
+// itself (SK1).
+func keptAs(token string) string { return gmKeptForm(hashKey(token), gmRoot{}) }
 
 // gmTokenNow is the GM's token the deck made in this run, "" for none.
 func gmTokenNow(d *Deck) string {

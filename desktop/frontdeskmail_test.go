@@ -37,6 +37,10 @@ func TestARegistryTheMacWroteKeepsItsKeysAndContactsThroughAnEdit(t *testing.T) 
 	json.Unmarshal(original, &before)
 	json.Unmarshal(now, &after)
 	before["hires"].([]any)[0].(map[string]any)["notes"] = "same"
+	// On a Mac a write marks the registry as this version's, whose desks' keys are handed over (deskroots.go).
+	if gmHandOverHere {
+		before["handedOver"] = true
+	}
 	if !reflect.DeepEqual(before, after) {
 		t.Fatalf("the edit changed more than the notes:\n%s", now)
 	}

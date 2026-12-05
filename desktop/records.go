@@ -469,13 +469,15 @@ func partCounts(name string, data []byte) bool {
 	case recordsOff:
 		return true
 	case recordsOK:
-		if recordsFirst() {
-			return true
-		}
-		seal, sealed := sealOfFile(name, data)
-		return sealed && seal.fits(recordKey())
+		return recordsFirst() || partSealFits(name, data)
 	}
 	return false
+}
+
+// partSealFits is whether the record called name, as data holds it, carries a seal that fits the record key now.
+func partSealFits(name string, data []byte) bool {
+	seal, sealed := sealOfFile(name, data)
+	return sealed && seal.fits(recordKey())
 }
 
 // sayRecords says, once each, what a record that didn't count was.
@@ -914,6 +916,8 @@ func (d *Deck) settleRecords() {
 	settleClaudeHeld()
 	// The GM's verifier, in the Keychain item, sealed too (gmtokenstore.go).
 	keepWriter(gmVerifierRecord, func([]byte, string) error { return d.gmKept.reseal() })
+	// The General Manager remembered, in the Mac app's Keychain item, sealed too (gmremembermacstore.go).
+	keepWriter(rememberSealName, func([]byte, string) error { return d.remember.reseal() })
 	records.mu.Lock()
 	owed := records.owed
 	records.settled, records.owed = true, false
@@ -946,6 +950,9 @@ func (d *Deck) resetRecords() error {
 	d.hangUpPeers("")
 	d.gmToken = ""
 	d.gmTokenChanged()
+	// The General Manager remembered goes with the keys, sealed under the key gone; a forget held back while the key
+	// couldn't be read is taken out now that it can be (rememberBook.flush).
+	d.dropRemembered()
 	d.config.save()
 	// The GM's memory as the core holds it (memory.go): every note after a check that passed, none after one that failed.
 	_ = d.memory.save()

@@ -751,6 +751,7 @@ func t3HandBack(h Hire, ways t3Handing) (string, error) {
 				// A new server, started by the tmux this system picks now (a sandboxed desk's, the bundled one, with its
 				// server's pid as the core checked it: SA-M6): its row says so.
 				r.TmuxSocket, r.TmuxProgram, r.TmuxServer, r.Sandboxed = resumed.Socket, resumed.Program, resumed.Server, resumed.Sandboxed
+				r.StartDatabase = resumed.Database
 				// Its new pane's process, the one this start made: what a respawn is told from (SA-M7).
 				r.TmuxPane, r.TmuxPaneStarted, r.TmuxPaneID, r.Unguarded = resumed.Pane, resumed.PaneStarted, resumed.PaneID, ""
 			}
@@ -808,8 +809,10 @@ type t3Resumed struct {
 	Pane        int
 	PaneStarted int64
 	PaneID      string
-	// Sandboxed: resumed in its sandbox, as the engine's start would tag it (SA-X13).
+	// Sandboxed: resumed in its sandbox, as the engine's start would tag it (SA-X13); Database: whether that start
+	// opened the local databases to it, for its row's StartDatabase (startDatabaseOf).
 	Sandboxed bool
+	Database  string
 }
 
 // t3ResumedUnsaved is what Hand back says when the hire was resumed but the registry still has it as handed over.

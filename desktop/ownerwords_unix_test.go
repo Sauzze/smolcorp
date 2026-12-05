@@ -5,7 +5,6 @@ package desktop
 import (
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -65,7 +64,7 @@ func TestTheGMsStartMessageIsNeverTheOwners(t *testing.T) {
 		}
 		// The GM's desk reports with its own hook key, which its ticket holds (hookkeys.go).
 		plan, _ := issuedPlan(gm.ID)
-		key := plan.Changes[slices.IndexFunc(plan.Changes, func(c envChange) bool { return c.Name == hookKeyEnvironment })].Value
+		key := handedKey(t, plan, hookKeyEnvironment)
 		tab := "tmux:%1@" + gm.TmuxSocket
 		promptInAs(t, d, key, "gm1", tab, start)
 		promptInAs(t, d, key, "gm1", tab, "Keep every hire on Sonnet unless I say.")

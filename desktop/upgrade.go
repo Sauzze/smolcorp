@@ -169,12 +169,19 @@ func settleUpdateNote() {
 	}
 }
 
-// hiresFromBefore are the open hires the update found, as Setup names them: started before it (at, in
-// milliseconds), with no hook key of their own, which every desk 1.26 starts is given (hookkeys.go).
+// hireFromBefore is whether h is a hire the update found, still to be hired again: open, started before it (at, in
+// milliseconds), with no hook key of its own (hookKeys), which every desk 1.26 starts is given (hookkeys.go). Setup
+// names each one (hiresFromBefore), and the start's dead-desk sweep leaves each one as it is (deaddesk.go): the one
+// test for both, so a hire Setup asks to hire again is never one the start marked failed (FXDEADHIRESUPG).
+func hireFromBefore(h Hire, hookKeys map[string]string, at int64) bool {
+	return isOpen(h) && hookKeys[h.ID] == "" && int64(h.Started) < at
+}
+
+// hiresFromBefore are the open hires the update found, as Setup names them (hireFromBefore).
 func hiresFromBefore(file registryFile, at int64) []string {
 	var names []string
 	for _, h := range file.hires {
-		if !isOpen(h) || file.hookKeys[h.ID] != "" || int64(h.Started) >= at {
+		if !hireFromBefore(h, file.hookKeys, at) {
 			continue
 		}
 		switch {

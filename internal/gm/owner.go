@@ -139,8 +139,8 @@ func runOwner(args []string, env Env, stdout, stderr io.Writer) int {
 	}
 	var c *Client
 	if sub == "propose" {
-		if strings.TrimSpace(env.Getenv(hireKeyEnv)) == "" {
-			return finish(&Error{Code: exitApp, Msg: "owner propose is a hire's, with its $" + hireKeyEnv + ": the GM puts a card up with `smolcorp gm owner add`."}, stderr)
+		if !env.isHire() {
+			return finish(&Error{Code: exitApp, Msg: "owner propose is a hire's, with its send key: the GM puts a card up with `smolcorp gm owner add`."}, stderr)
 		}
 		c, err = NewSendClient(env)
 	} else {

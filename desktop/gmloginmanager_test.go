@@ -28,10 +28,12 @@ func switchesNow(d *Deck) (manager, hiring, savedManager, savedHiring bool) {
 	return manager, hiring, saved.ManagerEnabled, saved.HiringEnabled
 }
 
-// allowGMLogin asks as `smolcorp gm login` does, allows it in the window, and gives the window's answer and the key
-// the terminal got.
+// allowGMLogin asks as `smolcorp gm login` does, allows it in the window, and gives the window's answer and the token
+// the login's GM got: the terminal's key, or on a Mac, where the answer is the login's start id alone, the token the
+// core hands the GM's `smolcorp gm`, a descendant of the login (loginsToken).
 func allowGMLogin(t *testing.T, d *Deck) (int, string) {
 	t.Helper()
+	loginOnAMac(t, &gmRoot{pid: 100, started: 1_000})
 	code, asked := askFromTerminal(t, d, askGM, "/work/gm")
 	if code != http.StatusOK {
 		t.Fatalf("the GM's ask: %d %v", code, asked)
@@ -48,8 +50,7 @@ func allowGMLogin(t *testing.T, d *Deck) (int, string) {
 		return w.Code, ""
 	}
 	_, said := waitFromTerminal(t, d, asked["ticket"].(string))
-	key, _ := said["key"].(string)
-	return w.Code, key
+	return w.Code, loginsToken(t, d, said)
 }
 
 // The owner's Allow turns the manager on, in memory and in the saved (sealed) config, so the GM's first call works;
@@ -170,6 +171,10 @@ const tell = (id, text) => told.push([id, text]), load = () => { loads++; };
 		memoryPagePart(t, "setup.html", "  const MANAGER_OFF_LINE = ", "on Easy setup).';\n") +
 		memoryPagePart(t, "setup.html", "  function renderGmHiringOff(m) {", "\n  }\n") +
 		memoryPagePart(t, "setup.html", "  function renderGmToken(m) {", "\n  }\n") +
+		// Setup's row of the General Manager Smolcorp remembers, which renderGmToken draws (gmrememberui_test.go).
+		memoryPagePart(t, "setup.html", "  function day(ms) {", "\n  }\n") +
+		memoryPagePart(t, "setup.html", "  function ago(ms) {", "\n  }\n") +
+		memoryPagePart(t, "setup.html", "  function renderRemembered(r) {", "\n  }\n") +
 		memoryPagePart(t, "setup.html", "  function renderTerminalAsks() {", "\n  }\n")
 }
 

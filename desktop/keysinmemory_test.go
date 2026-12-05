@@ -602,7 +602,8 @@ func TestUnderTheMacAppOnlyItsWindowAnswersATerminal(t *testing.T) {
 }
 
 // smolcorp gm login: refused off a Mac and with "Allow a General Manager started by hand" off; once allowed in the
-// window, the terminal gets a new GM token, and the one before stops working.
+// window, the login's GM gets a new GM token (on a Mac by handover, never in the answer), and the one before stops
+// working.
 func TestGMLoginGivesANewTokenOnceAllowedInTheWindow(t *testing.T) {
 	d := newTestDeck(t)
 	if code, _ := askFromTerminal(t, d, askGM, "/work"); code != http.StatusForbidden {
@@ -621,6 +622,7 @@ func TestGMLoginGivesANewTokenOnceAllowedInTheWindow(t *testing.T) {
 		t.Fatalf("by hand on: %d", code)
 	}
 	before := tokenNow(t, d)
+	loginOnAMac(t, &gmRoot{pid: 100, started: 1_000})
 	code, asked := askFromTerminal(t, d, askGM, "/work/gm")
 	if code != http.StatusOK {
 		t.Fatalf("the GM's ask: %d", code)
@@ -636,7 +638,7 @@ func TestGMLoginGivesANewTokenOnceAllowedInTheWindow(t *testing.T) {
 		t.Fatalf("the Allow: %d %s", w.Code, w.Body)
 	}
 	_, said := waitFromTerminal(t, d, asked["ticket"].(string))
-	token, _ := said["key"].(string)
+	token := loginsToken(t, d, said) // on a Mac never the answer's: handed to the login's GM (gmhandover.go)
 	if token == "" || token == before || !worksAsGM(d, token) || worksAsGM(d, before) {
 		t.Errorf("the GM's token: given %v, new %v, works %v, the one before works %v", token != "", token != before, worksAsGM(d, token), worksAsGM(d, before))
 	}
