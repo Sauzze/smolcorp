@@ -256,6 +256,14 @@ func TestOnWindowsAGMStartedByHandLogsInThroughItsOwnWindow(t *testing.T) {
 	owner := ownerAtTheWindow(t, d, server, window, "allow")
 	var said strings.Builder
 	token, err := gm.AskForKey(cliEnv(server, nil), gm.AskGM, `C:\work\gm`, &said)
+	if gmHandOverHere {
+		// On a Mac no Allow answers the GM's token (gmhandover.go): this stood-in Windows login gets none. The rest is
+		// Windows' and Linux's, whose CI runs it.
+		if err == nil || token != "" {
+			t.Errorf("on a Mac a GM login's Allow answered a key: %v", err)
+		}
+		return
+	}
 	if err != nil || token == "" {
 		t.Fatalf("gm login's ask: %v\n%s", err, said.String())
 	}

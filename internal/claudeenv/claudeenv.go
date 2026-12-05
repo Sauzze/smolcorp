@@ -14,7 +14,7 @@
 // looked at, and nor is CLAUDE_CONFIG_DIR: what each start sets or unsets of those is its own.
 //
 // It never touches a SMOLCORP_* variable (SIERRA, 15 Nov): SMOLCORP_GM_TOKEN above all, without which a GM can run
-// no `smolcorp gm` command, and SMOLCORP_SESSION. What each start keeps or drops of those is its own, as before.
+// no `smolcorp gm` command (on a Mac, SMOLCORP_GM_START, its marker), and SMOLCORP_SESSION. What each start keeps or drops of those is its own, as before.
 //
 // Only the environment a start inherits is scrubbed: what Smolcorp sets on purpose (CLAUDE_CODE_DISABLE_AUTO_MEMORY
 // for the GM, CLAUDE_CONFIG_DIR, a desk's settings' CLAUDE_CODE_SHELL) goes over it afterwards. Smolcorp's own

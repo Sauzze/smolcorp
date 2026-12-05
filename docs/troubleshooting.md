@@ -94,6 +94,14 @@ again…**; quit the other one and Smolcorp starts by itself within a couple of
 seconds. On Windows and Linux, Smolcorp says the address is already in use and
 closes: quit the other one and open Smolcorp again.
 
+**"Another program is using Smolcorp's port on this Mac's own address."**
+Smolcorp holds its port on the Mac's own addresses, 127.0.0.1 and ::1, so
+that no other program can listen there in its place, and it doesn't start
+while another program holds either. Its menu then says **Another program is
+using Smolcorp's port on this Mac's own address. Trying again…**. Quit that
+program (`lsof -nP -iTCP:7710 -sTCP:LISTEN` names it), and Smolcorp starts
+by itself within a couple of seconds.
+
 ## Uninstall
 
 1. On the setup page, click **Disconnect** next to your coding agents, and turn

@@ -107,3 +107,15 @@ func TestARunMakesTheSupportFolderAtItsStartNotAtLoad(t *testing.T) {
 		t.Error("main no longer makes the support folder first, before its command")
 	}
 }
+
+// The GM's token by handover is the Mac's alone (DSGMTOKENENV Q1), and so are a desk's other keys (DSGMKEYSENV): there,
+// cmd/smolcorp puts the core's socket in internal/gm; on Linux and Windows nothing is put, and every key stays the
+// environment's.
+func TestOnlyAMacAsksTheCoreForTheGMsToken(t *testing.T) {
+	if wired := gm.TokenFromCore != nil; wired != (runtime.GOOS == "darwin") {
+		t.Errorf("on %s the handover is wired: %v", runtime.GOOS, wired)
+	}
+	if wired := gm.KeyFromCore != nil; wired != (runtime.GOOS == "darwin") {
+		t.Errorf("on %s a desk's keys' handover is wired: %v", runtime.GOOS, wired)
+	}
+}

@@ -44,6 +44,10 @@ type askAsker struct {
 	program string   // its full path; "" if it couldn't be read
 	from    []string // what started it, by name, nearest first
 	sandbox askSandbox
+	// login is the one process holding the asking connection, on a Mac, by its pid and start time, read with its
+	// audit token the same before and after (its pidversion in run): a GM's login, the GM's root at the owner's Allow
+	// (gmhandover.go).
+	login gmRoot
 }
 
 // askSandbox is what macOS says of the program that asked: sandboxNotAsked off a Mac.
@@ -73,6 +77,8 @@ type askHolderLook struct {
 	list  func() ([]int, error)
 	holds func(pid int, from, to *net.TCPAddr) int
 	in    func(pid int) int
+	// held, when set, is told of each holder found.
+	held func(pid int)
 }
 
 // askSandboxOf is what macOS says of the processes holding the connection from remote (the asker's end) to local
@@ -113,6 +119,9 @@ func askSandboxOf(remote, local string, look askHolderLook) askSandbox {
 			continue
 		}
 		held = true
+		if look.held != nil {
+			look.held(pid)
+		}
 		switch in {
 		case 1:
 			return sandboxInside

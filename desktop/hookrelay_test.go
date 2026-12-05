@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Sauzze/smolcorp/internal/gm"
 )
 
 // The relay (SA-M10): a sandboxed plain hire's hook hands its event to its launcher, which sends it on to the app with
@@ -107,7 +109,8 @@ func TestAPlainHiresRelaySendsItsEventsOnAsItsLaunchersOwn(t *testing.T) {
 	}
 }
 
-// The hook uses the relay only when its desk gave it no key of its own, and only a whole path.
+// The hook uses the relay only when its desk gave it no key of its own, and only a whole path. On a Mac a desk's
+// marker alone says it has one (the core hands it over: deskHook), so it never takes a relay either (RTDESKKEYS O2).
 func TestAHookUsesItsRelayOnlyWithoutAKeyOfItsOwn(t *testing.T) {
 	for _, c := range []struct {
 		key, relay, want string
@@ -122,6 +125,20 @@ func TestAHookUsesItsRelayOnlyWithoutAKeyOfItsOwn(t *testing.T) {
 		if got := hookRelayFor(func(name string) string { return env[name] }); got != c.want {
 			t.Errorf("key %q, relay %q: %q, want %q", c.key, c.relay, got, c.want)
 		}
+	}
+	// A marker, where the core hands a desk its keys: no relay. Where it doesn't (no gm.KeyFromCore), a marker is
+	// nothing, and the relay is used as for any hook without a key.
+	swap(t, &gm.KeyFromCore, func(int, string, string) (string, error) { return "", nil })
+	for _, marker := range []string{hookStartEnvironment, hireStartEnvironment} {
+		env := map[string]string{marker: "fake-desk-start-9", hookRelayEnvironment: "/tmp/p/plain-1/s"}
+		if got := hookRelayFor(func(name string) string { return env[name] }); got != "" {
+			t.Errorf("a desk with %s alone, where the core hands its keys: the relay %q", marker, got)
+		}
+	}
+	swap(t, &gm.KeyFromCore, nil)
+	env := map[string]string{hookStartEnvironment: "fake-desk-start-9", hookRelayEnvironment: "/tmp/p/plain-1/s"}
+	if got := hookRelayFor(func(name string) string { return env[name] }); got != "/tmp/p/plain-1/s" {
+		t.Errorf("a marker where no core hands keys: %q", got)
 	}
 }
 

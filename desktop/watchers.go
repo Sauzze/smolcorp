@@ -1161,7 +1161,7 @@ func watchMatches(re *regexp.Regexp, text string) bool {
 // the deck's lock while a watch is touched.
 func (d *Deck) startWatchers() (stop func()) {
 	// Taken now, so the loops never read the deck's fields: a test may put its own in their place.
-	watched, events := d.watchers, d.events
+	watched, events, remembered := d.watchers, d.events, d.remember
 	since := func() int64 {
 		events.mu.Lock()
 		defer events.mu.Unlock()
@@ -1170,7 +1170,12 @@ func (d *Deck) startWatchers() (stop func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var once sync.Once
 	var ended sync.WaitGroup
-	ended.Add(2)
+	ended.Add(3)
+	// A Forget the Mac's locked keychain held up, asked again at its unlock (gmremember.go).
+	go func() {
+		defer ended.Done()
+		d.retryForgetAtUnlocks(ctx, remembered)
+	}()
 	// The event loop is not gated on the manager, on purpose: the Mac observes
 	// the event log always (Deck.swift:250), so an event watch fires with the manager off too.
 	go func() {
@@ -1211,7 +1216,7 @@ func (d *Deck) startWatchers() (stop func()) {
 		}
 	}()
 	// The app never ends its deck (it lives as long as the process), so the stop
-	// is called by the tests' deck helper; it waits for both loops to be gone.
+	// is called by the tests' deck helper; it waits for every loop to be gone.
 	return func() {
 		once.Do(cancel)
 		ended.Wait()

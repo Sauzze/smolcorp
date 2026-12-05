@@ -237,12 +237,28 @@ func TestOnlyADeskInItsSandboxOrASmolcorpRunSessionHasAPlace(t *testing.T) {
 	}
 	// The owner's own tmux: no hire socket folder, no place.
 	d.Ingest(map[string]any{"hook_event_name": "Stop", "session_id": "s9", "cwd": "/work/api"}, "claude", "tmux:%1@/tmp/tmux-501/default", "", 20)
-	if _, _, why := d.imageTargetOf("s9", Claude); why != photoNotOurs {
+	if _, _, why := d.imageTargetOf("s9", Claude); why != photoByHand {
 		t.Errorf("the owner's tmux: %q", why)
 	}
 	// Any agent but Claude Code.
 	if _, _, why := d.imageTargetOf("s1", Grok); why != photoClaudeOnly {
 		t.Errorf("Grok: %q", why)
+	}
+}
+
+// RT1266R5 O1: a session on a launcher's tab whose launcher isn't connected (a `smolcorp run` session after a restart of
+// Smolcorp, before its launcher connects again) may be one Smolcorp started: it isn't told Smolcorp didn't.
+func TestASessionWaitingForItsLauncherIsntToldSmolcorpDidntStartIt(t *testing.T) {
+	d, _ := stageDeck(t)
+	d.Ingest(map[string]any{"hook_event_name": "Stop", "session_id": "s7", "cwd": "/work/api"}, "claude", "launcher:L9", "", 20)
+	d.mu.Lock()
+	s, connected := d.sessions.Get("s7"), d.launchers["L9"] != nil
+	d.mu.Unlock()
+	if s == nil || s.Tab != "launcher:L9" || connected {
+		t.Fatalf("the rig: session %+v, launcher connected %v", s, connected)
+	}
+	if _, status, why := d.imageTargetOf("s7", Claude); status != http.StatusConflict || why != photoNotOurs {
+		t.Errorf("a launcher's session, its launcher gone: %d %q, want %q", status, why, photoNotOurs)
 	}
 }
 

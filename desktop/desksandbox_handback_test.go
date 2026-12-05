@@ -176,7 +176,8 @@ func TestASandboxedHandBackStopsAndResumesTheDeskInItsSandbox(t *testing.T) {
 	handBackSession(t, row, "")
 	before := len(r.tmux.asked)
 	resumed, err := d.t3ResumeInTmux(row, t3TakeOverSession, nil)
-	if err != nil || resumed.Socket != deskSocketPath(hire.ID, 0) || resumed.Server != 5151 || resumed.Pane <= 1 { // its pane's process too (SA-M7)
+	if err != nil || resumed.Socket != deskSocketPath(hire.ID, 0) || resumed.Server != 5151 || resumed.Pane <= 1 || // its pane's process too (SA-M7)
+		resumed.Database != startDatabaseShut { // and what it did with the databases, for its row (RTRMBFINALR1 N1)
 		t.Fatalf("%+v %v", resumed, err)
 	}
 	if *starts != 2 || len(r.tmux.asked) != before {

@@ -142,11 +142,11 @@ func TestTheImagesTagComesFromEachDesksOwnRecordAndProfile(t *testing.T) {
 		writeProfile(t, fired.ID, oldProfile)
 		hires = append(hires, fired)
 	}
-	if tags := toApply(false, false, hires, roles); len(tags) != 0 {
+	if tags := toApply(false, false, hires, roles, 0); len(tags) != 0 {
 		t.Errorf("with images off: %v", tags)
 	}
 	turnOn(t, &photoOn)
-	tags := toApply(false, false, hires, roles)
+	tags := toApply(false, false, hires, roles, 0)
 	// The hired GM's row names no "Restart": it isn't restarted there (RT126IMG1 O1).
 	want := map[string]string{old.ID: imageRestartWords, malformed.ID: imageRestartWords, gm.ID: imageRestartGM, inbox1.ID: imageRestartWords}
 	if len(tags) != len(want) {
@@ -159,10 +159,10 @@ func TestTheImagesTagComesFromEachDesksOwnRecordAndProfile(t *testing.T) {
 	}
 	// The tagged desk is offered its restart on Setup's row (TestADeskStartedBeforeTheUpdateIsOfferedARestartForImages);
 	// the hired GM gets its own words instead; a desk at generation 2 runs in its sandbox already.
-	if _, _, why := restartRefusal(gm, roles, nil, false, tags[gm.ID] != ""); !strings.HasPrefix(why, "Your General Manager isn't restarted here") {
+	if _, _, why := restartRefusal(gm, roles, nil, false, tags[gm.ID]); !strings.HasPrefix(why, "Your General Manager isn't restarted here") {
 		t.Errorf("the hired GM: %q", why)
 	}
-	if _, _, why := restartRefusal(fresh, roles, nil, false, tags[fresh.ID] != ""); why != "fresh runs in its sandbox already." {
+	if _, _, why := restartRefusal(fresh, roles, nil, false, tags[fresh.ID]); why != "fresh runs in its sandbox already." {
 		t.Errorf("the desk at generation 2: %q", why)
 	}
 
@@ -171,18 +171,18 @@ func TestTheImagesTagComesFromEachDesksOwnRecordAndProfile(t *testing.T) {
 	checked.desks[old.ID], checked.desks[fresh.ID] = sandboxChecked{}, sandboxChecked{}
 	checked.remoteLogin, checked.remoteLoginAt = true, time.Now()
 	checked.Unlock()
-	ssh := restartToApplyKnown(false)[fresh.ID]
-	tags = toApply(false, false, hires, roles)
+	ssh := restartToApplyKnown(false, nil, 0)[fresh.ID]
+	tags = toApply(false, false, hires, roles, 0)
 	if ssh == "" || tags[fresh.ID] != ssh || tags[old.ID] != ssh+" "+imageRestartAlso || tags[gm.ID] != imageRestartGM || strings.Contains(tags[gm.ID], "Restart") {
 		t.Errorf("with Remote Login on since: %v", tags)
 	}
 	// Start here counts only a change on this Mac.
-	if n := len(toApply(false, false, nil, nil)); n != 2 {
+	if n := len(toApply(false, false, nil, nil, 0)); n != 2 {
 		t.Errorf("Start here's count: %d", n)
 	}
 	// No sandbox on this computer: no tag at all.
 	playSandboxedHere(t, false)
-	if tags := toApply(false, false, hires, roles); len(tags) != 0 {
+	if tags := toApply(false, false, hires, roles, 0); len(tags) != 0 {
 		t.Errorf("with no sandbox here: %v", tags)
 	}
 }
@@ -200,6 +200,18 @@ func TestADeskStartedBeforeTheUpdateIsOfferedARestartForImages(t *testing.T) {
 		t.Fatalf("its first start in its sandbox: %d %v", status, answer)
 	}
 	writeProfile(t, old.ID, oldProfile)
+	// A real start's pane runs the process its row names, which the stand-in's 4242 isn't: only then is a row saying
+	// its start kept the databases shut trusted by a core that didn't check that start (RTRMBFINALR2 O2).
+	pid, _ := deskAgent(t)
+	if err := updateRegistry(func(f *registryFile) {
+		for i := range f.hires {
+			if f.hires[i].ID == old.ID {
+				f.hires[i].TmuxPane, f.hires[i].TmuxPaneStarted = pid, paneStartedAt(pid)
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
 	// The update: a new core, which checked no start.
 	freshChecks(t)
 	if row := deskRow(sandboxAnswer(t, d), old.ID); row == nil || row["apply"] != nil || row["restart"] == true {

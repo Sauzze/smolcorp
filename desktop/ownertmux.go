@@ -84,8 +84,10 @@ var ownerTmuxConf = []string{"/etc/tmux.conf", "~/.tmux.conf", "$XDG_CONFIG_HOME
 // (ownerTmuxFolder). A variable, for the tests.
 var desksTmuxBase = "/tmp"
 
-// ownerTmuxRefusedKeys are the variables only a desk has: a hire's key, a desk's hook key, the GM's token.
-var ownerTmuxRefusedKeys = []string{hireKeyEnvironment, hookKeyEnvironment, "SMOLCORP_GM_TOKEN"}
+// ownerTmuxRefusedKeys are the variables only a desk has: a hire's key, a desk's hook key, the GM's token, and on a
+// Mac the markers in their place (gmhandover.go, deskroots.go).
+var ownerTmuxRefusedKeys = []string{hireKeyEnvironment, hookKeyEnvironment, "SMOLCORP_GM_TOKEN", gmStartEnvironment,
+	hireStartEnvironment, hookStartEnvironment}
 
 // inASandbox says whether this process runs in a sandbox (a desk's), and whether that could be told at all. A
 // variable, for the tests.

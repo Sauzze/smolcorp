@@ -1,10 +1,12 @@
 package desktop
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -18,6 +20,17 @@ var realAskTailnet = askTailnet
 // still can't touch the real app's files (on a Mac that folder is the Mac
 // app's own, Application Support/AgentDeck). It removes the folders after.
 func TestMain(m *testing.M) {
+	// The npm script rows' stand-in agent (launcher_cmd_windows_test.go), run once per start: answered before
+	// runWithTempSupport makes its folders, and the one this program's load made removed, so a start leaves none
+	// behind (RTCMDROLEWORDS O4).
+	if os.Getenv(echoArgsVariable) == "1" {
+		removeTempTree(supportDir)
+		os.Exit(echoArgs(os.Args))
+	}
+	// Another program of the owner's, listening on this computer's own address at the office's port (listenloopback_test.go).
+	if address := os.Getenv(loopbackTakerVariable); address != "" {
+		os.Exit(loopbackTaker(address))
+	}
 	// The image send's stand-in tmux, one Claude Code pane kept in a file (photoattach_test.go).
 	if len(os.Args) > 2 && os.Args[1] == fakePaneArgument {
 		os.Exit(fakePaneMain(os.Args[2], os.Args[3:]))
@@ -78,6 +91,20 @@ func TestMain(m *testing.M) {
 const cliWalkVariable = "SMOLCORP_TEST_CLI_WALK"
 
 var cliWalk func(encoded string) int
+
+// echoArgsVariable set to 1 makes this test program a stand-in agent (TestMain): echoArgs.
+const echoArgsVariable = "SMOLCORP_ECHO_ARGS"
+
+// echoArgs prints, as JSON, the arguments after the test program's own "--" in args, all of them if there's none.
+func echoArgs(args []string) int {
+	if i := slices.Index(args, "--"); i >= 0 {
+		args = args[i+1:]
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(args); err != nil {
+		return 1
+	}
+	return 0
+}
 
 // dictationCatArgument makes this test program a cat (TestMain), for the dictation rows' pane.
 const dictationCatArgument = "smolcorp-dictation-cat"

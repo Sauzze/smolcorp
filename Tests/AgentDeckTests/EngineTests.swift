@@ -350,6 +350,27 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(GoShellDelegate.retryDelay, 2)
     }
 
+    /// A core whose port is taken on this Mac's own address says so with its own status: the menu names that cause in
+    /// plain words, and the shell tries again as for a taken port (RTGMHANDR2 O-F).
+    func testACoreWhosePortIsTakenOnThisMacsOwnAddressIsSaidSo() throws {
+        XCTAssertEqual(GoCore.loopbackTakenStatus, 4, "as the core ends (desktop/core_darwin.go's coreLoopbackTaken)")
+        XCTAssertThrowsError(try core("exit \(GoCore.loopbackTakenStatus)", port: 7710).start(waitingUpTo: 5)) { error in
+            guard case GoCore.Failure.loopbackTaken(let port) = error else { return XCTFail("not this Mac's own address: \(error)") }
+            XCTAssertEqual(port, 7710)
+        }
+        XCTAssertEqual(GoShellDelegate.loopbackTakenLine,
+                       "Another program is using Smolcorp's port on this Mac's own address. Trying again…")
+        let marker = folder.appendingPathComponent("taken-on-loopback")
+        let taken = try core("""
+            if [ ! -e '\(marker.path)' ]; then touch '\(marker.path)'; exit \(GoCore.loopbackTakenStatus); fi
+            \(answering)
+            """, port: 7710)
+        var said: [String] = []
+        XCTAssertNil(GoShellDelegate.start(taken, waitingUpTo: 5, waiting: { said.append($0) }, retryDelay: 0))
+        XCTAssertEqual(said, [GoShellDelegate.loopbackTakenLine])
+        XCTAssertTrue(taken.stop(grace: 2))
+    }
+
     /// The same core is started again once the port is free, and the first try's end isn't "the engine stopped".
     func testACoreStartedAgainAfterATakenPortServes() throws {
         let marker = folder.appendingPathComponent("tried")

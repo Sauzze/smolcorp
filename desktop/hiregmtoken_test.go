@@ -21,7 +21,7 @@ func TestTheEngineGMsScriptAloneHoldsItsNewToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := r.script(gm)
-	unset, export := strings.Index(script, "unset SMOLCORP_GM_TOKEN\n"), strings.Index(script, "export SMOLCORP_GM_TOKEN='fake-gm-token-1'\n")
+	unset, export := strings.Index(script, "unset SMOLCORP_GM_TOKEN\n"), gmStartExport(script, "fake-gm-token-1")
 	if unset < 0 || export < unset || scriptSendKey(script) != "" {
 		t.Errorf("the GM's script:\n%s", script)
 	}
@@ -93,8 +93,8 @@ func TestADeckGMHireGetsItsTokenAndAFireTakesItAway(t *testing.T) {
 	d.mu.Lock()
 	token := d.gmToken
 	d.mu.Unlock()
-	if token == "" || !strings.Contains(r.script(hires[0]), "export SMOLCORP_GM_TOKEN='"+token+"'\n") {
-		t.Fatalf("the GM's token %q isn't in its script:\n%s", token, r.script(hires[0]))
+	if token == "" || gmStartExport(r.script(hires[0]), token) < 0 {
+		t.Fatalf("the GM's token (or on a Mac its marker) isn't in its script:\n%s", r.script(hires[0]))
 	}
 	windowShows(r, pane(t, "idle-empty"), true)
 	d.engine.Tmux = r.o.Tmux

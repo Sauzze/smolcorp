@@ -105,6 +105,8 @@ var everyPhoneRoute = [][2]string{
 	// The owner's board's Done, the office's window and every paired device, and its Open, the window alone
 	// (ownerboard.go, OB1 R1), and their wrong methods.
 	{"POST", "/owner/done"}, {"POST", "/owner/open"}, {"GET", "/owner/done"}, {"GET", "/owner/open"},
+	// The office's Forget of the General Manager Smolcorp remembers (gmremember.go, RMB-CORE), and its wrong method.
+	{"POST", "/remembered/forget"}, {"GET", "/remembered/forget"},
 }
 
 // probeRoute asks one route as one caller, through the whole router, and says the status and the text.
@@ -320,6 +322,10 @@ func dumpPhoneRoutes(t *testing.T) string {
 // so it answers as POST /memory/waiting's line does; POST /owner/open, the window alone, answers as POST /desk/pr/open;
 // their GETs, which aren't routes, answer as POST /memory/waiting. The screen saver, no caller here, is refused by
 // /owner/done itself (ownerboard_test.go).
+// RMB-CORE adds two lines at the end, and moves no cell: POST /remembered/forget, the office's Forget of the General
+// Manager Smolcorp remembers, lets in every caller that reaches the table (accessOffice), as POST /owner/done does, and
+// answers 200 there (nothing is remembered here, which it says); its GET, not a route, answers as GET /owner/done.
+// The screen saver is refused by its class (gmremember_test.go).
 func TestEveryRouteKeepsItsAccessThroughTheMove(t *testing.T) {
 	// Each row's class, as it is with the features this version leaves off turned on (dormant.go): off, they're
 	// unknown to everyone (dormant_test.go).
@@ -361,9 +367,9 @@ func TestEachRowLetsInItsClassOnly(t *testing.T) {
 	// floors from other Macs, GET /peer/hello (M1); FS2 adds GET /grants and POST /grants/answer; the TV's preview
 	// GET and POST /desk/preview (V1); PH1 POST /photo and POST /talk/photo; PUSH1 GET and POST /push, POST /push/off;
 	// another Mac's feed, GET /peer/events (FL1); OLD-TAP1 POST /grants/setup; FXMEMKEEP GET /memory/waiting; OB1 R1
-	// POST /owner/done and POST /owner/open.
-	if len(phoneRouteTable) != 29 {
-		t.Errorf("%d rows; want 29", len(phoneRouteTable))
+	// POST /owner/done and POST /owner/open; RMB-CORE POST /remembered/forget.
+	if len(phoneRouteTable) != 30 {
+		t.Errorf("%d rows; want 30", len(phoneRouteTable))
 	}
 	for key, row := range phoneRouteTable {
 		if !slices.ContainsFunc(everyPhoneRoute, func(route [2]string) bool {
@@ -622,6 +628,8 @@ POST /owner/done: 401 404 404 404 403 404 403 403 404 403 403 404 403 403 403 40
 POST /owner/open: 401 403 403 403 403 403 403 403 403 403 403 403 403 403 403 403 404 403 401 404 403; let in: window, window-device
 GET /owner/done: 401 404 404 404 403 404 403 403 404 403 403 404 403 403 403 404 404 403 401 404 403; let in: phone-wifi, phone-wireguard, phone-serve-mac, phone-serve-linux, phone-serve-windows, spoof-proto-wifi, phone-here, window, window-device
 GET /owner/open: 401 404 404 404 403 404 403 403 404 403 403 404 403 403 403 404 404 403 401 404 403; let in: phone-wifi, phone-wireguard, phone-serve-mac, phone-serve-linux, phone-serve-windows, spoof-proto-wifi, phone-here, window, window-device
+POST /remembered/forget: 401 200 200 200 403 200 403 403 200 403 403 200 403 403 403 200 200 403 401 200 403; let in: phone-wifi, phone-wireguard, phone-serve-mac, phone-serve-linux, phone-serve-windows, spoof-proto-wifi, phone-here, window, window-device
+GET /remembered/forget: 401 404 404 404 403 404 403 403 404 403 403 404 403 403 403 404 404 403 401 404 403; let in: phone-wifi, phone-wireguard, phone-serve-mac, phone-serve-linux, phone-serve-windows, spoof-proto-wifi, phone-here, window, window-device
 `
 
 // MARK: The switch's route set (FR1's review, N1)

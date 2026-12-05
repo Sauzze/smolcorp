@@ -45,7 +45,8 @@ const (
 	// supportDecidedFirst: UseSupportFolder decides it before the command runs, or refuses the command.
 	supportDecidedFirst supportWay = "decided first"
 	// supportDecidedAtItsKey: the hook, whose port is its command's (--port) as much as SMOLCORP_PORT: supportFor
-	// decides for that port at its one read, the key file (hookKeyFor); a desk's own key reads no file.
+	// decides for that port at its one read, the key file (hookKeyFor); a desk's own key reads no file (on a Mac, the
+	// core hands it over on its socket in the folder supportFor names for that port, HandoverSocket).
 	supportDecidedAtItsKey supportWay = "decided at its key"
 	// supportGiven: the Mac app's engine, given its folder and its port on its command line by the app (RunCore).
 	supportGiven supportWay = "given by the app"
@@ -59,8 +60,12 @@ const (
 //
 // The "reads nothing there" ones, and what they read instead:
 //   - gm, status, desks, say, hire, open and mcp (internal/gm): the GM's token or a hire's key from the environment,
-//     or a tool's key asked for in the app's window; never a file (gm.Env's SupportDir is never called). `gm login
-//     --tmux` runs through `smolcorp tmux`'s own entry, which decides (runOwnerTmuxCall);
+//     or a tool's key asked for in the app's window; never a file (gm.Env's SupportDir is never called). On a Mac, gm
+//     and mcp ask the core for the GM's token, and a hire's gm send for its send key, on its socket in the folder
+//     supportFor names, for the office's own port or a test copy's decided for that port alone (HandoverSocket).
+//     `gm login --tmux` runs through `smolcorp tmux`'s own entry, which decides (runOwnerTmuxCall);
+//   - api-key-helper: on a Mac, the core's answer on that same socket, for the desk it runs under; it reads no file
+//     and sends nothing;
 //   - guard: its rules file only, named by --rules or else the office's as found (internal/guard's supportFile), never
 //     by the environment, which a hire sets as it likes; it reads no key and sends nothing;
 //   - desk-start: its socket, the core's pid and its ticket, all on its command line;
@@ -71,6 +76,7 @@ var supportWays = map[string]supportWay{
 	"serve":           supportDecidedFirst,
 	"run":             supportDecidedFirst,
 	"hook":            supportDecidedAtItsKey,
+	"api-key-helper":  supportUnread,
 	"desk-start":      supportUnread,
 	"tmux":            supportDecidedFirst,
 	"attach":          supportDecidedFirst,

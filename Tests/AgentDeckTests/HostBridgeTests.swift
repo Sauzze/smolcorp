@@ -684,8 +684,36 @@ final class HostBridgeTests: XCTestCase {
         XCTAssertFalse(isOK(ask(["action": "secret-write", "item": "viewer-key", "value": "x"])), "not kept")
         XCTAssertFalse(isOK(ask(["action": "secret-write", "item": "summary-key", "value": "a\nb"])))
         XCTAssertFalse(isOK(ask(["action": "secret-delete", "item": "viewer-key"])))
-        XCTAssertEqual(Set(HostBridge.Actions.mac.secrets.keys), ["summary-key", "gm-token", "viewer-id", "viewer-key", "viewer-write-secret", "peer-keys", "push-key"],
+        XCTAssertEqual(Set(HostBridge.Actions.mac.secrets.keys), ["summary-key", "gm-token", "viewer-id", "viewer-key", "viewer-write-secret", "peer-keys", "push-key",
+                                                                 "remembered-gm"],
                        "as desktop/hostbridge.go's bridgeSecrets")
+    }
+
+    /// RMB-MAC-STORE: the General Manager the core remembers (desktop/gmremembermacstore.go), a stand-in for RememberedGM's
+    /// store. None is "found": false; one the Keychain won't read (a locked keychain, no seal of the app's) is said as
+    /// failed, never none, so the core counts nothing and writes nothing over it; a remove of none is done (O7), and
+    /// one that failed is the app's no, so the core keeps its forget pending. The Mac's own removes this way.
+    func testTheRememberedGMSaysFailedNeverNoneAndRemovesNone() throws {
+        var actions = self.actions
+        var held: GMTokenRead = .none, removable = true
+        actions.secrets["remembered-gm"] = RememberedGM(look: { held }, write: { held = .token($0); return true },
+                                                        remove: { if removable { held = .none }; return removable }).secret
+        func ask(_ request: [String: Any]) -> [String: Any] { self.ask(request, actions: actions) }
+        XCTAssertEqual(ask(["action": "secret-read", "item": "remembered-gm"])["found"] as? Bool, false)
+        XCTAssertTrue(isOK(ask(["action": "secret-delete", "item": "remembered-gm"])), "none removed is done")
+        XCTAssertTrue(isOK(ask(["action": "secret-write", "item": "remembered-gm", "value": #"{"grant":{"v":1},"mac":"00"}"#])))
+        XCTAssertEqual(ask(["action": "secret-read", "item": "remembered-gm"])["value"] as? String, #"{"grant":{"v":1},"mac":"00"}"#)
+        held = .failed
+        let failed = ask(["action": "secret-read", "item": "remembered-gm"])
+        XCTAssertTrue(isOK(failed))
+        XCTAssertEqual(failed["failed"] as? Bool, true)
+        XCTAssertEqual(failed["found"] as? Bool, false)
+        XCTAssertNil(failed["value"])
+        removable = false
+        XCTAssertEqual(ask(["action": "secret-delete", "item": "remembered-gm"])["error"] as? String, "It wasn't removed.")
+        let mac = try XCTUnwrap(HostBridge.Actions.mac.secrets["remembered-gm"])
+        XCTAssertNotNil(mac.look)
+        XCTAssertNotNil(mac.removed)
     }
 
     /// FL0: the Macs this one joined, keys and all (desktop/peers_mac_join.go's peer-keys). None is "found": false, so

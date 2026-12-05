@@ -5,8 +5,10 @@
 //
 // The GM is whoever sends the GM token: the CLI sends it from
 // $SMOLCORP_GM_TOKEN, which a GM hired from Setup has, and so does one started
-// with `smolcorp gm login` (login.go). No file holds it. A hire (anyone with
-// $SMOLCORP_HIRE_KEY set) never acts as the GM: it sends its hire key only.
+// with `smolcorp gm login` (login.go). No file holds it. On a Mac no
+// environment holds it either: the CLI asks the core for it (handover.go). A hire (anyone with
+// $SMOLCORP_HIRE_KEY or, on a Mac, $SMOLCORP_HIRE_START set) never acts as the GM: it sends its hire key only, which
+// on a Mac the CLI asks the core for too.
 package gm
 
 import (
@@ -47,7 +49,10 @@ const (
 	tokenEnv       = "SMOLCORP_GM_TOKEN"
 	tokenHeader    = "x-smolcorp-gm-token"
 	hireKeyEnv     = "SMOLCORP_HIRE_KEY"
-	hireHeader     = "x-smolcorp-hire-key"
+	// hireStartEnv is a hire's marker on a Mac, its start's id, set in place of its send key (DSGMKEYSENV §3.4). It is
+	// no key, and the core never trusts it.
+	hireStartEnv = "SMOLCORP_HIRE_START"
+	hireHeader   = "x-smolcorp-hire-key"
 	// setupKeyHeader is what a person's own tool sends (people.go): the setup key, the owner's, kept in a file only
 	// the owner reads.
 	setupKeyHeader = "X-Smolcorp-Setup-Key"
@@ -111,6 +116,15 @@ type Env struct {
 	Getenv     func(string) string
 	SupportDir func() (string, error)
 	ReadFile   func(string) ([]byte, error) // nil reads from disk; tests give their own
+	// held is the GM's token, or a hire's send key, as the core handed it over (handover.go), kept for this process's
+	// next clients; nil asks for each client.
+	held *heldToken
+}
+
+// isHire is whether this is a hire's environment: its send key, or its marker. It is a polite check (people.go): the
+// fence is the key the routes ask for.
+func (e Env) isHire() bool {
+	return strings.TrimSpace(e.Getenv(hireKeyEnv)) != "" || strings.TrimSpace(e.Getenv(hireStartEnv)) != ""
 }
 
 func (e Env) readFile(name string) ([]byte, error) {
@@ -135,11 +149,17 @@ func (e Env) port() (int, error) {
 	return n, nil
 }
 
-// token is $SMOLCORP_GM_TOKEN. No file holds it any more (1.26, SK2): a GM started by hand gets it from
-// `smolcorp gm login`.
+// token is the one the core handed over already, else $SMOLCORP_GM_TOKEN, else, on a Mac, the core's answer to a
+// handover (handover.go). No file holds it any more (1.26, SK2): a GM started by hand gets it from `smolcorp gm login`.
 func (e Env) token() (string, error) {
+	if e.held != nil && e.held.token != "" {
+		return e.held.token, nil
+	}
 	if t := strings.TrimSpace(e.Getenv(tokenEnv)); t != "" {
 		return validToken(t)
+	}
+	if TokenFromCore != nil {
+		return e.handOver()
 	}
 	return "", &Error{Code: exitApp, Cause: errNoToken, Msg: fmt.Sprintf("no GM token: set $%s (a GM hired from %s has it), or start your GM with smolcorp gm login, which asks %s for one in its window.", tokenEnv, appName, appName)}
 }
@@ -165,6 +185,13 @@ type Client struct {
 	setupKey string
 	session  string // the session id the token is sent from, when the environment names one
 	http     *http.Client
+	// renew asks the core for the token, or the hire's send key, again, on a Mac (handover.go): one the app doesn't take
+	// is asked for once more, and the call made once more.
+	renew func() (string, error)
+	// toCore: each connection's server end is checked to be the core's (CoreHolds) before anything is sent on it, for
+	// a key of this kind: a client holding the GM's token (KindGM) or a hire's send key (KindHire) on a Mac. "" checks
+	// nothing.
+	toCore string
 }
 
 // NewClient is a client for the app at 127.0.0.1 on the environment's port,
@@ -173,9 +200,10 @@ type Client struct {
 func NewClient(e Env) (*Client, error) { return newEnvClient(e, false) }
 
 // NewSendClient is NewClient for the commands a hire may use too: with
-// $SMOLCORP_HIRE_KEY set the CLI is a hire and signs in with that key alone
-// (a hire writes to the GM, or to a hire the GM allowed). It never reads the
-// GM token file and never uses $SMOLCORP_GM_TOKEN, even when set.
+// $SMOLCORP_HIRE_KEY or $SMOLCORP_HIRE_START set the CLI is a hire and signs in
+// with its send key alone (a hire writes to the GM, or to a hire the GM
+// allowed): the environment's, else, on a Mac, the one the core hands over. It
+// never reads the GM token file and never uses $SMOLCORP_GM_TOKEN, even when set.
 func NewSendClient(e Env) (*Client, error) { return newEnvClient(e, true) }
 
 func newEnvClient(e Env, allowHire bool) (*Client, error) {
@@ -184,17 +212,11 @@ func newEnvClient(e Env, allowHire bool) (*Client, error) {
 		return nil, &Error{Code: exitUsage, Msg: err.Error()}
 	}
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
-	if given := strings.TrimSpace(e.Getenv(hireKeyEnv)); given != "" {
+	if e.isHire() {
 		if !allowHire {
 			return nil, &Error{Code: exitApp, Msg: "this command is for the GM; a hire can't use it. A hire can only `smolcorp gm send`, `smolcorp gm preview` and `smolcorp gm owner propose`."}
 		}
-		key, kerr := validKey(given)
-		if kerr != nil {
-			return nil, kerr
-		}
-		c := newClient(base, "")
-		c.hireKey = key
-		return c, nil
+		return e.hireClient(base)
 	}
 	token, err := e.token()
 	if err != nil {
@@ -210,6 +232,45 @@ func newEnvClient(e Env, allowHire bool) (*Client, error) {
 	}
 	c := newClient(base, token)
 	c.session = validSession(e.Getenv(sessionEnv))
+	if TokenFromCore != nil {
+		c.renew = e.handOver
+		if CoreHolds != nil {
+			c.toCore = KindGM
+		}
+	}
+	return c, nil
+}
+
+// hireClient is a hire's client for base: its send key, held, else the environment's, else, on a Mac, the core's
+// answer to a handover (handover.go), asked for once more, and the call made once more, when the app doesn't take it.
+func (e Env) hireClient(base string) (*Client, error) {
+	key := ""
+	if e.held != nil {
+		key = e.held.hire
+	}
+	if key == "" {
+		key = strings.TrimSpace(e.Getenv(hireKeyEnv))
+	}
+	var err error
+	switch {
+	case key != "":
+		key, err = validKey(key)
+	case KeyFromCore != nil:
+		key, err = e.handOverHire()
+	default:
+		err = &Error{Code: exitApp, Msg: "this hire has no send key: $" + hireKeyEnv + " is unset."}
+	}
+	if err != nil {
+		return nil, err
+	}
+	c := newClient(base, "")
+	c.hireKey = key
+	if KeyFromCore != nil {
+		c.renew = e.handOverHire
+		if CoreHolds != nil {
+			c.toCore = KindHire // its send key goes to the core alone, as the GM's token does
+		}
+	}
 	return c, nil
 }
 
@@ -288,15 +349,44 @@ func validKey(k string) (string, error) {
 }
 
 func newClient(baseURL, token string) *Client {
-	return &Client{
-		BaseURL: strings.TrimRight(baseURL, "/"),
-		token:   token,
-		http: &http.Client{
-			// Straight to this computer: never through a proxy, never
-			// redirected elsewhere with the token.
-			Transport:     &http.Transport{Proxy: nil},
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
+	c := &Client{BaseURL: strings.TrimRight(baseURL, "/"), token: token}
+	c.http = &http.Client{
+		// Straight to this computer: never through a proxy, never
+		// redirected elsewhere with the token.
+		Transport:     &http.Transport{Proxy: nil, DialContext: c.dial},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return c
+}
+
+// notTheCore is why a connection was let go before anything was sent on it (CoreHolds).
+type notTheCore struct{ why error }
+
+func (e *notTheCore) Error() string { return e.why.Error() }
+
+// dial connects to address, and, for a client that checks (toCore), lets go of a connection whose server end isn't the
+// core's before anything is sent on it.
+func (c *Client) dial(ctx context.Context, network, address string) (net.Conn, error) {
+	if c.toCore == "" {
+		return (&net.Dialer{}).DialContext(ctx, network, address)
+	}
+	return DialCore(c.toCore)(ctx, network, address)
+}
+
+// DialCore is a dial for a key of kind: it connects to address, and lets go of the connection before anything is sent
+// on it unless the core holds its server end (CoreHolds, which must be set, told kind for its words). A key the core
+// handed over goes so: the GM's token and a hire's send key here (toCore), a desk's hook key from desktop's hook.go.
+func DialCore(kind string) func(ctx context.Context, network, address string) (net.Conn, error) {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := (&net.Dialer{}).DialContext(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		if why := CoreHolds(conn, kind); why != nil {
+			conn.Close()
+			return nil, &notTheCore{why: why}
+		}
+		return conn, nil
 	}
 }
 
@@ -322,7 +412,27 @@ func (c *Client) postWithin(path string, query url.Values, body any, timeout tim
 	return c.do(http.MethodPost, path, query, data, timeout)
 }
 
+// do makes the call. On a Mac a token or send key the app doesn't take (401: the core restarted, or the key is from
+// before an update) is asked for again once, and the call made again once, with the new one (handover.go).
 func (c *Client) do(method, path string, query url.Values, body []byte, timeout time.Duration) ([]byte, error) {
+	data, err := c.doOnce(method, path, query, body, timeout)
+	var e *Error
+	if c.renew == nil || c.token == "" && c.hireKey == "" || !errors.As(err, &e) || e.Status != http.StatusUnauthorized {
+		return data, err
+	}
+	key, rerr := c.renew()
+	if rerr != nil {
+		return nil, rerr
+	}
+	if c.hireKey != "" {
+		c.hireKey = key
+	} else {
+		c.token = key
+	}
+	return c.doOnce(method, path, query, body, timeout)
+}
+
+func (c *Client) doOnce(method, path string, query url.Values, body []byte, timeout time.Duration) ([]byte, error) {
 	u := c.BaseURL + path
 	if len(query) > 0 {
 		u += "?" + query.Encode()
@@ -393,7 +503,10 @@ func (c *Client) do(method, path string, query url.Values, body []byte, timeout 
 func (c *Client) transportError(err error) error {
 	notRunning := &Error{Code: exitNotRunning, Msg: fmt.Sprintf("%s isn't running: nothing answers at %s.", appName, c.BaseURL)}
 	var oe *net.OpError
+	var notCore *notTheCore
 	switch {
+	case errors.As(err, &notCore):
+		return &Error{Code: exitApp, Cause: err, Msg: c.scrub(fmt.Sprintf("nothing was sent to %s: %v", c.BaseURL, notCore.why))}
 	case errors.Is(err, context.DeadlineExceeded):
 		return &Error{Code: exitApp, Cause: err, Msg: fmt.Sprintf("%s didn't answer in time at %s.", appName, c.BaseURL)}
 	case errors.Is(err, syscall.ECONNREFUSED):

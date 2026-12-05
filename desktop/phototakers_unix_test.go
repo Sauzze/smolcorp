@@ -66,8 +66,9 @@ func TestADeskInItsSandboxTakesImagesByItsOwnProfileLine(t *testing.T) {
 	if photo := takerCard(d); photo != (deskPhoto{OK: true, Note: photoNoteOwn}) {
 		t.Errorf("generation 2: %+v", photo)
 	}
-	// The hire isn't on a tmux of Smolcorp's own here, so Setup can't restart it: the card says why, in its words.
-	notOwnTmux := "ada wasn't started in a tmux of Smolcorp's own, so it can't be restarted here. To have it in its sandbox, fire it and hire it again."
+	// The hire isn't on a tmux of Smolcorp's own here, so Setup can't restart it: the card says why, in its words, with
+	// the tags' one ending, as it's in its sandbox (RTRMBFINALR3 O3).
+	notOwnTmux := "ada wasn't started in a tmux of Smolcorp's own, so it can't be restarted here. " + taggedFireAndHire
 	for what, head := range map[string]string{"no profile": "", "an old profile": oldProfile, "FXCLAUDETMP alone": oldProfile,
 		"malformed": "; smolcorp-profile one\n", "generation 0": "; smolcorp-profile 0\n",
 		"generation 1, its start folder not held (FXSTARTBELOW)": "; smolcorp-profile 1\n"} {
@@ -550,7 +551,7 @@ func TestTheGMByHandIsToldToStartThroughSmolcorpRun(t *testing.T) {
 	t.Cleanup(func() { host = saved })
 	d := newTestDeckAfter(t, func() { host = noBridge{} })
 	d.Ingest(map[string]any{"hook_event_name": "Stop", "session_id": "g1", "cwd": "/work/api"}, "claude", "tmux:%1@/tmp/tmux-501/default", "", 20)
-	if _, _, why := d.photoPlaceOf("g1", Claude); why != photoNotOurs {
+	if _, _, why := d.photoPlaceOf("g1", Claude); why != photoByHand {
 		t.Errorf("your own tmux: %q", why)
 	}
 	d.mu.Lock()

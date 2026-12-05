@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/Sauzze/smolcorp/internal/gm"
 )
 
 // The hook is `smolcorp hook [--port N] [agent]`, which every agent runs at each step
@@ -23,8 +25,9 @@ import (
 // on as it is, with headers for the agent, the time the event was raised,
 // the session's tab (see Tab), and the folder the agent was started in, where
 // the agent says: the event's cwd follows the agent into subfolders. The key
-// is a desk's own, from its start (hookkeys.go), or else the owner's sessions',
-// read from its file: never on a command line.
+// is a desk's own (hookkeys.go): on a Mac asked of the core (deskmarkers.go),
+// elsewhere from its start. Else it is the owner's sessions', read from its
+// file: never on a command line.
 //
 // A headless claude run, one with no terminal at all, reports in only when
 // whoever started it sets SMOLCORP_HEADLESS=1: its tab is then
@@ -58,14 +61,19 @@ const (
 // read it.
 const testSupportVariable = "SMOLCORP_TEST_SUPPORT_DIR"
 
-// hookKeyFor is the key a hook sends to the Smolcorp on port: its desk's own when its start gave one, and then never
-// the file's, which stays the owner's own sessions'; else the file's, in the folder supportFor decides for that port
-// (clisupport.go): a test copy's own, in the folder SMOLCORP_TEST_SUPPORT_DIR names, so a test copy's hire never
-// reads the real app's key, nor reports with it; the office's, for the office's port, unless the folder's record says
-// its office is on another; the office's for a port of its own, once the Smolcorp there proved it is that office
-// (officeProofRefusal), the folder this home finds or another office's named (RT126CLISUPPORTR1 N1). Never through a
-// link, nor as a key of another folder's by another name (keyFileRefusal). Any other mix reads nothing.
+// hookKeyFor is the key a hook sends to the Smolcorp on port: its desk's own when it runs in a desk (deskHook), and
+// then never the file's, which stays the owner's own sessions'. On a Mac a desk's own comes only from the core
+// (gm.KeyFromCore's `hook`), never from the environment; elsewhere it is its start's. Else the file's, in the folder
+// supportFor decides for that port (clisupport.go): a test copy's own, in the folder SMOLCORP_TEST_SUPPORT_DIR names,
+// so a test copy's hire never reads the real app's key, nor reports with it; the office's, for the office's port,
+// unless the folder's record says its office is on another; the office's for a port of its own, once the Smolcorp there
+// proved it is that office (officeProofRefusal), the folder this home finds or another office's named
+// (RT126CLISUPPORTR1 N1). Never through a link, nor as a key of another folder's by another name (keyFileRefusal). Any
+// other mix reads nothing.
 func hookKeyFor(port int, getenv func(string) string, read func(string) ([]byte, error)) (string, error) {
+	if gm.KeyFromCore != nil && deskHook(getenv) {
+		return gm.KeyFromCore(port, gm.KindHook, deskStartID(getenv))
+	}
 	if key := strings.TrimSpace(getenv(hookKeyEnvironment)); key != "" {
 		return key, nil
 	}
@@ -102,9 +110,9 @@ func hookKeyFor(port int, getenv func(string) string, read func(string) ([]byte,
 // hookClient is the client a hook sends the key hookKeyFor gave to the Smolcorp on port with: base, unless that key is
 // an office's for a port of its own (its folder's, as supportFor decides it), and then one each of whose connections
 // proves first, over itself, that the Smolcorp there is that office (provingClient, RT126CLISUPPORTR2 O1′). A desk's
-// own key, a test copy's and the office's on its own port go as before.
+// own key (deskHook), a test copy's and the office's on its own port go as before.
 func hookClient(port int, getenv func(string) string, base *http.Client) *http.Client {
-	if strings.TrimSpace(getenv(hookKeyEnvironment)) != "" || port == portFromEnvironment("") {
+	if deskHook(getenv) || port == portFromEnvironment("") {
 		return base
 	}
 	dir, test, err := supportFor(port, getenv)
@@ -112,6 +120,12 @@ func hookClient(port int, getenv func(string) string, base *http.Client) *http.C
 		return base
 	}
 	return provingClient(port, dir, base)
+}
+
+// hookToCore is a client that waits timeout, and sends on a connection only once the core holds its other end
+// (gm.DialCore). A connection it lets go is said as no answer (dropSendFailed).
+func hookToCore(timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, Transport: &http.Transport{Proxy: nil, DialContext: gm.DialCore(gm.KindHook)}}
 }
 
 // RunHook always returns 0: a hook that fails would hold up the agent.
@@ -145,10 +159,11 @@ func runHook(agent string, port int, event []byte, tabOf func(Agent, []byte) (st
 	// A sandboxed plain hire's hook has no key: its launcher's relay sends the event on (hookrelay.go).
 	client, address := &http.Client{Timeout: hookTimeout}, fmt.Sprintf("http://127.0.0.1:%d/hook", port)
 	notes, relay := &http.Client{Timeout: hookTimeout}, hookRelayFor(os.Getenv)
-	key, deskKey := "", strings.TrimSpace(os.Getenv(hookKeyEnvironment)) != ""
+	key, deskKey := "", deskHook(os.Getenv)
 	drop := func(reason, tab string) string {
 		note, err := hookDropNote(port, key, reason, agent, tab)
-		if !deskKey || err != nil || !sendableHeader(key) {
+		// A desk with no key (its core refused, or didn't answer) has none to sign a note with: said here alone.
+		if !deskKey || key == "" || err != nil || !sendableHeader(key) {
 			fmt.Fprintln(stderr, hookDropLine(reason))
 			return reason
 		}
@@ -165,6 +180,11 @@ func runHook(agent string, port int, event []byte, tabOf func(Agent, []byte) (st
 			return drop(dropNoKey, "")
 		}
 		client = hookClient(port, os.Getenv, client)
+		if deskKey && gm.CoreHolds != nil {
+			// A desk's key the core handed over goes on a connection the core holds, and nowhere else: the event's
+			// and its note's. While the core is down another program can listen on its port (RTGMHANDR2 N2).
+			client, notes = hookToCore(hookTimeout), hookToCore(hookTimeout)
+		}
 	}
 	request, err := http.NewRequest(http.MethodPost, address, bytes.NewReader(event))
 	if err != nil {

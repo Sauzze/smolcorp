@@ -36,6 +36,13 @@ type Deck struct {
 	grants     *grantStore    // the owner's asks and grants (grants.go): its own lock, never mu
 	gmKept     *gmTokenKeeper // where the token is kept between runs: the Keychain, a secret store or a file (gmtokenstore.go)
 	gmHand     gmByHandState
+	// gmRoot is the GM's process, which alone (and what it starts) is handed the token on a Mac (gmhandover.go).
+	gmRoot gmRoot
+	// gmTokenHired is whether the GM's token was made for a hired GM (a hire, an adopt or a bring back, or a hired root
+	// kept from the last run) and no login has had it since: switching "by hand" off ends every other (setGMByHandHeld).
+	gmTokenHired bool
+	// remember is the General Manager Smolcorp remembers, if any (gmremember.go): its own lock, taken after mu.
+	remember *rememberBook
 	// gmAdopt is what Make this my hired General Manager's last click left (gmadopt.go).
 	gmAdopt gmAdoptState
 	// What terminals ask for, waiting for the owner's answer in Smolcorp's window (terminalask.go): its own lock.
@@ -284,7 +291,19 @@ func NewDeck() *Deck {
 	// replacement would otherwise give that GM's token back (1.26, SK2).
 	d.gmKept = newGMTokenKeeper(gmStoreFor(d.mac.host))
 	d.gmVerifier = d.gmKept.restore(readRegistry(registryPath(), false).gmIsHired())
+	d.restoreGMRoot()
+	d.wireGMHandOver()
 	d.loadByHandGM()
+	// The General Manager remembered (gmremember.go), read once. With "by hand" off it goes: one switched off while
+	// the store couldn't take the forget doesn't come back. A forget the last run's store refused (its tomb in
+	// config.json) is tried again now; every store call is bounded, so the start can't hang on it. While the records'
+	// key can't be read "by hand" is off only as the safe default (vouchConfig), no switch of the owner's, and nothing
+	// counts anyway (rememberBook.counting): no forget is made of it.
+	d.remember = newRememberBook(rememberStoreFor(d.mac.host), d.rememberTombs())
+	if !d.config.GMByHand && !recordsHeldOnly() {
+		d.remember.drop()
+	}
+	d.remember.flush()
 	if !d.gmKept.readFailed() {
 		d.keepGMToken()
 	}
@@ -425,10 +444,16 @@ func NewDeck() *Deck {
 	}
 	// The hires in T3 Code, followed with the deck's rounds, so they stop with it.
 	d.startT3Follow()
-	// Desks whose row says gone but whose session still runs, listed once for the owner (gonedesk.go).
-	if goneDesksSwept {
-		d.rounds.run(d.sweepGoneDesks)
-	}
+	// Desks whose row says gone but whose session still runs, listed once for the owner (gonedesk.go); then desks whose
+	// row is open but whose session had ended while Smolcorp was stopped, marked failed (deaddesk.go).
+	d.rounds.run(func() {
+		if goneDesksSwept {
+			d.sweepGoneDesks()
+		}
+		if deadDesksSwept {
+			d.sweepDeadDesks()
+		}
+	})
 	// Plain hires whose launcher went while Smolcorp was stopped are ended (plainhireend.go).
 	if plainHiresSwept {
 		d.sweepPlainHires()
@@ -800,10 +825,10 @@ func (d *Deck) changed() {
 	d.photoDesksMoved()
 	d.keepT3Seats()
 	state := d.snapshot()
-	var page []byte // with the owner's board, for the page's column alone (ownerboard.go)
+	var page []byte // with the owner's board, for the page's column alone (ownerboard.go), and a GM let in without a click (gmremember.go)
 	for stream := range d.streams {
 		if stream.ownerBoard && page == nil {
-			page = d.withOwnerBoard(state)
+			page = d.withRememberedLine(d.withOwnerBoard(state))
 		}
 		if stream.ownerBoard {
 			stream.send(page)
@@ -1389,7 +1414,7 @@ func (d *Deck) attachAs(phone, userAgent string) *eventStream {
 	d.streams[stream] = phone
 	state := d.snapshot()
 	if stream.ownerBoard {
-		state = d.withOwnerBoard(state)
+		state = d.withRememberedLine(d.withOwnerBoard(state))
 	}
 	stream.send(state)
 	return stream

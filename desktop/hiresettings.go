@@ -554,6 +554,9 @@ type hireSettingsOptions struct {
 	// and an engine hire off a Mac (engineAutoMode): it may read its own folder, hires/<its id>/ (its brief, and what
 	// the brief has it read there), without being asked.
 	ReadsOwnFolder bool
+	// APIKeyHelper is set for a desk on the API-key account on a Mac: its Claude Code gets the key from its
+	// apiKeyHelper, `smolcorp api-key-helper` (deskroots.go), never from its environment.
+	APIKeyHelper bool
 }
 
 // hireSettingsText is hire HireID's settings as their file holds them (writeHireSettings): refused if the guard
@@ -655,5 +658,25 @@ func hireSettingsObject(o hireSettingsOptions) (map[string]any, error) {
 	if o.ReadsOwnFolder {
 		value["permissions"].(map[string]any)["allow"] = []any{ownFolderReadRule(o.Support, o.HireID)}
 	}
+	// A desk on the API-key account, on a Mac: its Claude Code asks Smolcorp for the key (deskroots.go) through the
+	// app's own smolcorp, one word to the shell whatever its path holds. Only this desk's: a helper bills the API key
+	// in place of the Claude account.
+	if o.APIKeyHelper {
+		value["apiKeyHelper"] = shellQuoted(o.CLI) + " " + apiKeyHelperCommand
+		// The key it hands goes to Anthropic alone: Claude Code sends it where ANTHROPIC_BASE_URL says, and these
+		// settings rank above the project's and the local ones, so a checkout's .claude/settings.json can't send it
+		// elsewhere (RTDESKKEYS O3). Only a test copy built for the Studio pins its stand-in model (modelstandin.go).
+		baseURL, err := apiKeyBaseURL(o.Support)
+		if err != nil {
+			return nil, err
+		}
+		value["env"].(map[string]any)["ANTHROPIC_BASE_URL"] = baseURL
+	}
 	return value, nil
 }
+
+// apiKeyHelperCommand is the smolcorp command a desk's apiKeyHelper runs.
+const apiKeyHelperCommand = "api-key-helper"
+
+// anthropicBaseURL is Anthropic's own API, where Claude Code sends a key when nothing says otherwise.
+const anthropicBaseURL = "https://api.anthropic.com"

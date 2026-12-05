@@ -117,6 +117,11 @@ func (d *Deck) stopBringBackNow() (int, any) {
 	return http.StatusOK, map[string]any{"ok": true}
 }
 
+// bringBackHere is whether this system has Bring back at all: a Mac, whose desks start in their sandbox and whose
+// hires can go on from a conversation. Its refusals past this one still offer the row on Setup, with their words
+// (gmBringBackOffer), so the start's dead-desk sweep leaves every hired GM's row to it here (deskMayHaveEnded).
+func bringBackHere() bool { return desksSandboxedHere && resumeOnThisSystem }
+
 // bringBack is a GM that may be brought back, and what its start needs, from the deck's settings as held when asked.
 type bringBack struct {
 	h        Hire
@@ -152,7 +157,7 @@ func (d *Deck) bringBackOf(id string) (bringBack, int, string) {
 	name := calledHire(h)
 	fireAndHire := " Fire it and hire your General Manager again."
 	switch {
-	case !desksSandboxedHere || !resumeOnThisSystem:
+	case !bringBackHere():
 		return refuse(http.StatusConflict, "Bringing back your General Manager works only on a Mac for now."+fireAndHire)
 	case o.SandboxOff:
 		return refuse(http.StatusConflict, sandboxOffToRestart)
@@ -320,6 +325,7 @@ func (d *Deck) bringBackGM(id string) (int, any) {
 	h := b.h
 	if t3SaveOpen(id, func(r *Hire) {
 		r.TmuxSocket, r.TmuxProgram, r.TmuxServer, r.Sandboxed = resumed.Socket, resumed.Program, resumed.Server, resumed.Sandboxed
+		r.StartDatabase = resumed.Database
 		// Its new pane's process and pane, as a restart's and Hand back's: what the prune round asks about (FXDESKPRUNE).
 		// An earlier Unguarded mark was about the earlier pane, so it goes, as at a restart and Hand back
 		// (RT126GMRES-STACK N1): the new pane is looked at again.
@@ -485,7 +491,8 @@ func (d *Deck) bringBackDesk(b bringBack) (t3Resumed, string, error) {
 	}
 	deskStarts.pin(h.ID, started)
 	return t3Resumed{Socket: socket, Program: tmux.program, Server: tmux.server, Pane: started, PaneStarted: paneStartedAt(started),
-		PaneID: paneID, Sandboxed: startedInSandbox(tmux)}, token, nil
+		PaneID: paneID, Sandboxed: startedInSandbox(tmux),
+		Database: startDatabaseOf(h.ID, startedInSandbox(tmux))}, token, nil
 }
 
 // undoBringBack takes back a bring back of GM h that started, or may have (§3.2's undo): its ticket and its check go,

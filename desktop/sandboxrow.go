@@ -21,6 +21,11 @@ import (
 const (
 	noSandboxToRestart  = "Desks on this computer don't start in a sandbox yet, so there's none to restart them in."
 	sandboxOffToRestart = "The sandbox is off, so the desk would start without it again. Turn the sandbox on first."
+	// taggedFireAndHire ends the refusal for a desk in its sandbox that Setup can't restart and tags "Restart to
+	// apply", whatever the tag (SSH's, the images' or the databases'): such a desk doesn't start again by itself
+	// (restartRefusal; RTRMBFINALR3 O3). taggedFireAndHireGM, the hired General Manager's.
+	taggedFireAndHire   = "It keeps what its sandbox allowed when it started until it stops, so fire it and hire it again."
+	taggedFireAndHireGM = "It keeps what its sandbox allowed when it started until it stops, so fire it and hire it again on Easy setup."
 	// gmSandboxOffLine ends the GM's introduction while the owner has the sandbox off (§A5.2, AQ1).
 	gmSandboxOffLine = "Smolcorp's sandbox is off: the owner turned it off in Setup, so you and the desks started now " +
 		"run without it, each tagged No sandbox. Only the owner can turn it back on."
@@ -30,16 +35,22 @@ const (
 		"change what you can. What Smolcorp does here instead: the fence and the guard refuse the commands you've barred " +
 		"and keep Claude Code out of your .env files and keys, and a desk can't loosen them while Smolcorp runs. Setup's " +
 		"key stays in Smolcorp's memory, and the setup link works once. Each desk has keys of its own, and Smolcorp " +
-		"keeps only their fingerprints. The General Manager's token is only in its own desk's environment, never in a " +
-		"file. See Keys, records and the guard in Smolcorp's docs."
+		"keeps only their fingerprints. The General Manager's token is in its own environment and in everything it " +
+		"starts, where any program of yours can read it. See Keys, records and the guard in Smolcorp's docs."
 )
 
 // restartRefusal is why desk h can't be restarted in its sandbox from Setup, or "" with the role and the account's
-// config folder ("" for ~/.claude's) to start it with, from roles and the saved accounts. toApply: h runs in its
-// sandbox, but started before a change it needs a restart for (restartToApply). Each refusal says what to do instead.
-func restartRefusal(h Hire, roles []Role, saved []claudeProfile, sandboxOff, toApply bool) (Role, string, string) {
+// config folder ("" for ~/.claude's) to start it with, from roles and the saved accounts. apply is h's "Restart to
+// apply" tag (toApply), "" for none: h runs in its sandbox, but started before a change it needs a restart for. Each
+// refusal says what to do instead. One for a tagged desk in its sandbox says it keeps what its sandbox allowed, not "to
+// have it in its sandbox", which it is already, whatever its tag (RTRMBFINALR2 O3, RTRMBFINALR3 O3).
+func restartRefusal(h Hire, roles []Role, saved []claudeProfile, sandboxOff bool, apply string) (Role, string, string) {
 	name := calledHire(h)
 	fireAndHire := " To have it in its sandbox, fire it and hire it again."
+	gmFireAndHire := " Fire it and hire it again on Easy setup, and it starts in its sandbox."
+	if inSandbox(h) && apply != "" {
+		fireAndHire, gmFireAndHire = " "+taggedFireAndHire, " "+taggedFireAndHireGM
+	}
 	refuse := func(why string) (Role, string, string) { return Role{}, "", why }
 	role := Role{ID: h.Role, Name: h.Name, Agent: string(Claude)}
 	if i := slices.IndexFunc(roles, func(r Role) bool { return r.ID == h.Role }); i >= 0 {
@@ -50,7 +61,7 @@ func restartRefusal(h Hire, roles []Role, saved []claudeProfile, sandboxOff, toA
 		return refuse(noSandboxToRestart)
 	case sandboxOff:
 		return refuse(sandboxOffToRestart)
-	case inSandbox(h) && !toApply:
+	case inSandbox(h) && apply == "":
 		return refuse(name + " runs in its sandbox already.")
 	// A Codex, Gemini CLI, OpenCode or Grok desk, hired while the switch was off: a hire of it again is refused now, so
 	// the row says so rather than "fire it and hire it again" (FXPLANTSTERMR4, the R3 review's N2).
@@ -61,8 +72,7 @@ func restartRefusal(h Hire, roles []Role, saved []claudeProfile, sandboxOff, toA
 	case h.Engine == t3Engine:
 		return refuse(name + " runs in T3 Code, which has no sandbox." + fireAndHire)
 	case h.Role == gmRole:
-		return refuse("Your General Manager isn't restarted here, as its token would stop working. Fire it and hire it " +
-			"again on Easy setup, and it starts in its sandbox.")
+		return refuse("Your General Manager isn't restarted here, as its token would stop working." + gmFireAndHire)
 	case !onOwnTmux(h):
 		return refuse(name + " wasn't started in a tmux of Smolcorp's own, so it can't be restarted here." + fireAndHire)
 	case h.Account == apiKeyAccountName:
@@ -209,24 +219,23 @@ func deskCheckedOf(id string) sandboxChecked {
 	return checked.desks[id]
 }
 
-// toApply is restartToApply's tags, once a desk's start was checked: with none, nothing is dialed. dial false
-// dials nothing at all (restartToApplyKnown): Start here's, which isn't the page's alone. Then each of hires whose own
-// profile is from before the images (imageRestartTags), from the records, so desks started before the core's own start
-// are tagged too, which checked.desks never holds (RT126IMGDR4's N1); a desk with both says both.
-func toApply(optIn, dial bool, hires []Hire, roles []Role) map[string]string {
+// toApply is restartToApply's tags, hires' rows read for the databases' with offAt when the opt-in last went off: with
+// no desk's start checked, nothing is dialed. dial false dials nothing at all (restartToApplyKnown): Start here's,
+// which isn't the page's alone. Then each of hires whose own profile is from before the images (imageRestartTags),
+// from the records, so desks started before the core's own start are tagged too, which checked.desks never holds
+// (RT126IMGDR4's N1); a desk with both says both.
+func toApply(optIn, dial bool, hires []Hire, roles []Role, offAt int64) map[string]string {
 	if !desksSandboxedHere {
 		return map[string]string{}
 	}
 	checked.Lock()
 	none := len(checked.desks) == 0
 	checked.Unlock()
-	tags := map[string]string{}
-	switch {
-	case none:
-	case !dial:
-		tags = restartToApplyKnown(optIn)
-	default:
-		tags = restartToApply(optIn)
+	var tags map[string]string
+	if dial && !none {
+		tags = restartToApply(optIn, hires, offAt)
+	} else {
+		tags = restartToApplyKnown(optIn, hires, offAt)
 	}
 	for id, words := range imageRestartTags(hires, roles) {
 		if tags[id] != "" {
@@ -238,15 +247,16 @@ func toApply(optIn, dial bool, hires []Hire, roles []Role) map[string]string {
 }
 
 // sandboxRow is what GET /setup/sandbox says besides SA-X13's switch and tags: for each desk, whether "Restart in
-// the sandbox" is offered (restart) or why not (restartWhy), and a desk's "restart to apply" (apply); how many desks
+// the sandbox" is offered (restart) or why not (restartWhy), a desk's "restart to apply" (apply), and a desk on the API
+// key's mark from this version's first start (keyMark, cutOverKeyMark); how many desks
 // run without the sandbox, a GM started by hand among them (§A5.3's count); Remote Login as last found ("on", "off",
 // or "" before any desk start checked it); and AQ21's opt-in.
 func (d *Deck) sandboxRow(state map[string]any, hires []Hire) {
 	d.mu.Lock()
-	off, optIn, byHand := d.config.SandboxOff, d.config.LocalDatabaseAsksPassword, d.startedByHand()
+	off, optIn, byHand, offAt := d.config.SandboxOff, d.config.LocalDatabaseAsksPassword, d.startedByHand(), d.config.DatabaseOptInOffAt
 	roles, saved := slices.Clone(d.config.Roles), slices.Clone(d.config.ClaudeProfiles)
 	d.mu.Unlock()
-	apply := toApply(optIn, true, hires, roles)
+	apply, roots := toApply(optIn, true, hires, roles, offAt), readRegistry(registryPath(), false).roots
 	desks, _ := state["desks"].([]map[string]any)
 	unsandboxed := 0
 	if byHand && desksSandboxedHere {
@@ -263,6 +273,10 @@ func (d *Deck) sandboxRow(state map[string]any, hires []Hire) {
 		}
 		h := hires[i]
 		words := apply[h.ID]
+		// A desk on the API key started before its key was handed over (deskroots.go): what the owner does about it.
+		if mark := cutOverKeyMark(h, roots); mark != "" {
+			desk["keyMark"] = mark
+		}
 		if !inSandbox(h) && desksSandboxedHere {
 			unsandboxed++
 		} else if words == "" {
@@ -271,7 +285,7 @@ func (d *Deck) sandboxRow(state map[string]any, hires []Hire) {
 		if words != "" && inSandbox(h) {
 			desk["apply"] = words
 		}
-		if _, _, why := restartRefusal(h, roles, saved, off, words != ""); why == "" {
+		if _, _, why := restartRefusal(h, roles, saved, off, words); why == "" {
 			desk["restart"] = true
 		} else {
 			desk["restartWhy"] = why
@@ -336,10 +350,21 @@ func (d *Deck) sandboxCheck(hires []Hire) check {
 		return check{ID: "sandbox", Status: checkInfo, Title: "No sandbox on this computer yet", Detail: noSandboxHere}
 	}
 	d.mu.Lock()
-	off, optIn, byHand := d.config.SandboxOff, d.config.LocalDatabaseAsksPassword, d.startedByHand()
+	off, optIn, byHand, offAt := d.config.SandboxOff, d.config.LocalDatabaseAsksPassword, d.startedByHand(), d.config.DatabaseOptInOffAt
+	roles, saved := slices.Clone(d.config.Roles), slices.Clone(d.config.ClaudeProfiles)
 	d.mu.Unlock()
 	c := check{ID: "sandbox", Status: checkTodo, Title: "Desks run in their sandbox"}
-	unsandboxed, apply := 0, len(toApply(optIn, false, nil, nil)) // a change on this Mac: not the images' tag
+	// A change on this Mac, the databases' rows among them: not the images' tag. Those Setup can't restart (an
+	// API-key desk, the hired GM, a desk whose account is gone: restartRefusal) are counted apart (RTRMBFINALR2 O3).
+	tags := restartToApplyKnown(optIn, hires, offAt)
+	unsandboxed, apply, stuck := 0, len(tags), 0
+	for _, h := range hires {
+		if words := tags[h.ID]; words != "" {
+			if _, _, why := restartRefusal(h, roles, saved, off, words); why != "" {
+				stuck++
+			}
+		}
+	}
 	if byHand {
 		unsandboxed++
 	}
@@ -364,13 +389,14 @@ func (d *Deck) sandboxCheck(hires []Hire) check {
 			"Hires and roles, under Sandbox."
 	case unsandboxed > 0:
 		run := map[bool]string{true: " runs", false: " run"}[unsandboxed == 1]
+		all := map[bool]string{true: "it", false: "them"}[unsandboxed == 1] // every desk without it, 1 or more
 		c.Detail = "The sandbox doesn't protect Smolcorp's keys while " + desks(unsandboxed) + run + " without it. See " +
 			"which in Hires and roles, under Sandbox"
 		// A plain hire can't be restarted there (its row says so): it's fired and hired again, or left to finish.
 		them, their := map[bool]string{true: "it", false: "them"}[plain == 1], map[bool]string{true: "its", false: "their"}[plain == 1]
 		switch {
 		case plain == 0:
-			c.Detail += ", and restart them there, or let them finish."
+			c.Detail += ", and restart " + all + " there, or let " + all + " finish."
 		case plain == unsandboxed:
 			c.Detail += ". Setup can't restart " + them + " in " + their + " sandbox: fire " + them + " and hire " + them +
 				" again, or let " + them + " finish."
@@ -379,8 +405,20 @@ func (d *Deck) sandboxCheck(hires []Hire) check {
 				" of them: fire " + them + " and hire " + them + " again."
 		}
 	case apply > 0:
-		c.Detail = desks(apply) + " started before a change on this Mac, and keep what their sandbox allowed then. " +
-			"Restart them in Hires and roles, under Sandbox."
+		// 1 desk, or several (RTRMBFINALR3's grammar nit).
+		keeps := map[bool]string{true: " keeps what its", false: " keep what their"}[apply == 1]
+		all := map[bool]string{true: "it", false: "them"}[apply == 1]
+		c.Detail = desks(apply) + " started before a change on this Mac, and" + keeps + " sandbox allowed then."
+		them := map[bool]string{true: "it", false: "them"}[stuck == 1]
+		switch {
+		case stuck == 0:
+			c.Detail += " Restart " + all + " in Hires and roles, under Sandbox."
+		case stuck == apply:
+			c.Detail += " Setup can't restart " + them + ": fire " + them + " and hire " + them + " again, or let " + them + " finish."
+		default:
+			c.Detail += " Restart them in Hires and roles, under Sandbox. Setup can't restart " + strconv.Itoa(stuck) +
+				" of them: fire " + them + " and hire " + them + " again."
+		}
 	default:
 		c.Status = checkOK
 		c.Detail = "Each desk starts in a sandbox of its own: it can't read Smolcorp's keys, or change another desk's work " +

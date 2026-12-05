@@ -62,6 +62,10 @@ func isolate(t *testing.T) string {
 	swept := goneDesksSwept
 	goneDesksSwept = false
 	t.Cleanup(func() { goneDesksSwept = swept })
+	// Nor the start's mark of open desks whose session had ended (deaddesk.go): a test marks itself.
+	deadSwept := deadDesksSwept
+	deadDesksSwept = false
+	t.Cleanup(func() { deadDesksSwept = deadSwept })
 	// Nor the start's sweep of gone desks' own temp folders (desktemp.go): a test sweeps itself.
 	tempsSwept := deskTempsSwept
 	deskTempsSwept = false
@@ -79,6 +83,7 @@ func isolate(t *testing.T) string {
 	plainHiresSwept = false
 	t.Cleanup(func() { plainHiresSwept = plainSwept })
 	t.Cleanup(func() { goneDesksListed.Lock(); clear(goneDesksListed.lines); goneDesksListed.Unlock() })
+	t.Cleanup(func() { deadDesksLine.Lock(); deadDesksLine.line = ""; deadDesksLine.Unlock() })
 	return homeDir
 }
 
@@ -146,9 +151,15 @@ func scriptSettingsWord(script string) string {
 
 // planText is a desk's start plan as the tests read it: one change a line (unset NAME, export NAME='value', the
 // PATH's first folder, the API key read from the secret store), then the command, each word shell-quoted. It is
-// never run, nor written anywhere: a desk's start reaches its pane only through its ticket (deskstart.go).
+// never run, nor written anywhere: a desk's start reaches its pane only through its ticket (deskstart.go). On a Mac
+// the keys the start keeps for the desk's asks (deskroots.go), in no change, come first as comments.
 func planText(p deskPlan) string {
 	var text strings.Builder
+	for _, kept := range [][2]string{{hireKeyEnvironment, p.SendKey}, {hookKeyEnvironment, p.HookKey}} {
+		if kept[1] != "" {
+			text.WriteString("# handed over when it asks: " + kept[0] + "=" + shellQuoted(kept[1]) + "\n")
+		}
+	}
 	for _, change := range p.Changes {
 		if change.Unset {
 			text.WriteString("unset " + change.Name + "\n")

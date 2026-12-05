@@ -1415,7 +1415,7 @@ func demoSegments(line string, escapes bool) [][]string {
 // Anything it can't read is refused: a fence that fails open isn't one.
 // demoFenceHere is a fence on this computer, for the session it runs in, before its root and roles are read.
 func demoFenceHere() demoFence {
-	return demoFence{home: homeDir, support: resolveExisting(supportDir), team: demoTeamHere, hireSession: strings.TrimSpace(os.Getenv(hireKeyEnvironment)) != "",
+	return demoFence{home: homeDir, support: resolveExisting(supportDir), team: demoTeamHere, hireSession: isHireEnvironment(os.Getenv),
 		hires: func() []Hire { return readRegistry(registryPath(), false).hires }}
 }
 

@@ -531,3 +531,34 @@ func TestAPlainHireStartsOnItsNamedAccountAndNeverInATestCopy(t *testing.T) {
 		t.Errorf("a test copy's office hire: %d %s", status, message)
 	}
 }
+
+// RTGMHAND N1: under the Mac app, the General Manager on an agent that isn't Claude Code, with the sandbox switched off,
+// would go the plain way, whose launcher sets the GM's token on the agent, where any program of the owner's can read
+// it. It's refused in words instead, before anything is opened or made: no window, no token, no start kept.
+func TestOnAMacTheGMOnAnotherAgentIsRefusedRatherThanGivenItsTokenThePlainWay(t *testing.T) {
+	d, r, h := engineDeck(t)
+	ran := macApp(t, d)
+	d.mu.Lock()
+	d.config.SandboxOff = true
+	before := d.gmToken
+	d.mu.Unlock()
+	for _, agent := range []Agent{Codex, Gemini, OpenCode, Grok} {
+		d.mu.Lock()
+		d.config.Roles = []Role{{ID: gmRole, Name: "General Manager", Agent: string(agent)}}
+		d.lastHire, d.gmLastHire = time.Time{}, time.Time{}
+		d.mu.Unlock()
+		status, message := d.hireWith(hireSpec{roleID: gmRole, fromSetup: true, extra: &setupHire{Role: gmRole}})
+		if status != http.StatusConflict || message != macGMNeedsClaude {
+			t.Errorf("the GM on %s, the switch off: %d %s", agent, status, message)
+		}
+		d.mu.Lock()
+		token, pending, cooling := d.gmToken, len(d.hires), !d.lastHire.IsZero()
+		d.mu.Unlock()
+		if token != before || pending != 0 || cooling {
+			t.Errorf("the GM on %s: a token made %v, %d starts kept, the cooldown spent %v", agent, token != before, pending, cooling)
+		}
+		if len(*ran)+len(h.windows)+len(r.tmux.asked) != 0 || len(registered(t)) != 0 {
+			t.Errorf("the GM on %s: something was opened or made: %q %q %q", agent, *ran, h.windows, r.tmux.asked)
+		}
+	}
+}

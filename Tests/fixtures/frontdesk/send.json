@@ -24,7 +24,7 @@
   "text-the-hire-gets": "— from the GM (Smolcorp), message gm-2026-11-01-001\n\nPlease look at the login change first.",
   "text-from-the-page": "— from the owner (Smolcorp), message <id>",
   "from-a-hire": {
-    "how": "the hire sends its own key, from its environment SMOLCORP_HIRE_KEY, in the header x-smolcorp-hire-key (never the GM token). The app finds the hire from the key; nothing in the body can name another sender.",
+    "how": "the hire sends its own key (on a Mac, asked of Smolcorp by `smolcorp`; elsewhere from its environment SMOLCORP_HIRE_KEY), in the header x-smolcorp-hire-key (never the GM token). The app finds the hire from the key; nothing in the body can name another sender.",
     "to-the-gm": {"request": {"to": "gm", "text": "Review done.", "id": "h-001"}, "answer": {"id": "h-001", "state": "delivered", "to": "gm", "size": 12, "note": "Kept for the GM to read; not typed into its session."}},
     "to-another-hire": "403 unless the pair was allowed with POST /setup/gm/contacts; an unknown name gets the same 403",
     "text-the-other-hire-gets": "— from hire Rev [abcdef123456] (Smolcorp), message <id>\n\n<text>",

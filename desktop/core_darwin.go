@@ -211,10 +211,18 @@ const coreRefusal = "smolcorp core is Smolcorp.app's engine, started by the app 
 // and try again, as the Swift engine's server did.
 const corePortInUse = 48
 
-// coreFailedStatus is the status the engine ends with when it couldn't serve: corePortInUse for a port that's
-// taken, 1 for anything else.
+// coreLoopbackTaken is the status the engine ends with when another program holds its port on this Mac's own address
+// (listen.go's loopbackTaken): the app (GoCore.loopbackTakenStatus) says that in its menu, and tries again.
+const coreLoopbackTaken = 4
+
+// coreFailedStatus is the status the engine ends with when it couldn't serve: coreLoopbackTaken for its port taken on
+// this Mac's own address, corePortInUse for a port that's taken, 1 for anything else.
 func coreFailedStatus(err error) int {
-	if errors.Is(err, syscall.EADDRINUSE) {
+	var loopback *loopbackTakenError
+	switch {
+	case errors.As(err, &loopback):
+		return coreLoopbackTaken
+	case errors.Is(err, syscall.EADDRINUSE):
 		return corePortInUse
 	}
 	return 1

@@ -248,15 +248,27 @@ func forgetGoneDesk(id string) {
 	goneDesksListed.Unlock()
 }
 
-// goneDesksStanding are the start's lines still standing, in order.
+// deadDesksLine is the start's line on Setup about the desks it marked failed because their session had ended
+// (deaddesk.go), "" for none: it stands until the next start.
+var deadDesksLine = struct {
+	sync.Mutex
+	line string
+}{}
+
+// goneDesksStanding are the start's lines still standing, in order, then its line about the desks it marked failed.
 func goneDesksStanding() []string {
 	goneDesksListed.Lock()
-	defer goneDesksListed.Unlock()
 	lines := []string{}
 	for _, line := range goneDesksListed.lines {
 		lines = append(lines, line)
 	}
+	goneDesksListed.Unlock()
 	sort.Strings(lines)
+	deadDesksLine.Lock()
+	if deadDesksLine.line != "" {
+		lines = append(lines, deadDesksLine.line)
+	}
+	deadDesksLine.Unlock()
 	return lines
 }
 

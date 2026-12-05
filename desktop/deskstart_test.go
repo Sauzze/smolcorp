@@ -3,6 +3,9 @@
 package desktop
 
 import (
+	"bytes"
+	"fmt"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -52,6 +55,14 @@ func startedSettings(t *testing.T, hireID string) string {
 func TestAnAPIKeyHireReadsTheKeyAsItStartsAndStopsWithoutIt(t *testing.T) {
 	isolate(t)
 	plan, _ := hireStart{Role: testHireRole(), Message: "go", APIKey: true}.plan()
+	if gmHandOverHere {
+		// On a Mac the desk's Claude Code asks for the key through its apiKeyHelper (deskroots.go): the start reads
+		// nothing. What follows is deskEnvironment's own reading, as off a Mac.
+		if plan.APIKey {
+			t.Errorf("on a Mac the start reads the key: %+v", plan)
+		}
+		plan.APIKey = true
+	}
 	if !plan.APIKey || strings.Contains(planText(plan), "sk-ant") {
 		t.Errorf("plan:\n%s", planText(plan))
 	}
@@ -446,8 +457,9 @@ func TestADeskStartsByItsTicketWithNoScriptNoShellAndNoKeyInTmux(t *testing.T) {
 	}
 	env, _ := os.ReadFile(filepath.Join(out, "env"))
 	lines := strings.Split(string(env), "\n")
-	if !slices.Contains(lines, hireKeyEnvironment+"="+key) {
-		t.Error("the agent's environment lacks its key")
+	// Its key (on a Mac, its marker alone: the key is handed over when it asks, deskroots.go).
+	if !slices.Contains(lines, startKeyLine(hireKeyEnvironment, key, plan.StartID)) || gmHandOverHere && strings.Contains(string(env), key) {
+		t.Error("the agent's environment lacks its key, or on a Mac its marker, or holds the key on a Mac")
 	}
 	for _, kept := range []string{"TERM=", "TMUX_PANE="} { // the terminal's own, from tmux
 		if !slices.ContainsFunc(lines, func(l string) bool { return strings.HasPrefix(l, kept) }) {
@@ -488,4 +500,184 @@ func tmuxSays(t *testing.T, tmux, socket string, args ...string) string {
 		t.Fatalf("tmux %q: %v %s", args, err, out)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// RTGMHANDR1 O-B: a key's ask naming another port is refused for that, before its kind is looked at, whatever the kind:
+// the desk's kinds (hire, hook, api) never reach their own checks with a port that isn't this core's.
+func TestEveryKeysAskNamingAnotherPortIsRefusedBeforeItsKind(t *testing.T) {
+	servingNow(t, true)
+	askedGM, askedDesk := 0, 0
+	s := &deskStarter{}
+	s.handKind(handKindGM, func(net.Conn, string) string { askedGM++; return "fake-gm-key" })
+	s.handKeysTo(func(_ net.Conn, kind, _ string) string { askedDesk++; return "fake-" + kind + "-key" })
+	port, other := strconv.Itoa(Port), strconv.Itoa(Port+1)
+	for _, c := range []struct{ line, want string }{
+		{"hire " + other + " fake-start-1", handoverNotThisPort},
+		{"hook " + other, handoverNotThisPort},
+		{"api " + other + " fake-start-1", handoverNotThisPort},
+		{"hire fake-start-1 " + port, handoverNotThisPort},
+		{"gm " + other, handoverNotThisPort},
+		{"token " + other + " fake-start-1", handoverNotThisPort},
+		{"token " + port + " fake-start-1", deskHandUnknown},
+		{"hire " + port + " fake-start-1", "fake-hire-key"},
+		{"gm " + port, "fake-gm-key"},
+	} {
+		if got := s.handOver(nil, strings.Fields(c.line)); got != c.want {
+			t.Errorf("%q: %q, want %q", c.line, got, c.want)
+		}
+	}
+	if askedGM != 1 || askedDesk != 1 {
+		t.Errorf("the GM's own checks ran %d times and a desk's %d, want once each (their own port alone)", askedGM, askedDesk)
+	}
+}
+
+// servingNow has the core hold its port for the test (serving: Serve sets it once it listens), or not: a key's ask is
+// answered only then (handOver).
+func servingNow(t *testing.T, now bool) {
+	t.Helper()
+	was := serving.Load()
+	serving.Store(now)
+	t.Cleanup(func() { serving.Store(was) })
+}
+
+// RTGMHANDR2 B3: until the core holds its port, no key's ask is answered, whatever its kind: the kinds that come later
+// (hire, hook, api) included. The port is checked first, as before.
+func TestNoKeysAskIsAnsweredBeforeTheCoreHoldsItsPort(t *testing.T) {
+	servingNow(t, false)
+	asked, askedDesk := 0, 0
+	s := &deskStarter{}
+	s.handKind(handKindGM, func(net.Conn, string) string { asked++; return "fake-gm-key" })
+	s.handKeysTo(func(_ net.Conn, kind, _ string) string { askedDesk++; return "fake-" + kind + "-key" })
+	port, other := strconv.Itoa(Port), strconv.Itoa(Port+1)
+	for _, c := range []struct{ line, want string }{
+		{"gm " + port, handoverNotServing},
+		{"gm " + port + " fake-start-1", handoverNotServing},
+		{"hire " + port + " fake-start-1", handoverNotServing},
+		{"hook " + port, handoverNotServing},
+		{"api " + port + " fake-start-1", handoverNotServing},
+		{"gm " + other, handoverNotThisPort},
+	} {
+		if got := s.handOver(nil, strings.Fields(c.line)); got != c.want {
+			t.Errorf("before the core holds its port, %q: %q, want %q", c.line, got, c.want)
+		}
+	}
+	if asked != 0 || askedDesk != 0 {
+		t.Errorf("the GM's own checks ran %d times and a desk's %d before the core held its port", asked, askedDesk)
+	}
+	serving.Store(true)
+	if got := s.handOver(nil, []string{"gm", port}); got != "fake-gm-key" || asked != 1 {
+		t.Errorf("once it holds it: %q, the GM's checks ran %d times", got, asked)
+	}
+	if got := s.handOver(nil, []string{"hook", port}); got != "fake-hook-key" || askedDesk != 1 {
+		t.Errorf("once it holds it, a desk's: %q, its checks ran %d times", got, askedDesk)
+	}
+}
+
+// RTDESKKEYSR3 O2: the core that stops serving its port while a kind's checks run (they walk processes) hands
+// nothing over: serving is read again after them, and the answer is the same refusal as before the core held it.
+func TestAKeysAskIsRefusedWhenTheCoreStopsServingDuringItsChecks(t *testing.T) {
+	servingNow(t, true)
+	s := &deskStarter{}
+	s.handKind(handKindGM, func(net.Conn, string) string { serving.Store(false); return "fake-gm-key" })
+	s.handKeysTo(func(_ net.Conn, kind, _ string) string { serving.Store(false); return "fake-" + kind + "-key" })
+	port := strconv.Itoa(Port)
+	for _, line := range []string{"gm " + port, "hire " + port + " fake-start-1", "hook " + port, "api " + port + " fake-start-1"} {
+		serving.Store(true)
+		if got := s.handOver(nil, strings.Fields(line)); got != handoverNotServing {
+			t.Errorf("%q, serving went false during its checks: %q, want %q", line, got, handoverNotServing)
+		}
+	}
+	s.handKeysTo(func(_ net.Conn, kind, _ string) string { return "fake-" + kind + "-key" })
+	serving.Store(true)
+	if got := s.handOver(nil, []string{"hire", port, "fake-start-1"}); got != "fake-hire-key" {
+		t.Errorf("serving all along: %q", got)
+	}
+}
+
+// RTGMHANDR1 O-D: any desk can connect to the desk-start socket, so a refused key's ask is said in the core's log once
+// a minute for each reason, never once per ask.
+func TestARefusedKeysAskIsLoggedOnceAMinuteForEachReason(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	keyRefusedLogged.Lock()
+	keyRefusedLogged.at = map[string]time.Time{}
+	keyRefusedLogged.Unlock()
+	now := time.Unix(1_800_000_000, 0)
+	swap(t, &keyRefusedNow, func() time.Time { return now })
+	s := &deskStarter{}
+	refuseEach := func(times int) {
+		for range times {
+			s.handOver(nil, []string{"gm", strconv.Itoa(Port + 1)})
+			gmHandOverRefused(gmHandNotGM)
+			gmHandOverRefused(gmHandOther)
+		}
+	}
+	counts := func() (port, notGM, other int) {
+		text := logged.String()
+		return strings.Count(text, strings.TrimPrefix(handoverNotThisPort, gmRefusalStart)),
+			strings.Count(text, strings.TrimPrefix(gmHandNotGM, gmRefusalStart)),
+			strings.Count(text, strings.TrimPrefix(gmHandOther, gmRefusalStart))
+	}
+	refuseEach(50)
+	if port, notGM, other := counts(); port != 1 || notGM != 1 || other != 1 {
+		t.Errorf("50 refusals of each reason in a moment: logged %d, %d and %d times, want once each", port, notGM, other)
+	}
+	now = now.Add(59 * time.Second)
+	refuseEach(5)
+	if port, notGM, other := counts(); port != 1 || notGM != 1 || other != 1 {
+		t.Errorf("59 s later: logged %d, %d and %d times in all, want once each", port, notGM, other)
+	}
+	now = now.Add(2 * time.Second)
+	refuseEach(5)
+	if port, notGM, other := counts(); port != 2 || notGM != 2 || other != 2 {
+		t.Errorf("61 s after the first: logged %d, %d and %d times in all, want twice each", port, notGM, other)
+	}
+}
+
+// RTGMHANDR2 B3's order, for a desk's kinds: a desk's refused ask is said in the core's log as the GM's is
+// (keyRefusedLog), once a minute for each kind and reason, never once per ask, in fixed words: a reason that isn't one
+// is said as an unknown kind's, never as it came.
+func TestADesksRefusedAskIsLoggedOnceAMinuteForEachKindAndReason(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	keyRefusedLogged.Lock()
+	keyRefusedLogged.at = map[string]time.Time{}
+	keyRefusedLogged.Unlock()
+	now := time.Unix(1_800_000_000, 0)
+	swap(t, &keyRefusedNow, func() time.Time { return now })
+	refusals := []struct{ kind, why string }{
+		{handKindHire, deskHandNoDesk}, {handKindHook, deskHandNoDesk}, {handKindAPI, deskHandNotAPI},
+		{handKindHire, "fake-send-key-0123456789"},
+	}
+	line := func(kind, why string) string {
+		return fmt.Sprintf("a desk's %q key wasn't handed over: %s", kind, strings.TrimPrefix(why, gmRefusalStart))
+	}
+	counts := func() []int {
+		var n []int
+		for _, r := range refusals[:3] {
+			n = append(n, strings.Count(logged.String(), line(r.kind, r.why)))
+		}
+		return append(n, strings.Count(logged.String(), line(handKindHire, deskHandUnknown)))
+	}
+	refuseEach := func(times int) {
+		for range times {
+			for _, r := range refusals {
+				deskHandOverRefused(r.kind, r.why)
+			}
+		}
+	}
+	refuseEach(50)
+	if got := counts(); !slices.Equal(got, []int{1, 1, 1, 1}) {
+		t.Errorf("50 refusals of each in a moment: logged %v times, want once each", got)
+	}
+	now = now.Add(61 * time.Second)
+	refuseEach(5)
+	if got := counts(); !slices.Equal(got, []int{2, 2, 2, 2}) {
+		t.Errorf("61 s after the first: logged %v times in all, want twice each", got)
+	}
+	if strings.Contains(logged.String(), "fake-send-key") {
+		t.Errorf("a reason that isn't one was said as it came: %q", logged.String())
+	}
 }

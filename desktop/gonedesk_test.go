@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -172,5 +173,12 @@ func TestTheEditNeverMarksAHireInAWindowOfItsOwnGone(t *testing.T) {
 	}
 	if now := readRegistry(registryPath(), false).hires[0]; !isOpen(now) {
 		t.Errorf("%+v", now)
+	}
+}
+
+// Setup's line about the start's gone and failed desks is told, not alarmed: one role fits both kinds (RTDEADHIRESR1 O3).
+func TestSetupsGoneDesksLineIsAStatus(t *testing.T) {
+	if page, err := os.ReadFile("../Resources/web/setup.html"); err != nil || !strings.Contains(string(page), `<p class="note" id="gone-desks" role="status" hidden></p>`) {
+		t.Errorf("setup.html lacks #gone-desks as a status: %v", err)
 	}
 }

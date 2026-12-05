@@ -52,7 +52,7 @@ const holdNotHere = "The hold is for a Mac's tests (their clipboard check): on t
 func RunHold(args []string) int { return runHold(args, os.Stdout, time.Now) }
 
 func runHold(args []string, out io.Writer, now func() time.Time) int {
-	if strings.TrimSpace(os.Getenv("SMOLCORP_HIRE_KEY")) != "" {
+	if isHireEnvironment(os.Getenv) {
 		// Not the fence (the hold key is, and the guard): a hire is simply told it's not its to hold.
 		fmt.Fprintln(out, "The hold is for you, not for a hire.")
 		return 2

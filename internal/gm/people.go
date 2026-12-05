@@ -100,10 +100,10 @@ func runPeople(cmd string, args []string, env Env, stdout, stderr io.Writer) int
 }
 
 // refuseHire is what a hire's environment gets from status and desks: a hire isn't a person, and no key is read.
-// It is a polite refusal, not a fence: a command line can empty or unset $SMOLCORP_HIRE_KEY first, and the guard's
-// rules (not this check) are what stand in the way of that.
+// It is a polite refusal, not a fence: a command line can empty or unset $SMOLCORP_HIRE_KEY and $SMOLCORP_HIRE_START
+// first, and the guard's rules (not this check) are what stand in the way of that.
 func refuseHire(e Env) error {
-	if strings.TrimSpace(e.Getenv(hireKeyEnv)) != "" {
+	if e.isHire() {
 		return &Error{Code: exitApp, Msg: "these commands are for you, not for a hire. A hire can only `smolcorp gm send`, `smolcorp gm preview` and `smolcorp gm owner propose`."}
 	}
 	return nil

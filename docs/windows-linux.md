@@ -47,6 +47,19 @@ pairing, the same agents, roles and hiring. What's different from the Mac:
   this from Setup: the General Manager's own fire of a team hire is refused
   as before, and tells it to ask you. A team hire's worktree stays, even if
   you asked to remove it.
+- **Remember this General Manager** (Windows). At the Allow of a General
+  Manager started by hand, tick it, and the same command comes back in
+  without a click for 7, 30 or 90 days, kept in Windows' Credential Manager.
+  The office says so each time, and Setup, the office and your phone can
+  forget it. Each time, a notice titled Smolcorp also comes up from its tray
+  icon, with Windows' notification sound. If Windows doesn't show it
+  (notifications turned off, or Focus Assist on), nothing else changes: the
+  line is still in the office and in Setup. Since hires have no sandbox here,
+  a hire, or any program of yours, that runs the same command gets in too: see
+  [A General Manager you start yourself](manager/README.md#a-general-manager-you-start-yourself)
+  and [What this doesn't stop](keys-and-guard.md#what-this-doesnt-stop). A
+  Mac has it too, in its Keychain. Linux has no General Manager started by
+  hand, so nothing to remember.
 - **No sandbox for hires yet.** Hires here run as you, held by the guard
   only, and Setup says so. The Windows and Linux sandboxes come in a
   later release.
@@ -101,9 +114,10 @@ key](manager/API.md#getting-a-tools-key)). The ask shows at the top of the
 window with a four-digit code, the folder it says it runs in, and the program
 that asked, as Windows names it, with the programs that started it. Nothing on
 Windows keeps a hire from asking too, so click **Allow** only for a command you
-just ran, once its code matches. A browser's Setup and your phone can't answer
-it. Without WebView2, and under `smolcorp serve`, these commands stop and say
-why.
+just ran, once its code matches (a remembered General Manager doesn't ask at
+all: see **Remember this General Manager** above). A browser's Setup and your
+phone can't answer it. Without WebView2, and under `smolcorp serve`, these
+commands stop and say why.
 
 Without WebView2, Setup opens in your browser as before, and changes things
 there: with a link that works once until a phone is paired, then with a yes on

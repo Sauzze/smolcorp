@@ -36,9 +36,10 @@ const hookRelayEnvironment = "SMOLCORP_HOOK_RELAY"
 const hookRelayPath = "/hook"
 
 // hookRelayFor is where a hook sends its event when it has no key of its own: the relay its launcher named, a whole
-// path, or "".
+// path, or "". A desk the core started has a key of its own (deskHook): its start's, or on a Mac the one the core
+// hands it by its marker (RTDESKKEYS O2), so it goes straight to the app, never through a relay, as before markers.
 func hookRelayFor(getenv func(string) string) string {
-	if strings.TrimSpace(getenv(hookKeyEnvironment)) != "" {
+	if deskHook(getenv) {
 		return "" // a desk's own key goes straight to the app
 	}
 	if relay := getenv(hookRelayEnvironment); filepath.IsAbs(relay) && filepath.Clean(relay) == relay {

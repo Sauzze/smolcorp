@@ -2145,6 +2145,9 @@
    * go as they did. Each desk keeps its own chips, from the bubble to the terminal and back. It plugs into both inputs
    * by TALK_BUBBLE.addInput (F-O). A phone's 📷 (deck.html) draws and keeps its photos with these same functions, given
    * to the page as AgentOffice.photo.
+   *
+   * A refusal said in red over the input (the card's why, or a red chip's words) goes at the next key pressed in it, at
+   * Send, at the next image added, or after QUIET, whichever comes first; a red chip stays red, its words on it.
    */
   const TALK_PHOTO = {
     /** Images with one message, at most (the computer keeps at most 8 waiting per desk). */
@@ -2163,6 +2166,8 @@
      */
     BUSY_AGAIN: 1000,
     BUSY_MOST: 8000,
+    /** How long a refusal stays said in red over the input, in ms, if nothing clears it first. */
+    QUIET: 8000,
     WORDS: {
       svg: 'An SVG drawing can\'t be sent: send it as a PNG or JPEG.',
       notImage: 'Only images go with a message.',
@@ -2195,7 +2200,10 @@
   .pt .talk-photo-line.refused { color: #f2a19b; }
   .talk-dropping { outline: 3px dashed #ff8a1f; outline-offset: -3px; }
   `,
-    /** Each page's chips, by desk: page → Map(id → { chips, why, sending }); the inputs showing them; its images' line. */
+    /**
+     * Each page's chips, by desk: page → Map(id → { chips, why, sending, red }), red counting what was said in red, so a
+     * QUIET timer for an older line does nothing; the inputs showing them; its images' line.
+     */
     pages: new WeakMap(),
     /** Chips made so far, for each one's key. */
     made: 0,
@@ -2344,10 +2352,10 @@
       return TALK_PHOTO.pages.get(page);
     },
 
-    /** A desk's chips on a page, made on first use: { chips, why, sending }. */
+    /** A desk's chips on a page, made on first use: { chips, why, sending, red }. */
     trayOf(page, id) {
       const trays = TALK_PHOTO.pageOf(page).trays;
-      if (!trays.has(id)) trays.set(id, { chips: [], why: '', sending: 0 });
+      if (!trays.has(id)) trays.set(id, { chips: [], why: '', sending: 0, red: 0 });
       return trays.get(id);
     },
 
@@ -2378,10 +2386,29 @@
         for (const part of mine.inputs) if (part.id() === id) part.draw();
       };
 
+      /** A red chip whose words are still said over the input. */
+      const loudChip = (c) => c.state === 'refused' && !c.hushed;
+
+      /** Desk `id`'s red line gone: its why, and its red chips' words (each chip stays red, its words on it). */
+      function hush(id) {
+        const tray = P.trayOf(page, id);
+        if (!tray.why && !tray.chips.some(loudChip)) return;
+        tray.why = '';
+        for (const c of tray.chips) if (loudChip(c)) c.hushed = true;
+        tray.red += 1;
+        refresh(id);
+      }
+
+      /** Something said in red for desk `id`: gone after QUIET, unless it went sooner or something newer was said. */
+      function loud(id) {
+        const tray = P.trayOf(page, id), at = ++tray.red;
+        win.setTimeout(() => tray.red === at && hush(id), P.QUIET);
+      }
+
       function draw() {
         const tray = desk ? P.trayOf(page, desk.id) : null, takes = desk ? P.takes(desk.card) : 'off';
         const chips = tray ? tray.chips : [], note = (desk && desk.card && desk.card.photo && desk.card.photo.note) || '';
-        const refused = chips.find((c) => c.state === 'refused');
+        const refused = chips.find(loudChip);
         const line = (tray && tray.why) || (refused && refused.words) || (chips.length ? note : '');
         const id = desk && desk.id, at = JSON.stringify([id, chips.map((c) => [c.key, c.state, c.url]), line, tray && tray.sending]);
         if (at === drawn) return;
@@ -2419,6 +2446,7 @@
       /** Images pasted or dropped on desk `id`: refused with the card's words, or each drawn again and kept. */
       function add(id, card, transfer) {
         const tray = P.trayOf(page, id), takes = P.takes(card), { files, others } = P.filesOf(transfer);
+        hush(id);
         if (takes !== 'ok') tray.why = takes;
         else {
           tray.why = others && !files.length ? P.WORDS.notImage : '';
@@ -2434,6 +2462,7 @@
             else mine.line = mine.line.then(() => keep(id, chip, file)).catch((err) => win.console.error(err));
           }
         }
+        if (tray.why || tray.chips.some(loudChip)) loud(id);
         refresh(id);
       }
 
@@ -2448,6 +2477,7 @@
           image = await P.redraw(win, file);
         } catch (err) {
           Object.assign(chip, { state: 'refused', words: (err && err.words) || P.WORDS.unread });
+          loud(id);
           return refresh(id);
         }
         if (chip.out) return;
@@ -2459,7 +2489,10 @@
           // Taken out while it was on its way: the computer forgets it at once
           if (chip.out) return page.post('/talk/photo', { session: id, drop: kept });
           Object.assign(chip, { state: 'staged', id: kept });
-        } else Object.assign(chip, { state: 'refused', words: !res ? P.WORDS.gone : res.ok ? P.WORDS.unread : await B.said(res) });
+        } else {
+          Object.assign(chip, { state: 'refused', words: !res ? P.WORDS.gone : res.ok ? P.WORDS.unread : await B.said(res) });
+          loud(id);
+        }
         refresh(id);
       }
 
@@ -2475,6 +2508,8 @@
         refresh(id);
       }
 
+      // A key pressed in the input: what was said in red goes.
+      input.addEventListener('keydown', () => desk && hush(desk.id));
       // A paste of an image is ours; a paste of words is the input's, untouched.
       input.addEventListener('paste', (e) => {
         if (!desk || P.takes(desk.card) === 'off' || input.readOnly) return;
@@ -2519,6 +2554,8 @@
          */
         take() {
           const id = desk && desk.id, tray = id ? P.trayOf(page, id) : null;
+          // Send: what was said in red goes, whether or not there are images
+          if (id) hush(id);
           if (!tray || !tray.chips.length) return { has: false, fields: {}, done() {} };
           // Not while the same images are on their way from another input of this desk: they'd go again (RT126IMG5 O2)
           if (tray.sending) return { why: P.WORDS.sending };

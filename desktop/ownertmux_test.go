@@ -611,3 +611,14 @@ func TestSmolcorpTmuxsOffNeverReachesTheServer(t *testing.T) {
 		}
 	}
 }
+
+// --tmux, for "Remember this General Manager" (1.26.6): the session runs `smolcorp gm login -- command…`, the command
+// word for word, so the login there says of itself what the same login here would.
+func TestTheLoginInTmuxRunsTheCommandWordForWord(t *testing.T) {
+	command := []string{"claude", "--resume", "3f2a1b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b", "--append-system-prompt", "be brief", ""}
+	words := loginInTmuxWords("s", "/work/wonder", "/work/bin/smolcorp", command)
+	login := slices.Index(words, "login")
+	if login < 0 || !slices.Equal(words[login-2:login+2], []string{"/work/bin/smolcorp", "gm", "login", "--"}) || !slices.Equal(words[login+2:], command) {
+		t.Errorf("the session runs %q", words)
+	}
+}
