@@ -1287,7 +1287,8 @@ func TestALauncherHireIsHandedTheMessageToReadItsBrief(t *testing.T) {
 	env, status := r.d.takeStartEnv(token, hireID)
 	if status != http.StatusOK || env.Message != "Read `"+tildePath(brief)+"` and follow it: it's your brief, as my Janitor. As it says, your "+
 		"first reply must only ask me its questions, all together; wait for my answers before you read code or run commands."+
-		deskStartWords(hireWorkWords(hire.Worktree.storedOnly(), hire.Branch)) { // where its work is (FXCOREWORKTREES126, item 8)
+		deskStartWords(hireWorkWords(hire.Worktree.storedOnly(), hire.Branch))+ // where its work is (FXCOREWORKTREES126, item 8)
+		"\n\n"+hireBoardLine { // and what waits on the owner goes to the GM (FXHIREBOARDLINE)
 		t.Errorf("handed %d %q", status, env.Message)
 	}
 	// The message isn't on the window's command line.

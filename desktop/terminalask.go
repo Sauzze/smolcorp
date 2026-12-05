@@ -59,7 +59,20 @@ type terminalAsk struct {
 	answer string   // "", askAnswering, "allow", "deny"
 	asker  askAsker // which program asked, where the system can say (askprogram.go)
 	key    string   // on allow, until the terminal takes it
-	done   chan struct{}
+	// startID is a login's start id on allow, when its process was told: the GM's root's (gmhandover.go); else, on a
+	// Mac, noHandover says why its GM gets no token.
+	startID    string
+	noHandover string
+	done       chan struct{}
+	// For "Remember this General Manager" (gmremember.go): what the system read of the asker, what the terminal said
+	// of itself, why it can't be remembered ("" if it can), whether the two differ, and whether a remembered GM
+	// that would have let it in still runs.
+	facts           askerFacts
+	claims          askClaims
+	whyNot          string
+	differ, running bool
+	// updated: a grant fits it but for the smolcorp program's build, changed since it was remembered (Windows).
+	updated bool
 }
 
 // terminalAsks are the asks waiting, or answered and not yet taken.
@@ -137,13 +150,19 @@ func (a *terminalAsks) isFull() bool {
 
 // add makes an ask, or says why not.
 func (a *terminalAsks) add(kind, folder string, asker askAsker) (*terminalAsk, string) {
+	return a.addRead(kind, folder, asker, askerFacts{}, askClaims{})
+}
+
+// addRead is add, with what the system read of the asker and what it said of itself.
+func (a *terminalAsks) addRead(kind, folder string, asker askAsker, facts askerFacts, claims askClaims) (*terminalAsk, string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now()
 	if a.full(now) {
 		return nil, asksFull
 	}
-	ask := &terminalAsk{id: newID(), ticket: randomKey(), kind: kind, folder: askFolder(folder), asker: asker, asked: now, done: make(chan struct{})}
+	ask := &terminalAsk{id: newID(), ticket: randomKey(), kind: kind, folder: askFolder(folder), asker: asker, asked: now, done: make(chan struct{}),
+		facts: facts, claims: claims, whyNot: rememberWhyNot(kind, facts, claims), differ: claimsDiffer(facts, claims)}
 	// A code no other ask has, so a program can't ask until its code is yours.
 	for ask.code = askCode(); slices.ContainsFunc(a.all, func(other *terminalAsk) bool { return other.code == ask.code }); {
 		ask.code = askCode()
@@ -163,6 +182,34 @@ func (a *terminalAsks) waiting() []map[string]any {
 			one := map[string]any{"id": ask.id, "kind": ask.kind, "folder": ask.folder,
 				"code": askCodeShown(ask.code), "askedAt": ask.asked.UnixMilli()}
 			ask.asker.shown(one)
+			if ask.kind == askGM {
+				// What Remember needs (gmremember.go): whether it's offered, the command the terminal says it runs, and
+				// the window's flags.
+				one["rememberable"], one["command"] = ask.whyNot == "", askFolder(strings.Join(ask.claims.argv, " "))
+				one["claimsDiffer"], one["rememberedRunning"] = ask.differ, ask.running
+				one["rememberedBeforeUpdate"] = ask.updated
+				// What Remember keeps, for the window to show before it's ticked (RTRMBCORE O3): the command word by
+				// word and its conversation, as the system read them, whole (rememberNotWhole). Where it can't be
+				// remembered, the core's words when they say why: claims that differ, a command too long to show, or the
+				// database opt-in on a Mac (rememberDatabaseSaid).
+				if ask.whyNot == "" {
+					id, _ := resumeOf(ask.facts.argv)
+					one["argv"], one["conversation"] = slices.Clone(ask.facts.argv), id
+					// Each part of the program's path outside ASCII, with its scripts, on a line of its own (RTRMBFINALR3 O1).
+					if parts := askPathScripts(ask.facts.argv[0]); len(parts) > 0 {
+						one["programScripts"] = parts
+					}
+				}
+				if ask.differ {
+					one["rememberSaid"] = rememberClaimsDiffer
+				} else if ask.whyNot == rememberNotWhole || rememberDatabaseSaid(ask.whyNot) {
+					one["rememberSaid"] = ask.whyNot
+				}
+				if ask.updated {
+					// Never "after an update" as a fact: a program put in its place looks the same (RTRMBWIN O3).
+					one["rememberedChangedSaid"] = rememberProgramChanged
+				}
+			}
 			shown = append(shown, one)
 		}
 	}
@@ -203,6 +250,21 @@ func (a *terminalAsks) claim(id, code string) *terminalAsk {
 	return ask
 }
 
+// markRunning notes that a remembered General Manager would have let ask in, but still runs (gmremember.go).
+func (a *terminalAsks) markRunning(ask *terminalAsk) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	ask.running = true
+}
+
+// markUpdated notes that the remembered General Manager fits ask but for the smolcorp program's build, changed since it
+// was remembered (gmremember.go).
+func (a *terminalAsks) markUpdated(ask *terminalAsk) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	ask.updated = true
+}
+
 // release puts back an ask whose answer couldn't be given, to wait as before.
 func (a *terminalAsks) release(ask *terminalAsk) {
 	a.mu.Lock()
@@ -226,23 +288,29 @@ func (a *terminalAsks) settle(ask *terminalAsk, answer, key string) {
 // take is what the terminal holding ticket is told: "waiting", "allowed" with its key (once: the ask goes), or
 // "denied". Not found: it ran out, was taken, or never was.
 func (a *terminalAsks) take(ticket string) (state, key string, found bool) {
+	state, key, _, _, found = a.takeStarted(ticket)
+	return state, key, found
+}
+
+// takeStarted is take, with a login's start id on allow, or why it has none (a Mac's GM login).
+func (a *terminalAsks) takeStarted(ticket string) (state, key, startID, noHandover string, found bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.prune(time.Now())
 	ask := a.byTicket(ticket)
 	if ask == nil {
-		return "", "", false
+		return "", "", "", "", false
 	}
 	switch ask.answer {
 	case "", askAnswering:
-		return "waiting", "", true
+		return "waiting", "", "", "", true
 	case "deny":
 		a.all = slices.DeleteFunc(a.all, func(other *terminalAsk) bool { return other == ask })
-		return "denied", "", true
+		return "denied", "", "", "", true
 	}
 	key, ask.key = ask.key, ""
 	a.all = slices.DeleteFunc(a.all, func(other *terminalAsk) bool { return other == ask })
-	return "allowed", key, true
+	return "allowed", key, ask.startID, ask.noHandover, true
 }
 
 // doneOf is the channel closed once the ask with ticket is answered, or nil.
@@ -301,13 +369,23 @@ func (d *Deck) terminalAskRoute(w http.ResponseWriter, r *request) {
 			writeStatus(w)(http.StatusForbidden, askNoAsker)
 			return
 		}
-		ask, why := d.asks.add(kind, r.URL.Query().Get("folder"), asker)
+		// What the system read of the asker, and what it says of itself, for Remember (gmremember.go).
+		facts, claims := askerFacts{}, askClaims{}
+		if kind == askGM {
+			facts, claims = d.withDatabaseOpen(d.withDeskParents(askerFactsOf(r.Request, asker))), claimsOf(r.URL.Query())
+		}
+		ask, why := d.asks.addRead(kind, r.URL.Query().Get("folder"), asker, facts, claims)
 		if ask == nil {
 			writeStatus(w)(http.StatusTooManyRequests, why)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"ticket": ask.ticket, "code": askCodeShown(ask.code),
-			"expiresIn": int(askLifetime.Seconds()), "where": askWhere(d.macHost() != nil, d.ownSettingsWindow())})
+		answer := map[string]any{"ticket": ask.ticket, "code": askCodeShown(ask.code),
+			"expiresIn": int(askLifetime.Seconds()), "where": askWhere(d.macHost() != nil, d.ownSettingsWindow())}
+		// The General Manager Smolcorp remembers is let in at once: its ticket takes the new token, as after a click.
+		if d.letInRemembered(ask) {
+			answer["remembered"] = true
+		}
+		writeJSON(w, http.StatusOK, answer)
 	case http.MethodGet:
 		ticket := r.URL.Query().Get("ticket")
 		if done := d.asks.doneOf(ticket); done != nil {
@@ -317,7 +395,7 @@ func (d *Deck) terminalAskRoute(w http.ResponseWriter, r *request) {
 			case <-r.Context().Done():
 			}
 		}
-		state, key, found := d.asks.take(ticket)
+		state, key, startID, noHandover, found := d.asks.takeStarted(ticket)
 		if !found {
 			writeStatus(w)(http.StatusNotFound, "This ask ran out or was already answered. Ask again.")
 			return
@@ -325,6 +403,12 @@ func (d *Deck) terminalAskRoute(w http.ResponseWriter, r *request) {
 		answer := map[string]any{"state": state}
 		if key != "" {
 			answer["key"] = key
+		}
+		if startID != "" {
+			answer["startID"] = startID
+		}
+		if noHandover != "" {
+			answer["handover"], answer["why"] = "no", noHandover
 		}
 		writeJSON(w, http.StatusOK, answer)
 	default:
@@ -410,6 +494,15 @@ func (rt *router) answerTerminalAsk(w http.ResponseWriter, r *request) {
 		writeStatus(w)(http.StatusBadRequest, "Say answer=allow or answer=deny.")
 		return
 	}
+	// Remember this General Manager (gmremember.go), with the Allow alone: for 7, 30 or 90 days, 30 with no value.
+	days, remember := 0, query.Has("remember")
+	if remember {
+		var ok bool
+		if days, ok = rememberDays(query.Get("remember")); !ok || answer != "allow" || len(query["remember"]) > 1 {
+			writeStatus(w)(http.StatusBadRequest, "Say remember=7, 30 or 90 (days), with answer=allow.")
+			return
+		}
+	}
 	// Claimed under the asks' lock: a second Allow, or a Deny racing this one, finds nothing (404), so the GM's token
 	// is rotated once, and only for the answer that hands it out.
 	ask := d.asks.claim(query.Get("id"), query.Get("code"))
@@ -422,21 +515,78 @@ func (rt *router) answerTerminalAsk(w http.ResponseWriter, r *request) {
 		writeJSON(w, http.StatusOK, map[string]any{"answered": "deny"})
 		return
 	}
+	// On a Mac, a login whose process couldn't be told gets nothing (gmhandover.go), so its Allow makes no new token:
+	// the GM working now keeps its own (RTGMHANDR1 O-A). The answer says why. With Remember ticked too: nothing is
+	// remembered for it either, as the GM it would let in again could never be handed its token.
+	if d.loginUntold(ask) {
+		key, why := d.keyForLogin(ask.kind, false)
+		if key == "" && why == gmLoginUntold {
+			d.asks.mu.Lock()
+			ask.noHandover = gmLoginUntold
+			d.asks.mu.Unlock()
+			d.asks.settle(ask, "allow", "")
+			writeJSON(w, http.StatusOK, map[string]any{"answered": "allow"})
+			return
+		}
+		d.asks.release(ask)
+		writeStatus(w)(http.StatusConflict, why)
+		return
+	}
+	if remember {
+		key, status, why := d.allowAndRemember(ask, days)
+		if key == "" {
+			d.asks.release(ask)
+			writeStatus(w)(status, why)
+			return
+		}
+		d.settleAllowed(ask, key)
+		writeJSON(w, http.StatusOK, map[string]any{"answered": "allow", "remembered": true})
+		return
+	}
 	key, why := d.keyForAsk(ask.kind)
 	if key == "" {
 		d.asks.release(ask)
 		writeStatus(w)(http.StatusConflict, why)
 		return
 	}
-	d.asks.settle(ask, "allow", key)
+	d.settleAllowed(ask, key)
 	writeJSON(w, http.StatusOK, map[string]any{"answered": "allow"})
+}
+
+// loginUntold is whether ask is a GM login on a Mac whose process couldn't be told (gmhandover.go): its GM could never
+// be handed the token, so no Allow, by a click or through a remembered grant, makes one for it.
+func (d *Deck) loginUntold(ask *terminalAsk) bool {
+	return ask.kind == askGM && gmHandOverHere && ask.asker.login.pid <= 1
+}
+
+// settleAllowed settles ask as allowed with key, the one way every Allow of it goes: the owner's click, Allow with
+// Remember, and a remembered GM let in without a click (gmremember.go). On a Mac a GM login's process becomes the GM's
+// root (gmhandover.go), and its answer is its start id, never the token: the GM it starts asks the core for that.
+// Where its process couldn't be told, the token changed meanwhile or "by hand" went off, the answer says why, and that
+// is returned ("" once rooted, and always off a Mac). Never with d.mu held.
+func (d *Deck) settleAllowed(ask *terminalAsk, key string) string {
+	why := ""
+	if ask.kind == askGM && gmHandOverHere {
+		var id string
+		id, why = d.rootByHand(ask.asker.login, key)
+		d.asks.mu.Lock()
+		ask.startID, ask.noHandover = id, why
+		d.asks.mu.Unlock()
+		key = ""
+	}
+	d.asks.settle(ask, "allow", key)
+	return why
 }
 
 // toolKeysMost is how many terminals may hold a tool's key at once: an older one stops working.
 const toolKeysMost = 4
 
 // keyForAsk is the key an allowed ask is given, or "" and why not.
-func (d *Deck) keyForAsk(kind string) (string, string) {
+func (d *Deck) keyForAsk(kind string) (string, string) { return d.keyForLogin(kind, true) }
+
+// keyForLogin is keyForAsk, told whether the GM login's process could be told: when it couldn't, "" and gmLoginUntold,
+// after the refusals that change nothing and before any new token is made (RTGMHANDR1 O-A).
+func (d *Deck) keyForLogin(kind string, told bool) (string, string) {
 	if kind == askTool {
 		key := randomKey()
 		d.mu.Lock()
@@ -455,6 +605,15 @@ func (d *Deck) keyForAsk(kind string) (string, string) {
 		return "", gmBeingHired
 	}
 	defer d.gmHiring.Unlock()
+	return d.gmKeyHeld(nil, told)
+}
+
+// gmKeyHeld is keyForAsk's General Manager's token, for a caller that holds d.gmHiring. letIn is a remembered GM's
+// (gmremember.go): asked under d.mu once the token is made, it says whether the grant still lets it in (none forgot it
+// meanwhile, the cap not reached); if not, the new token goes to nobody. nil for the owner's click. told is false for
+// a Mac login whose process couldn't be told (keyForLogin): "" and gmLoginUntold then, after the refusals that change
+// nothing and before any new token is made.
+func (d *Deck) gmKeyHeld(letIn func() bool, told bool) (string, string) {
 	d.mu.Lock()
 	allowed := d.byHandAllowed()
 	d.mu.Unlock()
@@ -467,6 +626,9 @@ func (d *Deck) keyForAsk(kind string) (string, string) {
 	if recordsHeldOnly() {
 		return "", recordsHeldAnswer
 	}
+	if !told {
+		return "", gmLoginUntold
+	}
 	// The owner's Allow, in Smolcorp's own window, is their yes to a General Manager running the team, as Hire your
 	// General Manager is (hireGMFromSetup): a GM given its token with the manager off would be told 409 at its first
 	// call. So once its token is made, the manager goes on in the same step, saved and sealed as POST /setup/gm/manager
@@ -476,10 +638,24 @@ func (d *Deck) keyForAsk(kind string) (string, string) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if letIn != nil && !letIn() {
+		return "", rememberForgottenNow
+	}
+	// The token made for this login, as d.mu is held: the rows' clock (rememberClock) switches "by hand" off here, in
+	// place of a switch made before the login becomes the root (rootByHand), which then reads it.
+	token := d.gmToken
+	// "By hand" switched off between the rotate and here ended the token just made: the login is told so, as at the
+	// top, and the manager isn't turned on for a GM that has no token. (d.mu is held: the held forms, not macHost.)
+	if token == "" || !d.byHandAllowed() {
+		return "", gmLoginOff(d.mac.host != nil, d.ownSettingsWindowHeld())
+	}
+	// Whether the GM came in through the grant (a Forget then signs it out), and when it was given its token: a
+	// remembered GM isn't let in over it (byHandLive).
+	d.gmHand.viaGrant, d.gmHand.given = letIn != nil, rememberClock()
 	if !d.config.ManagerEnabled {
 		d.config.ManagerEnabled = true
 		d.config.save()
 		d.changed()
 	}
-	return d.gmToken, ""
+	return token, ""
 }

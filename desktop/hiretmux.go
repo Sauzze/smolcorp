@@ -612,6 +612,13 @@ func deskPaneRuns(socket, pane string) (runs, known bool) {
 	return !processGone(h.TmuxPane) && paneStartedAt(h.TmuxPane) == h.TmuxPaneStarted, true
 }
 
+// startProcessRuns is whether the process row h says its start made still runs, for the databases' rule
+// (databaseRowOpen): that pid is there, and started when the row says (paneRespawned's check, from the kernel alone).
+// Nothing recorded, or a start time the system won't say, is no.
+func startProcessRuns(h Hire) bool {
+	return h.TmuxPane > 1 && h.TmuxPaneStarted != 0 && !processGone(h.TmuxPane) && paneStartedAt(h.TmuxPane) == h.TmuxPaneStarted
+}
+
 // deskStartPane is the pane desk h's start made: as its row records it, or, for a sandboxed desk started before rows
 // recorded it, %0, its server's first (a sandboxed desk's server is new at each start: makeDeskSocketFolder).
 func deskStartPane(h Hire) string {

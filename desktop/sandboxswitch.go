@@ -56,11 +56,12 @@ func noSandboxOnThisComputer(string) string { return "No sandbox on this compute
 
 // deskEnd is one end of words sent from desk to desk: what it is called, and whether it runs in its sandbox.
 // eitherSide is the GM's token while it may be held on both sides of the sandbox at once (gmEnd): words go
-// neither way.
+// neither way. unvouched says it's so with the setting off, as no hired GM's root vouches for the token.
 type deskEnd struct {
 	name       string
 	inSandbox  bool
 	eitherSide bool
+	unvouched  bool
 }
 
 func hireEnd(h Hire) deskEnd { return deskEnd{name: calledHire(h), inSandbox: inSandbox(h)} }
@@ -69,11 +70,15 @@ func hireEnd(h Hire) deskEnd { return deskEnd{name: calledHire(h), inSandbox: in
 // (gmbyhand.go, the setting on under the Mac app), one GM token can be held by that GM, outside any sandbox, after a
 // `smolcorp gm login`, or by the hired GM, and their requests can't be told apart: the hired GM's own requests mark
 // the token "started by hand" too (noteGM). So with the setting on and the hired GM in its sandbox, the GM counts as
-// on either side, and its words go into no desk, nor a desk's into it (AQ10 and §A5.3 both). With no hired GM in
-// its sandbox, every holder is outside one. hires is the registry, read with d.mu let go; gmEnd takes it.
+// on either side, and its words go into no desk, nor a desk's into it (AQ10 and §A5.3 both). On a Mac the GM counts
+// as in its sandbox only while the token's root is the hired GM's (gmhandover.go): a login's, or none (a copy held
+// past "by hand" switched off, or a hired GM's root not found again at a restart), counts as on either side too, as
+// its holder may be outside. With no hired GM in its sandbox, every holder is outside one. hires is the registry,
+// read with d.mu let go; gmEnd takes it.
 func (d *Deck) gmEnd(hires []Hire) deskEnd {
 	d.mu.Lock()
 	byHand := d.byHandAllowed()
+	hiredRoot := !gmHandOverHere || d.gmRoot.kind == gmRootHired
 	d.mu.Unlock()
 	end := deskEnd{name: "the GM"}
 	for _, h := range hires {
@@ -82,24 +87,38 @@ func (d *Deck) gmEnd(hires []Hire) deskEnd {
 			break
 		}
 	}
-	if byHand && end.inSandbox {
-		end.inSandbox, end.eitherSide = false, true
+	if end.inSandbox && (byHand || !hiredRoot) {
+		end.inSandbox, end.eitherSide, end.unvouched = false, true, !byHand
 	}
 	return end
 }
 
 // gmOnEitherSide is why the GM's words don't go, while its token may be held on both sides of the sandbox.
 const gmOnEitherSide = " while Allow a General Manager started by hand is on: the GM's token may then be held outside the " +
-	"sandbox as well as inside it. Only the owner can. With the setting off (Settings, Hires and roles), the GM in its sandbox " +
-	"and the desks in theirs write to each other again."
+	"sandbox as well as inside it. Only the owner can. Switching the setting off (Settings, Hires and roles) also signs out " +
+	"any General Manager started by hand, and the GM in its sandbox and the desks in theirs write to each other again."
+
+// gmUnvouched is gmOnEitherSide with the setting off, while no hired GM's root vouches for the token (gmEnd).
+// The fire (no sandboxed GM row) or, once its desk has ended, Bring back (a new hired root) ends it: Bring back is
+// refused while the GM's desk runs (gmStillRunning).
+const gmUnvouched = " until the owner fires the hired General Manager, or brings it back once its desk has ended: " +
+	"Smolcorp can't tell whether the GM's token is held inside the sandbox or outside it. Only the owner can."
+
+// eitherSideWhy is why words don't go to or from end, while it counts as on either side.
+func (end deskEnd) eitherSideWhy() string {
+	if end.unvouched {
+		return gmUnvouched
+	}
+	return gmOnEitherSide
+}
 
 // acrossSandbox is why words from one desk can't go into another, or "": both ends in their sandbox, or neither.
 func acrossSandbox(from, to deskEnd) string {
 	switch {
 	case from.eitherSide:
-		return "The GM can't type or send mail into " + to.name + gmOnEitherSide
+		return "The GM can't type or send mail into " + to.name + from.eitherSideWhy()
 	case to.eitherSide:
-		return "A desk can't type or send mail into the GM" + gmOnEitherSide
+		return "A desk can't type or send mail into the GM" + to.eitherSideWhy()
 	case from.inSandbox == to.inSandbox:
 		return ""
 	}

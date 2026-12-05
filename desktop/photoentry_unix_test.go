@@ -357,7 +357,8 @@ func TestTheCardAndThePhonesEntryAgreeForEachClass(t *testing.T) {
 	sandboxedHireDesk(t, d, "hire01", true)
 	agree("a hire in its sandbox", "", photoNoteOwn)
 	deskProfileAt(t, "hire01", oldProfile)
-	agree("a hire started before the update", "ada wasn't started in a tmux of Smolcorp's own, so it can't be restarted here. To have it in its sandbox, fire it and hire it again.", "")
+	// Tagged for the images, in its sandbox: the tags' one ending, not "to have it in its sandbox" (RTRMBFINALR3 O3).
+	agree("a hire started before the update", "ada wasn't started in a tmux of Smolcorp's own, so it can't be restarted here. "+taggedFireAndHire, "")
 	stagingRegistry(t, Hire{ID: "hire01", Name: "Boss", Role: gmRole, Folder: keptPath("/work/api"), State: "working", Sandboxed: true})
 	agree("the hired GM before the update", photoGMHireAgain, "")
 	stagingRegistry(t, Hire{ID: "hire01", Name: "ada", Folder: keptPath("/work/api"), State: "working", Sandboxed: false})
@@ -404,7 +405,7 @@ func TestTheCardAndThePhonesEntryAgreeOutsideSmolcorpsLaunchers(t *testing.T) {
 			t.Errorf("%s: the card says %v, its typing %v", class, photo, typing)
 		}
 	}
-	agree("your own tmux", photoNotOurs)
+	agree("your own tmux", photoByHand)
 	d.mu.Lock()
 	d.config.GMByHand, d.gmHand.seen, d.gmHand.session = true, true, "g1"
 	d.mu.Unlock()

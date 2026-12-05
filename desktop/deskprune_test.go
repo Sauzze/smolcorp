@@ -371,17 +371,21 @@ func TestADesksStartRecordsItsPaneBesideItsProcess(t *testing.T) {
 	t.Run("Hand back's row", func(t *testing.T) {
 		k := newT3TakeOverRig(t)
 		k.hire.TmuxPane, k.hire.TmuxPaneStarted, k.hire.TmuxPaneID = 4242, 1, "%7" // the earlier start's
+		k.hire.StartDatabase = startDatabaseOpen                                   // so is what it did with the databases
 		h := k.takenOver()
 		self := os.Getpid()
 		ways := k.ways()
 		ways.Resume = func(Hire, string) (t3Resumed, error) {
-			return t3Resumed{Socket: k.hire.TmuxSocket, Pane: self, PaneStarted: processStartedAt(self), PaneID: "%0"}, nil
+			return t3Resumed{Socket: k.hire.TmuxSocket, Pane: self, PaneStarted: processStartedAt(self), PaneID: "%0",
+				Sandboxed: true, Database: startDatabaseShut}, nil
 		}
 		if _, err := t3HandBack(h, ways); err != nil {
 			t.Fatal(err)
 		}
-		if s := k.saved; s.TmuxPane != self || s.TmuxPaneStarted != processStartedAt(self) || s.TmuxPaneID != "%0" {
-			t.Errorf("the row after Hand back: pane %d started %d id %q", s.TmuxPane, s.TmuxPaneStarted, s.TmuxPaneID)
+		if s := k.saved; s.TmuxPane != self || s.TmuxPaneStarted != processStartedAt(self) || s.TmuxPaneID != "%0" ||
+			s.StartDatabase != startDatabaseShut {
+			t.Errorf("the row after Hand back: pane %d started %d id %q, the databases %q", s.TmuxPane, s.TmuxPaneStarted,
+				s.TmuxPaneID, s.StartDatabase)
 		}
 	})
 }

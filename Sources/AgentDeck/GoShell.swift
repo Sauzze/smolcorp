@@ -100,6 +100,9 @@ final class GoShellDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             } catch GoCore.Failure.portInUse(let port) {
                 waiting(portInUseLine(port: port))
                 Thread.sleep(forTimeInterval: retryDelay)
+            } catch GoCore.Failure.loopbackTaken {
+                waiting(loopbackTakenLine)
+                Thread.sleep(forTimeInterval: retryDelay)
             } catch {
                 tries += 1
                 if case GoCore.Failure.noProgram = error { return error.localizedDescription }
@@ -113,6 +116,10 @@ final class GoShellDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static func portInUseLine(port: UInt16) -> String {
         "Port \(port) is in use. Is Smolcorp already running? Trying again…"
     }
+
+    /// The menu's line while another program holds the port on this Mac's own address (127.0.0.1 or ::1), beside
+    /// where Smolcorp would listen: what's sent to Smolcorp on this Mac would reach it instead.
+    static let loopbackTakenLine = "Another program is using Smolcorp's port on this Mac's own address. Trying again…"
 
     /// The menu's line while another Smolcorp holds this support folder's instance lock.
     static let anotherSmolcorpLine = "Another Smolcorp is using this support folder. Trying again…"

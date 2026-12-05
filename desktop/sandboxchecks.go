@@ -653,6 +653,25 @@ func deskStartChecks(id string, optIn bool) sandboxChecked {
 	return c
 }
 
+// Hire.StartDatabase's words: whether a desk's last start in its sandbox opened the local databases to it.
+const (
+	startDatabaseOpen = "open"
+	startDatabaseShut = "shut"
+)
+
+// startDatabaseOf is Hire.StartDatabase for desk id's start as its row is written, with sandboxed as Sandboxed: what
+// that start's checks found (checked.desks[id].Database), so a core started later still knows it; "" when it didn't
+// start in its sandbox, which the database rule doesn't count.
+func startDatabaseOf(id string, sandboxed bool) string {
+	switch {
+	case !sandboxed:
+		return ""
+	case deskCheckedOf(id).Database:
+		return startDatabaseOpen
+	}
+	return startDatabaseShut
+}
+
 // deskChecksForgotten is said at desk id's stop.
 func deskChecksForgotten(id string) {
 	checked.Lock()
@@ -663,9 +682,10 @@ func deskChecksForgotten(id string) {
 // restartToApply is the running desks whose sandbox lets them do more than one started now would, each with why:
 // started while port 22 didn't answer, which it does now (dialed again when the last answer is older than
 // remoteLoginNew), or started with the local databases open, which the opt-in (optIn, the owner's setting now) or the
-// last check no longer allows. The desk keeps running as it is: the owner restarts it (Smolcorp never stops a desk
-// itself).
-func restartToApply(optIn bool) map[string]string {
+// last check no longer allows: by checked.desks for a desk this core started, and by its row in hires for any
+// (databaseRowOpen, offAt when the opt-in last went off), one left running across a restart among them. The desk keeps
+// running as it is: the owner restarts it (Smolcorp never stops a desk itself).
+func restartToApply(optIn bool, hires []Hire, offAt int64) map[string]string {
 	// One caller dials at a time: the one that finds the answer stale marks it fresh before it dials, so callers at
 	// the same moment use the last answer (RT126SAX14 nit 4).
 	checked.Lock()
@@ -680,25 +700,35 @@ func restartToApply(optIn bool) map[string]string {
 		checked.remoteLogin, checked.remoteLoginAt = answers, time.Now()
 		checked.Unlock()
 	}
-	return restartToApplyKnown(optIn)
+	return restartToApplyKnown(optIn, hires, offAt)
 }
 
 // restartToApplyKnown is restartToApply's tags from what was last found, with nothing dialed: Start here's, which a
 // tool and the check-only key ask too (RT126SAX14 nit 4).
-func restartToApplyKnown(optIn bool) map[string]string {
+func restartToApplyKnown(optIn bool, hires []Hire, offAt int64) map[string]string {
 	checked.Lock()
 	defer checked.Unlock()
 	sshWords := "Restart to apply: an SSH server answers on this computer now, and this desk started before it did, so it can still use your SSH keys."
 	if runtime.GOOS == "darwin" {
 		sshWords = "Restart to apply: Remote Login was turned on after this desk started, so it can still use your SSH keys."
 	}
-	tags := map[string]string{}
+	// A desk with both SSH's and the databases' tag shows both, SSH's first (RTRMBFINALR3 O4).
+	tags, database := map[string]string{}, map[string]bool{}
 	for id, c := range checked.desks {
-		switch {
-		case checked.remoteLogin && !c.RemoteLogin:
+		if checked.remoteLogin && !c.RemoteLogin {
 			tags[id] = sshWords
-		case c.Database && (!optIn || checked.databaseShut):
-			tags[id] = "Restart to apply: this desk started while your local databases were allowed, so it can still reach them."
+		}
+		if c.Database && (!optIn || checked.databaseShut) {
+			tags[id], database[id] = databaseTagBeside(tags[id], databaseRestartWords), true
+		}
+	}
+	// Each row the database rule counts (gmremember.go), so the desk the window says to restart is offered that
+	// restart (RTRMBFINALR1 N1). checked.desks says a start under way's, ahead of its row.
+	for _, h := range hires {
+		if _, here := checked.desks[h.ID]; !database[h.ID] && (!optIn || checked.databaseShut) {
+			if words := databaseRowOpen(h, offAt, here); words != "" {
+				tags[h.ID], database[h.ID] = databaseTagBeside(tags[h.ID], words), true
+			}
 		}
 	}
 	return tags
@@ -725,6 +755,11 @@ func (d *Deck) setDatabaseOptIn(on string) (int, string) {
 	defer d.mu.Unlock()
 	if refused := d.config.heldRefusal(func(c *Config) { c.LocalDatabaseAsksPassword = on == "1" }); refused != "" {
 		return http.StatusConflict, refused
+	}
+	// Off: the desks that started with it on still reach the databases until they start again, so when it went off is
+	// kept, sealed, for a remembered General Manager's let-in, across a restart too (gmremember.go's databaseOpenHeld).
+	if d.config.LocalDatabaseAsksPassword && on == "0" {
+		d.config.DatabaseOptInOffAt = max(d.config.DatabaseOptInOffAt, time.Now().UnixMicro())
 	}
 	d.config.LocalDatabaseAsksPassword = on == "1"
 	d.config.save()

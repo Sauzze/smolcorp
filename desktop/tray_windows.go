@@ -3,7 +3,13 @@ package desktop
 import (
 	"bytes"
 	"encoding/binary"
+
+	"fyne.io/systray"
 )
+
+// trayBalloon is a balloon on Smolcorp's own tray icon: systray's ShowBalloon, our addition to it in
+// third_party/systray (gmremember.go's trayNotice).
+var trayBalloon = systray.ShowBalloon
 
 // trayIcon wraps a PNG in the .ico container Windows' tray takes. Since
 // Windows Vista an icon may hold a PNG as it is.

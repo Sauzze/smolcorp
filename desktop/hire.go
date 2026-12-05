@@ -504,6 +504,8 @@ const (
 	macSetupHirePinnedUnfenced = "A hire in a folder a desk or floor is pinned to can't start fenced yet: unpin that folder."
 	// A role whose agent isn't one Smolcorp knows: the Swift engine started it as Claude Code, fenced.
 	macHireUnknownAgent = "A role whose agent Smolcorp doesn't know can't start fenced yet: set its agent to Claude Code in setup."
+	// The GM on another agent: only the engine starts a GM on a Mac, and it starts Claude Code alone.
+	macGMNeedsClaude = "On a Mac the General Manager runs Claude Code: set its role's agent to Claude Code in setup, then hire it again."
 	// Anyone's hire (no role) with the manager on: the Swift engine fenced it, the engine only hires a role.
 	macHireNoRoleUnfenced = "A hire with no role can't start fenced yet: pick a role."
 	// A test copy's Claude hire that only the plain way could start (PLAINENV1: it would report to your own Smolcorp).
@@ -987,6 +989,13 @@ func (d *Deck) hireWith(s hireSpec) (int, string) {
 		}
 		return http.StatusConflict, macHirePinnedUnfenced
 	}
+	// The General Manager on an agent that isn't Claude Code (the switch off, or notOnAMacYet said so above) would go
+	// the plain way, whose launcher sets the GM's token on the agent: on a Mac no environment may hold it, as any
+	// program of the owner's can read one (gmhandover.go). Only the engine starts a GM there, with its marker.
+	if gmHandOverHere && macApp && roleID == gmRole {
+		*lastHire = time.Time{}
+		return http.StatusConflict, macGMNeedsClaude
+	}
 	// A hire with no role isn't the engine's: under the Mac app, with the manager on, it would start
 	// unfenced. Agent(program): the hire agent always loads as a known one (loadConfig, as the
 	// Mac's Config), so this is the Mac's hiredAgent(role: nil).
@@ -1334,7 +1343,8 @@ func hireEnvironment() []string { return hireEnvironmentOf(os.Environ()) }
 // hireEnvironmentOf is env without what hireEnvironment leaves out.
 func hireEnvironmentOf(env []string) []string {
 	dropped := []string{"SMOLCORP_SESSION", "SAUZZEDECK_SESSION", "SMOLCORP_HEADLESS", "SMOLCORP_PARENT_FOLDER",
-		"SMOLCORP_GM_TOKEN", "SMOLCORP_TMUX_SERVER", testSetupVariable, hireKeyEnvironment, hookKeyEnvironment, "TMUX", "TMUX_PANE", "WEZTERM_PANE", "WEZTERM_UNIX_SOCKET", "KITTY_WINDOW_ID", "KITTY_LISTEN_ON"}
+		"SMOLCORP_GM_TOKEN", gmStartEnvironment, "SMOLCORP_TMUX_SERVER", testSetupVariable, hireKeyEnvironment, hookKeyEnvironment,
+		hireStartEnvironment, hookStartEnvironment, "TMUX", "TMUX_PANE", "WEZTERM_PANE", "WEZTERM_UNIX_SOCKET", "KITTY_WINDOW_ID", "KITTY_LISTEN_ON"}
 	if testCopyPort() == 0 {
 		dropped = append(dropped, "SMOLCORP_PORT", testSupportVariable)
 	}
@@ -1393,7 +1403,7 @@ func (d *Deck) hireState(apiKey apiKeyOffer) map[string]any {
 		// Code refused since a signed one ran, for the owner to confirm (agentcheck.go), or "".
 		"agentsChecked": claudeSignaturesChecked, "claudeUnsigned": claudeInstalls.waiting(),
 		// Desks whose row says gone while their session still ran at the start, a line each, until fired again
-		// (gonedesk.go).
+		// (gonedesk.go); then one line about the desks the start marked failed, their session ended (deaddesk.go).
 		"goneDesks": goneDesksStanding(),
 	}
 	// Smolcorp started inside a Claude Code session, whose markers no desk gets (claudesession.go). Written only then:

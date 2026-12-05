@@ -86,6 +86,19 @@ pin a project to a desk and give a person a nickname: `smolcorp gm pin`,
 `smolcorp gm unpin --desk N` and `smolcorp gm nickname <name>`, with desks
 counted from 1, as in the office.
 
+**What waits on you.** Each hire started from 1.26.6 on with its own key to
+write to the General Manager (one in its own tmux or its launcher's window,
+and one started again in its sandbox) is told in its first message: when
+something waits on you, a signature, a decision, a page to look at, something
+to install, it proposes a card for
+[your board](office.md#your-board-waiting-on-you) with
+`smolcorp gm owner propose` and tells the General Manager, and never puts one
+up itself. The General Manager is told to put a card up for whatever a hire
+tells it waits on you, even with no proposal. A hire in T3 Code or in a plain
+terminal has no key to propose with, so it isn't told. Nor is a desk already
+running when you update, a Grok hire (it gets no first message), or a desk
+handed back from T3 Code, unless it was told before.
+
 **A General Manager you start yourself** is recognised too. Turn on **Allow a
 General Manager started by hand** in setup's Manager pane and start one with
 its token: Settings then says "Your General Manager was started by hand.", and

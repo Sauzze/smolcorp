@@ -1355,6 +1355,7 @@ final class HostBridge {
             }
             return store.write(value) ? ["ok": true] : refused("It wasn't kept.")
         default:
+            if let removed = store.removed { return removed() ? ["ok": true] : refused("It wasn't removed.") }
             guard let delete = store.delete else { return refused("That item isn't removed this way.") }
             delete()
             return ["ok": true]
@@ -1438,6 +1439,8 @@ final class HostBridge {
         /// Whether there's surely none, asked when `read` gives nothing: nil where that's always none.
         var absent: (() -> Bool)? = nil
         var look: (() -> GMTokenRead)? = nil
+        /// A remove that says whether none is left (one that wasn't there is): in place of `delete`, which says nothing.
+        var removed: (() -> Bool)? = nil
     }
 
     /// The app's code each action runs: `mac` in the app, stand-ins in the tests.
@@ -1610,6 +1613,9 @@ final class HostBridge {
                     "peer-keys": PeerKeys.defaultStore().secret,
                     // The VAPID key notifications are signed with (desktop/pushkey.go): never removed this way.
                     "push-key": push.secret,
+                    // The General Manager the core remembers (desktop/gmremembermacstore.go): read with no prompt, only as
+                    // the app added it; one that isn't there is removed already.
+                    "remembered-gm": RememberedGM.defaultStore().secret,
                 ],
                 loginItem: loginItem,
                 testCopy: testCopy,

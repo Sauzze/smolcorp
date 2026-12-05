@@ -107,7 +107,7 @@ func TestT3TheResumeNamesItsScriptAndGivesItsSocket(t *testing.T) {
 	if !ok || !strings.Contains(strings.Join(plan.Words, " "), "--resume "+copy+" --fork-session") {
 		t.Errorf("its ticket: %v %q", ok, plan.Words)
 	}
-	key := plan.Changes[slices.IndexFunc(plan.Changes, func(c envChange) bool { return c.Name == hireKeyEnvironment })].Value
+	key := handedKey(t, plan, hireKeyEnvironment)
 	last := r.tmux.asked[len(r.tmux.asked)-1]
 	if i := slices.Index(last, "desk-start"); i < 0 || len(last) != i+4 || key == "" || strings.Contains(strings.Join(last, " "), key) {
 		t.Errorf("its pane's command: %q", last)

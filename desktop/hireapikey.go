@@ -17,31 +17,20 @@ import (
 //     test-api-key file), which only the app reads, through the bridge.
 //     api-key-offer says whether it's offered without reading the key;
 //     api-key-read gives the key, only while it's offered, to this core alone
-//     (M1's token and peer pid). It's read once per hire, as the hire is made,
-//     and travels from there only in this process's memory: its last 20
-//     characters are approved in the account's .claude.json, as the Mac's
-//     HireDesk.prepare does, and the key goes into that hire's start script
-//     as `export ANTHROPIC_API_KEY='…'`. That script is the only place it's
-//     written: <support>/hires/<id>/hire-*.sh, the file 0700 in a 0700
-//     folder, read and run by the hire's own shell, whose first line removes
-//     it. A hire refused once the script is written, or one that never
-//     starts, has the script removed with it (runManagedHire's undo,
-//     watchManagedHire). Never an argument (tmux is given the script's path),
-//     never the registry (it says "api-key" as the Mac's does), never a log,
-//     and the core doesn't keep it after the hire: the request's field is
-//     emptied once the hire is made. Go strings can't be wiped, so copies (the
-//     request passed by value, the key's closure, the script's text) stay in
-//     memory until the garbage collector reuses them, as in any process that
-//     holds a secret. A start script left on disk by a core that stopped
-//     before the hire's shell ran it is removed as the next core starts
-//     (removeLeftStartScripts), and its hire fails.
-//     A DIFFERENCE FROM THE MAC: the Mac's own script never writes the key
-//     down, it reads the Keychain with /usr/bin/security as the hire starts.
-//     The Go core under the Mac app can't ask for the app's item that way
-//     without macOS asking the owner, so it writes the key into the start
-//     script, for the seconds until the hire's shell starts it. That is the
-//     same lifetime the send key and the GM's token already have, and it
-//     needs the owner's OK.
+//     (M1's token and peer pid). As a hire is made it's read once, only to
+//     check it's there: its last 20 characters are approved in the desk's
+//     .claude.json, as the Mac's HireDesk.prepare does, and nothing else of it
+//     is kept. The desk's sealed settings name its apiKeyHelper, `smolcorp
+//     api-key-helper` (hiresettings.go), and its start sets none of
+//     Anthropic's key variables. Each time its Claude Code asks, the helper
+//     asks the core over the desk-start socket, and the core reads the key
+//     through the bridge again, while it's still offered, and gives it to
+//     Smolcorp's own program running under that desk alone (deskroots.go):
+//     never written down, never an argument, never the registry (it says
+//     "api-key" as the Mac's does), never a log. Go strings can't be wiped,
+//     so copies stay in memory until the garbage collector reuses them, as in
+//     any process that holds a secret. A hire stops working on the key soon
+//     after the owner turns it off or replaces it under Summaries.
 //   - Linux: the Secret Service (GNOME Keyring, KWallet), where Summaries keep
 //     it (keyringStore, go-keyring). The tail is read through keyringStore;
 //     the script reads the key with secret-tool as it runs, so it's never

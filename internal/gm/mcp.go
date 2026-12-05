@@ -342,6 +342,12 @@ func RunMCP(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 var AppVersion = "dev"
 
 func serveMCP(env Env, in io.Reader, out io.Writer) error {
+	// On a Mac the GM's token is asked for once, here, and kept in memory for every call; a call it doesn't work for
+	// asks again (handover.go). A refusal now is said by the first call that needs the token.
+	env.held = &heldToken{}
+	if TokenFromCore != nil && strings.TrimSpace(env.Getenv(tokenEnv)) == "" && !env.isHire() {
+		_, _ = env.handOver()
+	}
 	s := &mcpServer{env: env, tools: mcpTools()}
 	r := bufio.NewReaderSize(in, 1<<20)
 	for {

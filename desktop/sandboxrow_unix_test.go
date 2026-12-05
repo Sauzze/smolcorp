@@ -88,7 +88,7 @@ func TestRestartInTheSandboxStartsAnOldDeskAgainInItsPlace(t *testing.T) {
 	}
 	rows := registered(t)
 	row := rows[0]
-	if len(rows) != 1 || row.ID != old.ID || !row.Sandboxed || !inSandbox(row) || row.TmuxServer != 5151 ||
+	if len(rows) != 1 || row.ID != old.ID || !row.Sandboxed || !inSandbox(row) || row.TmuxServer != 5151 || row.StartDatabase != startDatabaseShut ||
 		row.TmuxSocket != deskSocketPath(old.ID, 0) || row.Worktree != old.Worktree || row.Branch != old.Branch {
 		t.Fatalf("the row after: %+v", rows)
 	}
@@ -101,7 +101,8 @@ func TestRestartInTheSandboxStartsAnOldDeskAgainInItsPlace(t *testing.T) {
 	if info, err := os.Stat(deskClaudeFolder(supportDir, old.ID)); err != nil || !info.IsDir() {
 		t.Errorf("its own Claude folder: %v", err)
 	}
-	if script := r.script(row); !strings.Contains(script, "started you again, this time in its sandbox") {
+	if script := r.script(row); !strings.Contains(script, "started you again, this time in its sandbox") ||
+		!strings.Contains(script, "\n\n"+strings.ReplaceAll(hireBoardLine, "'", `'\''`)) { // told the board again (FXHIREBOARDLINE)
 		t.Errorf("its first message:\n%s", script)
 	}
 	// Its guard is told its kept copy as the engine's start tells it, as Hand back's is (RT126SAL2 S1, the release
@@ -262,29 +263,29 @@ func TestRestartIsOfferedOnlyWhereItCanStartTheDeskInItsSandbox(t *testing.T) {
 		name  string
 		h     Hire
 		off   bool
-		apply bool
+		apply string
 		want  string
 	}{
-		{"an old desk", base, false, false, ""},
-		{"the sandbox off", base, true, false, sandboxOffToRestart},
-		{"in its sandbox", inside, false, false, "runs in its sandbox already"},
-		{"in its sandbox, to apply a change", inside, false, true, ""},
-		{"taken over", with(func(h *Hire) { h.T3Session = "s" }), false, false, "back from T3 Code"},
-		{"in T3 Code", with(func(h *Hire) { h.Engine = t3Engine }), false, false, "runs in T3 Code"},
-		{"the GM", with(func(h *Hire) { h.Role = gmRole }), false, false, "Your General Manager isn't restarted here"},
-		{"in a window", with(func(h *Hire) { h.TmuxSocket = "" }), false, false, "a tmux of Smolcorp's own"},
-		{"another desk's socket", with(func(h *Hire) { h.TmuxSocket = hireOwnSocket("bbbb00000002", 0) }), false, false, "a tmux of Smolcorp's own"},
-		{"the API key", with(func(h *Hire) { h.Account = apiKeyAccountName }), false, false, "API key"},
+		{"an old desk", base, false, "", ""},
+		{"the sandbox off", base, true, "", sandboxOffToRestart},
+		{"in its sandbox", inside, false, "", "runs in its sandbox already"},
+		{"in its sandbox, to apply a change", inside, false, databaseRestartWords, ""},
+		{"taken over", with(func(h *Hire) { h.T3Session = "s" }), false, "", "back from T3 Code"},
+		{"in T3 Code", with(func(h *Hire) { h.Engine = t3Engine }), false, "", "runs in T3 Code"},
+		{"the GM", with(func(h *Hire) { h.Role = gmRole }), false, "", "Your General Manager isn't restarted here"},
+		{"in a window", with(func(h *Hire) { h.TmuxSocket = "" }), false, "", "a tmux of Smolcorp's own"},
+		{"another desk's socket", with(func(h *Hire) { h.TmuxSocket = hireOwnSocket("bbbb00000002", 0) }), false, "", "a tmux of Smolcorp's own"},
+		{"the API key", with(func(h *Hire) { h.Account = apiKeyAccountName }), false, "", "API key"},
 		// A desk of an agent a Mac's sandbox doesn't start yet, hired with the switch off: its hire again is refused now,
 		// so the row says that, not "fire it and hire it again", whatever else it is (FXPLANTSTERMR4, N2).
-		{"Codex", with(func(h *Hire) { h.Role = "coder" }), false, false, notOnAMacYet(Codex, true)},
-		{"Gemini CLI", with(func(h *Hire) { h.Role = "gem" }), false, false, notOnAMacYet(Gemini, true)},
-		{"OpenCode", with(func(h *Hire) { h.Role = "oc" }), false, false, notOnAMacYet(OpenCode, true)},
-		{"Grok", with(func(h *Hire) { h.Role = "gk" }), false, false, notOnAMacYet(Grok, true)},
-		{"Codex in a window", with(func(h *Hire) { h.Role, h.TmuxSocket = "coder", "" }), false, false, notOnAMacYet(Codex, true)},
-		{"Grok in T3 Code", with(func(h *Hire) { h.Role, h.Engine = "gk", t3Engine }), false, false, notOnAMacYet(Grok, true)},
-		{"Codex, the sandbox off", with(func(h *Hire) { h.Role = "coder" }), true, false, sandboxOffToRestart},
-		{"an account gone", with(func(h *Hire) { h.Account = "gone" }), false, false, "isn't in Setup's list any more"},
+		{"Codex", with(func(h *Hire) { h.Role = "coder" }), false, "", notOnAMacYet(Codex, true)},
+		{"Gemini CLI", with(func(h *Hire) { h.Role = "gem" }), false, "", notOnAMacYet(Gemini, true)},
+		{"OpenCode", with(func(h *Hire) { h.Role = "oc" }), false, "", notOnAMacYet(OpenCode, true)},
+		{"Grok", with(func(h *Hire) { h.Role = "gk" }), false, "", notOnAMacYet(Grok, true)},
+		{"Codex in a window", with(func(h *Hire) { h.Role, h.TmuxSocket = "coder", "" }), false, "", notOnAMacYet(Codex, true)},
+		{"Grok in T3 Code", with(func(h *Hire) { h.Role, h.Engine = "gk", t3Engine }), false, "", notOnAMacYet(Grok, true)},
+		{"Codex, the sandbox off", with(func(h *Hire) { h.Role = "coder" }), true, "", sandboxOffToRestart},
+		{"an account gone", with(func(h *Hire) { h.Account = "gone" }), false, "", "isn't in Setup's list any more"},
 	}
 	for _, c := range cases {
 		role, _, why := restartRefusal(c.h, roles, saved, c.off, c.apply)
@@ -303,11 +304,11 @@ func TestRestartIsOfferedOnlyWhereItCanStartTheDeskInItsSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(saved[0].Dir) })
-	if _, account, why := restartRefusal(with(func(h *Hire) { h.Account = "work" }), roles, saved, false, false); why != "" || filepath.Base(account) != ".claude-work" {
+	if _, account, why := restartRefusal(with(func(h *Hire) { h.Account = "work" }), roles, saved, false, ""); why != "" || filepath.Base(account) != ".claude-work" {
 		t.Errorf("on a saved account: %q %q", account, why)
 	}
 	playSandboxedHere(t, false)
-	if _, _, why := restartRefusal(base, roles, saved, false, false); why != noSandboxToRestart {
+	if _, _, why := restartRefusal(base, roles, saved, false, ""); why != noSandboxToRestart {
 		t.Errorf("off a Mac: %q", why)
 	}
 }
@@ -365,6 +366,10 @@ func TestADesksStartChecksGoIntoItsSandbox(t *testing.T) {
 	}
 	if !r.desks[0].places.RemoteLogin || !deskCheckedOf(hire.ID).RemoteLogin || !deskCheckedOf(hire.ID).Database {
 		t.Errorf("its start checks: %+v, %+v", r.desks[0].places, deskCheckedOf(hire.ID))
+	}
+	// Its row says so, for a core started later (RTRMBFINALR1 N1).
+	if row, _ := registryHire(hire.ID); row.StartDatabase != startDatabaseOpen || hire.StartDatabase != startDatabaseOpen {
+		t.Errorf("its row says %q of the databases, want %q", row.StartDatabase, startDatabaseOpen)
 	}
 	deskStopped(hire, r.o)
 	if c := deskCheckedOf(hire.ID); c.RemoteLogin || c.Database {

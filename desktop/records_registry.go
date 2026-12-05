@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
 )
 
 // The registry's permissions and config.json's security settings, as sealed records (records.go). Both files hold
@@ -16,18 +17,23 @@ const registryName = "registry.json"
 
 // registryRights is what the registry grants, as its seal covers it: the hires' send keys (their hashes), who may
 // write to whom, and each hire's role, state and scope (a GM held to a project); and each desk's hook key (its hash),
-// left out while there is none, so a registry from before them is sealed as it was.
+// left out while there is none, so a registry from before them is sealed as it was. On a Mac, each desk's root
+// (deskroots.go), which no program may make itself, and whether the desks' keys were made new for their handover
+// (HandedOver), both left out the same way.
 type registryRights struct {
-	Keys     map[string]string `json:"keys"`
-	Contacts []Contact         `json:"contacts"`
-	Hires    [][5]string       `json:"hires"`
-	HookKeys map[string]string `json:"hookKeys,omitempty"`
+	Keys       map[string]string   `json:"keys"`
+	Contacts   []Contact           `json:"contacts"`
+	Hires      [][5]string         `json:"hires"`
+	HookKeys   map[string]string   `json:"hookKeys,omitempty"`
+	Roots      map[string]deskRoot `json:"roots,omitempty"`
+	HandedOver bool                `json:"handedOver,omitempty"`
 }
 
 // registrySecurityPart is the registry's sealed part, as bytes the same file always gives: none and empty are one,
 // as the file leaves both out.
 func registrySecurityPart(f registryFile) []byte {
-	rights := registryRights{Keys: f.keys, Contacts: f.contacts, Hires: [][5]string{}, HookKeys: f.hookKeys}
+	rights := registryRights{Keys: f.keys, Contacts: f.contacts, Hires: [][5]string{}, HookKeys: f.hookKeys, Roots: f.roots,
+		HandedOver: f.handedOver}
 	if len(rights.Keys) == 0 {
 		rights.Keys = nil
 	}
@@ -53,7 +59,7 @@ var heldRegistries = struct {
 // cloneRegistry is a copy of f that shares nothing with it.
 func cloneRegistry(f registryFile) registryFile {
 	return registryFile{hires: slices.Clone(f.hires), contacts: slices.Clone(f.contacts), keys: maps.Clone(f.keys),
-		hookKeys: maps.Clone(f.hookKeys), rest: maps.Clone(f.rest)}
+		hookKeys: maps.Clone(f.hookKeys), roots: maps.Clone(f.roots), handedOver: f.handedOver, rest: maps.Clone(f.rest)}
 }
 
 // holdRegistry keeps f as the registry at path.
@@ -111,8 +117,17 @@ func forgetHeldRegistries() {
 // vouchRegistry is the registry the core goes by, as it first reads the file, given its bytes and what they say: the
 // file's own when its seal fits (or off a Mac, where nothing is sealed); otherwise the team without anything it
 // grants (withoutGrants). What another program wrote then grants nothing: no key, no contact, no GM, no scope.
+//
+// At the records' first start (the update to 1.26) the file counts as found, but no version before 1.26.6 wrote roots
+// or handedOver: found ones count only when the part's seal fits the key, as the update's own start sealed them
+// before it was stopped (startRecords). Otherwise another program planted them, and they are dropped: the cut-over
+// then roots the desks' real panes, none on the API key (deskCutOver, RTDESKKEYSR1 N1).
 func vouchRegistry(data []byte, f registryFile) registryFile {
 	if partCounts(registryName, data) {
+		if recordsFirst() && !partSealFits(registryName, data) {
+			f = cloneRegistry(f)
+			f.roots, f.handedOver = nil, false
+		}
 		return f
 	}
 	recordDropped(registryName, "registry.json was changed by another program, or its seal doesn't fit: what it says now grants nothing. "+
@@ -133,7 +148,7 @@ func registryDropped() {
 // no longer open (failed), so none comes back unscoped from what the file says. The owner's reset then seals it.
 func withoutGrants(f registryFile) registryFile {
 	f = cloneRegistry(f)
-	f.keys, f.hookKeys, f.contacts = nil, nil, nil
+	f.keys, f.hookKeys, f.roots, f.contacts = nil, nil, nil, nil
 	for i, h := range f.hires {
 		if isOpen(h) && (h.Role == gmRole || h.Scope != "" || h.ScopeRoles != "") {
 			f.hires[i].State = "failed"
@@ -157,6 +172,11 @@ func registryTightens(old, now registryFile) bool {
 			return true
 		}
 	}
+	for id, root := range old.roots {
+		if now.roots[id] != root {
+			return true
+		}
+	}
 	for _, contact := range old.contacts {
 		if !slices.Contains(now.contacts, contact) {
 			return true
@@ -176,7 +196,8 @@ func registryTightens(old, now registryFile) bool {
 }
 
 // configSecurityPart is config.json's sealed part: who can reach the server, keys to other apps, a GM started by
-// hand, the mail socket, the manager and hiring switches, where session news goes, and AQ21's database opt-in.
+// hand, the mail socket, the manager and hiring switches, where session news goes, AQ21's database opt-in, and the
+// generation a remembered GM counts at, and when that opt-in last went off.
 func configSecurityPart(c *Config) []byte {
 	apps := c.KeystrokeApps
 	if len(apps) == 0 {
@@ -195,6 +216,14 @@ func configSecurityPart(c *Config) []byte {
 	if c.SandboxOff {
 		part["sandboxOff"] = true
 	}
+	// The Mac's remembered GM's generation (gmremember.go) the same way: only once a forget moved it on.
+	if c.RememberGeneration != 0 {
+		part["rememberGeneration"] = c.RememberGeneration
+	}
+	// When the database opt-in last went off (gmremember.go's database rule) the same way: only once it's kept.
+	if c.DatabaseOptInOffAt != 0 {
+		part["databaseOptInOffAt"] = c.DatabaseOptInOffAt
+	}
 	data, _ := json.Marshal(part)
 	return data
 }
@@ -210,6 +239,14 @@ func vouchConfig(c *Config, data []byte) {
 	c.Listen, c.KeystrokesAllowed, c.KeystrokeApps, c.GMByHand = "tailscale", false, nil, false
 	c.MailInboxSocket, c.ManagerEnabled, c.HiringEnabled, c.Webhook = false, false, false, standardWebhook()
 	c.LocalDatabaseAsksPassword, c.SandboxOff = false, false
+	// The remembered General Manager's generation is no setting of the owner's, but a value another program wrote
+	// would be sealed at the next save: back to none (RTRMBMACSTORE N2). That's safe: the drop that "by hand" off
+	// brings, and the rotation a dropped config.json owes (recordDropped), retire every grant from before.
+	c.RememberGeneration = 0
+	// Whether the opt-in was on can't be told, so the desks running now may have started with it: each counts as one
+	// that can still reach the databases until it starts again (RTRMBFINAL B1). A time another program wrote doesn't
+	// count either.
+	c.DatabaseOptInOffAt = time.Now().UnixMicro()
 }
 
 // configChanges is whether the security settings going from old to now are changed: any change, loosening

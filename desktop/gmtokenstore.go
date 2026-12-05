@@ -151,6 +151,19 @@ type gmTokenKeeper struct {
 	known, unreadable, running bool
 	wake                       chan struct{}
 	idle                       []chan struct{}
+	// root is the GM's root kept beside the verifier read at the start, rooted whether there was one (gmKeptParts).
+	root   string
+	rooted bool
+}
+
+// rootKept is the root kept beside the verifier read at the start, and whether this version kept it.
+func (k *gmTokenKeeper) rootKept() (string, bool) {
+	if k == nil {
+		return "", false
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.root, k.rooted
 }
 
 func newGMTokenKeeper(store gmTokenStore) *gmTokenKeeper {
@@ -189,17 +202,26 @@ func gmVerifierForm(verifier string) string {
 
 // gmVerifierFrom is the verifier kept, or "" if what's kept isn't one: with a record key, only one whose seal fits.
 func gmVerifierFrom(saved string) string {
+	verifier, _, _ := gmKeptParts(saved)
+	return verifier
+}
+
+// gmKeptParts is what's kept, read: the verifier ("" if it isn't one: with a record key, only one whose seal fits),
+// and on a Mac the root kept beside it (gmhandover.go's gmKeptForm), with whether there was one at all (none: an
+// older version kept it).
+func gmKeptParts(saved string) (verifier, root string, rooted bool) {
 	rest, ok := strings.CutPrefix(strings.TrimSpace(saved), gmVerifierPrefix)
-	verifier, _, _ := strings.Cut(rest, ":")
+	body, _, _ := strings.Cut(rest, ":")
+	verifier, root, rooted = strings.Cut(body, ";")
 	if !ok || !isKeyHash(verifier) {
-		return ""
+		return "", "", false
 	}
 	// At the first sealed start (the update to 1.26) what's kept counts as found, as the records do; from then on,
 	// only with its seal.
-	if recordKey() != nil && !recordsFirst() && !hmac.Equal([]byte(strings.TrimSpace(saved)), []byte(sealGMVerifier(gmVerifierForm(verifier)))) {
-		return ""
+	if recordKey() != nil && !recordsFirst() && !hmac.Equal([]byte(strings.TrimSpace(saved)), []byte(sealGMVerifier(gmVerifierPrefix+body))) {
+		return "", "", false
 	}
-	return verifier
+	return verifier, root, rooted
 }
 
 // errRecordsUnchecked: the records' key failed its check, so a verifier kept counts for nothing, and nothing is
@@ -214,12 +236,16 @@ func (k *gmTokenKeeper) restore(gmWanted bool) string {
 		return ""
 	}
 	saved, err := k.store.read()
-	verifier := gmVerifierFrom(saved)
+	verifier, root, rooted := gmKeptParts(saved)
 	if err == nil && strings.TrimSpace(saved) != "" && recordsFailed() {
 		err, verifier = errRecordsUnchecked, ""
 	}
 	kept := gmVerifierForm(verifier)
+	if verifier != "" && rooted {
+		kept += ";" + root
+	}
 	k.mu.Lock()
+	k.root, k.rooted = root, rooted
 	k.wanted, k.latest = kept, kept
 	k.known, k.unreadable = err == nil && sealGMVerifier(kept) == strings.TrimSpace(saved), err != nil
 	k.mu.Unlock()
@@ -401,4 +427,4 @@ func (k *gmTokenKeeper) flush(within time.Duration) bool {
 }
 
 // keepGMToken has the token's verifier as it is now kept for the next run. The caller holds d.mu.
-func (d *Deck) keepGMToken() { d.gmKept.keep(gmVerifierForm(d.gmCheck())) }
+func (d *Deck) keepGMToken() { d.gmKept.keep(gmKeptForm(d.gmCheck(), d.gmRoot)) }

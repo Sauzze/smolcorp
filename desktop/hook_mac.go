@@ -155,12 +155,13 @@ func macHookTab(agent Agent, event []byte, env func(string) string, process macP
 }
 
 // deskTmuxTab is the tmux tab of a desk Smolcorp started, from its variables alone, or "": a desk's hook has a key of
-// its own (hirestart.go), and its tab is its tmux pane, so it needs no ps, which a desk's sandbox may not let run (on
-// macOS 27), and without which the hook would find no tty and send nothing. The key, not this, decides where the
-// event may land (hookDesks.allows). Not for Codex, whose shared service keeps stale variables, nor a claude run that
-// asks to be headless: those are named as below. Any other session is named by its tty, as before.
+// its own (deskHook: on a Mac, its marker says so), and its tab is its tmux pane, so it needs no ps, which a desk's
+// sandbox may not let run (on macOS 27), and without which the hook would find no tty and send nothing. The key, not
+// this, decides where the event may land (hookDesks.allows). Not for Codex, whose shared service keeps stale variables,
+// nor a claude run that asks to be headless: those are named as below. Any other session is named by its tty, as
+// before.
 func deskTmuxTab(agent Agent, env func(string) string) string {
-	if strings.TrimSpace(env(hookKeyEnvironment)) == "" || agent == Codex || agent == Claude && env("SMOLCORP_HEADLESS") == "1" {
+	if !deskHook(env) || agent == Codex || agent == Claude && env("SMOLCORP_HEADLESS") == "1" {
 		return ""
 	}
 	pane := env("TMUX_PANE")

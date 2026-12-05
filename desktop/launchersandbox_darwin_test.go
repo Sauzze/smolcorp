@@ -21,6 +21,7 @@ import (
 
 	"github.com/aymanbagabas/go-pty"
 
+	"github.com/Sauzze/smolcorp/internal/gm"
 	"github.com/Sauzze/smolcorp/internal/sandbox"
 )
 
@@ -378,5 +379,31 @@ func TestOnAMacAPlainHiresSandboxIsTakenAwayWhenItsWindowCloses(t *testing.T) {
 		if left, _ := filepath.Glob(filepath.Join(sockets, "*")); len(left) != 0 {
 			t.Errorf("%v: left in the socket folder: %q", end, left)
 		}
+	}
+}
+
+// RTDESKKEYSR1 O6: a plain hire's launcher run inside a desk's pane has that desk's markers and key in its
+// environment. Its agent in the sandbox gets none of them, so its hook sends its events through the relay, as before
+// markers, never asking the core over a socket the sandbox can't reach.
+func TestOnAMacAPlainHiresSandboxDropsADesksMarkersSoItsHookUsesTheRelay(t *testing.T) {
+	swap(t, &gm.KeyFromCore, func(int, string, string) (string, error) { return "", nil }) // the core hands desks' keys
+	s := &launcherSandbox{socket: "/tmp/p/plain-1/s"}
+	env := s.environment([]string{"PATH=/usr/bin", hookKeyEnvironment + "=fake-desk-hook-key", hookStartEnvironment + "=" + testStartID,
+		hireStartEnvironment + "=" + testStartID}, nil)
+	getenv := func(name string) string {
+		for _, entry := range env {
+			if key, value, _ := strings.Cut(entry, "="); key == name {
+				return value
+			}
+		}
+		return ""
+	}
+	for _, name := range []string{hookKeyEnvironment, hookStartEnvironment, hireStartEnvironment} {
+		if getenv(name) != "" {
+			t.Errorf("the agent in its sandbox has %s: %q", name, env)
+		}
+	}
+	if got := hookRelayFor(getenv); got != s.socket {
+		t.Errorf("its hook's relay: %q, want %q", got, s.socket)
 	}
 }

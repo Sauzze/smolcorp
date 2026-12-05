@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Config is what you set on the setup page: which project is pinned to which
@@ -113,7 +114,7 @@ type Config struct {
 	// OfficeKey is the keys that show and hide the office's window from anywhere, as the setup page records
 	// them (officekey.go): "" for ⌥⌘O, "off" for none. Held by the Mac app only; kept as set elsewhere.
 	OfficeKey string `json:"officeKey,omitempty"`
-	// OwnerListFile is Setup › Office and look's "Also show the list in this file" (ownerfile.go, 1.26.4 OB3): a .json
+	// OwnerListFile is Setup › General's "Also show the list in this file" (ownerfile.go, 1.26.4 OB3): a .json
 	// file in the home folder whose items the owner's board shows beside its own, read-only. "" (off) unless set, and
 	// set by the page alone (/setup/owner-list): no GM, hire or tool reads or sets it.
 	OwnerListFile string `json:"ownerListFile,omitempty"`
@@ -195,9 +196,21 @@ type Config struct {
 	// and Smolcorp's own login with none was refused, so a desk in the sandbox may reach Postgres and MySQL here. Off
 	// until then; each desk's start tries that login again. A security setting, sealed.
 	LocalDatabaseAsksPassword bool `json:"localDatabaseAsksPassword,omitempty"`
+	// DatabaseOptInOffAt is when that opt-in last went off, in microseconds since 1970 (as a process's start is kept):
+	// a desk started before it may still reach the databases, so a remembered General Manager isn't let in while one
+	// runs (gmremember.go's databaseOpenHeld). Sealed, so a restart still knows it; on a Mac, a file without it reads
+	// as the core's start, and one whose seal doesn't fit as now.
+	DatabaseOptInOffAt int64 `json:"databaseOptInOffAt,omitempty"`
 	// SandboxOff is AQ1's switch (sandboxswitch.go): the owner turned the sandbox off, so the next desks start as before
 	// it, tagged "no sandbox". Off (the sandbox on) until then, and set by Setup's page alone. A security setting, sealed.
 	SandboxOff bool `json:"sandboxOff,omitempty"`
+	// RememberForgotten is a Forget of the General Manager Smolcorp remembers that the system's store hadn't taken
+	// yet (gmremember.go's rememberTomb): what it names never counts after a restart. Plain, not sealed: on Windows any
+	// program of the owner's can write this file, and the store too.
+	RememberForgotten *rememberTomb `json:"rememberForgotten,omitempty"`
+	// RememberGeneration is the generation a remembered General Manager counts at on a Mac (gmremember.go's
+	// rememberBook.generations), moved on at each forget. Sealed: a copy from before a forget never fits.
+	RememberGeneration int `json:"rememberGeneration,omitempty"`
 	// What the file held that this version doesn't read, as it was: saved
 	// back with the rest, so a setting from another version, older or newer,
 	// or the Mac app's, isn't lost at the next save.
@@ -277,6 +290,11 @@ func readConfig(vouch bool) *Config {
 				config.BotFloor, config.botFloorKept = floor, true
 			}
 		}
+	}
+	// A file from before the opt-in's last off was kept, or none at all: a desk left running from then may have started
+	// with it on, so every desk from before this start counts as one (RTRMBFINAL B1). Kept at the next save.
+	if vouch && config.DatabaseOptInOffAt == 0 && rememberMindsTheDatabase {
+		config.DatabaseOptInOffAt = time.Now().UnixMicro()
 	}
 	// A full path only, as the Mac's Config reads it; anything else is beside the repo.
 	if !filepath.IsAbs(config.HireWorktrees) {
@@ -361,11 +379,14 @@ func readConfig(vouch bool) *Config {
 // a full disk leaves the last config whole rather than half of the new one.
 // Its security settings are a sealed record (records.go): a change to them is
 // written under a new record key.
-func (c *Config) save() {
+func (c *Config) save() { _ = c.saveChecked() }
+
+// saveChecked is save, saying whether the file was written.
+func (c *Config) saveChecked() error {
 	part := configSecurityPart(c)
 	changed := configChanges(c.keptPart, part)
 	c.keptPart = part
-	_ = keepRecord("config.json", c.writer(), changed)
+	return keepRecord("config.json", c.writer(), changed)
 }
 
 // writer writes the config as it is now, its security settings sealed under the key given (records.go's

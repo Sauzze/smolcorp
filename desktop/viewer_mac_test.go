@@ -27,12 +27,13 @@ func macPortableDeck(t *testing.T, items map[string]string) (*Deck, *macStandIn,
 	return d, mac, r, base
 }
 
-// secretsAsked is the stand-in's requests of these actions, as "action item".
+// secretsAsked is the stand-in's requests of these actions, as "action item", but the start's forget of a remembered
+// General Manager (theStartsForget): the viewer's items are never removed, and that item is the GM's.
 func (m *macStandIn) secretsAsked(actions ...string) []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var said []string
-	for _, request := range m.asked {
+	for _, request := range withoutTheStartsForget(m.asked) {
 		if slices.Contains(actions, request.Action) {
 			said = append(said, request.Action+" "+request.Item)
 		}

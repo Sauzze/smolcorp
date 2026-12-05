@@ -73,8 +73,8 @@ func TestEveryDeskStartHasNoClaudeSessionMarkerAndKeepsTheOwnersProvider(t *test
 			itsOwn = tempIs(start.DeskTemp)
 		}
 		noMarkerButItsOwnTemp(t, name, env, want, itsOwn)
-		if token, ok := environ(env, "SMOLCORP_GM_TOKEN", false); (start.Role.ID == gmRole) != (ok && token == start.GMToken && token != "") {
-			t.Errorf("%s: the GM's token is there %v, want %v (its value isn't printed)", name, ok, start.Role.ID == gmRole)
+		if !gmStartHolds(env, start.GMToken, start.Role.ID == gmRole) {
+			t.Errorf("%s: the GM's token (or on a Mac its marker) isn't as it should be, want the GM's %v (its value isn't printed)", name, start.Role.ID == gmRole)
 		}
 	}
 }
@@ -182,8 +182,8 @@ func TestADeskStartedByTicketGetsNoClaudeSessionMarker(t *testing.T) {
 			want[claudeMemoryEnv] = "1"
 		}
 		noMarkerAndTheOwnersKept(t, c.row, env, want)
-		if token, ok := environ(env, "SMOLCORP_GM_TOKEN", false); (c.start.Role.ID == gmRole) != (ok && token == testGMToken) {
-			t.Errorf("%s: the GM's token is there %v (its value isn't printed)", c.row, ok)
+		if !gmStartHolds(env, testGMToken, c.start.Role.ID == gmRole) {
+			t.Errorf("%s: the GM's token (or on a Mac its marker) isn't as it should be (its value isn't printed)", c.row)
 		}
 		// tmux's own environment, which every pane on the server starts from, has none either.
 		for _, line := range strings.Split(tmuxSays(t, path, h.socket, "show-environment", "-g"), "\n") {

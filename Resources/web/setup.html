@@ -463,6 +463,10 @@
   .terminal-asks .check { margin: 6px 0; }
   .terminal-asks .folder, .terminal-asks .program { display: block; margin: 4px 0; overflow-wrap: anywhere; }
   .terminal-asks .code { display: block; font-size: 22px; font-weight: 600; letter-spacing: 2px; margin: 6px 0; }
+  /* Remember's command, word by word: each word in a box of its own, so a space in one or an empty one shows. */
+  .terminal-asks .words, .terminal-asks .parts { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+  .terminal-asks .words code, .terminal-asks .parts code { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 1.2em; min-height: 1.2em; padding: 1px 5px;
+    border: 1px solid var(--faint); border-radius: 4px; }
   .gm-asks { margin: 0 0 16px; border-color: color-mix(in srgb, var(--asking) 45%, transparent); }
   .gm-asks .what { margin: 6px 0 10px; overflow-wrap: anywhere; }
   .used-first-warning { margin: 0 0 16px; border-color: color-mix(in srgb, var(--asking) 45%, transparent); }
@@ -1012,6 +1016,25 @@
         </div>
       </div>
     </div>
+    <!-- The owner's board's list file (GET/POST /setup/owner-list): a list someone else keeps, shown beside the GM's cards.
+         A group of its own, open, near the top of General: folded at the foot of Office and look, it went unseen. -->
+    <div class="group" id="owner-list-group">
+      <h2>Owner's board: also show a list from a file</h2>
+      <div class="box steps switches">
+        <div class="step" id="step-owner-list" data-search="Also show the list in this file" data-keywords="owner board list file json cards waiting on you todo to-do keeper done">
+          <div class="text">
+            <div class="title">Also show the list in this file</div>
+            <div class="detail">A .json list in your home folder that someone else keeps. Its cards join the board on the ground floor, and its Done goes back to its keeper, in a .done.jsonl file beside it. Smolcorp never changes the list itself. Empty for none.</div>
+            <div class="hire-setup">
+              <input type="text" id="owner-list" spellcheck="false" placeholder="/Users/you/Projects/list.json" aria-label="The list file the owner's board also shows">
+              <button class="btn" id="owner-list-save">Save</button>
+              <span class="hire-saved" id="owner-list-saved" role="status"></span>
+            </div>
+            <p class="note" id="owner-list-problem" role="alert" hidden></p>
+          </div>
+        </div>
+      </div>
+    </div>
     <div class="group">
       <h2>On this computer</h2>
       <div class="box steps switches">
@@ -1152,24 +1175,6 @@
         <p class="note" id="officekey-problem" role="alert" hidden></p>
       </div>
     </div>
-    <!-- The owner's board's list file (GET/POST /setup/owner-list): a list someone else keeps, shown beside the GM's cards. -->
-    <div class="group" data-folds>
-      <h2>Owner's board</h2>
-      <div class="box steps switches">
-        <div class="step" id="step-owner-list" data-search="Also show the list in this file" data-keywords="owner board list file json cards waiting on you todo keeper done">
-          <div class="text">
-            <div class="title">Also show the list in this file</div>
-            <div class="detail">A .json list in your home folder that someone else keeps. Its cards join the board on the ground floor, and its Done goes back to its keeper, in a .done.jsonl file beside it. Smolcorp never changes the list itself. Empty for none.</div>
-            <div class="hire-setup">
-              <input type="text" id="owner-list" spellcheck="false" placeholder="/Users/you/Projects/list.json" aria-label="The list file the owner's board also shows">
-              <button class="btn" id="owner-list-save">Save</button>
-              <span class="hire-saved" id="owner-list-saved" role="status"></span>
-            </div>
-            <p class="note" id="owner-list-problem" role="alert" hidden></p>
-          </div>
-        </div>
-      </div>
-    </div>
     <section class="group profiles" id="profiles-section" data-search="Profiles" data-keywords="save switch export import rename profile saved looks" data-folds hidden>
       <h2>Saved looks</h2>
       <p class="hint">Your office, saved under a name, as a profile. Switch, and your phone follows.</p>
@@ -1284,8 +1289,9 @@
               <p class="note" id="claude-unsigned-line" role="alert"></p>
               <button class="btn" id="claude-unsigned-confirm">Use this copy</button>
             </div>
-            <!-- A desk marked gone whose session still ran when Smolcorp started, a line each (gonedesk.go). -->
-            <p class="note" id="gone-desks" role="alert" hidden></p>
+            <!-- What the start found: a desk marked gone whose session still ran, a line each (gonedesk.go), then one line
+                 about the desks it marked failed because their session had ended (deaddesk.go). Told, not alarmed. -->
+            <p class="note" id="gone-desks" role="status" hidden></p>
             <!-- Smolcorp started inside a Claude Code session, whose variables its desks never get (claudesession.go). -->
             <p class="note" id="claude-session" hidden></p>
             <p class="note" id="hiring-problem" role="alert" hidden></p>
@@ -1356,7 +1362,7 @@
         <div class="step" id="step-no-sandbox" data-search="No sandbox on this computer yet" data-keywords="sandbox wall keys protect guard fence" hidden>
           <div class="text">
             <div class="title">No sandbox on this computer yet</div>
-            <div class="detail">Desks here run as you, with no wall around them: a desk, or a program it starts, can read and change what you can. What Smolcorp does here instead: the fence and the guard refuse the commands you've barred and keep Claude Code out of your .env files and keys, and a desk can't loosen them while Smolcorp runs. Setup's key stays in Smolcorp's memory, and the setup link works once. Each desk has keys of its own, and Smolcorp keeps only their fingerprints. The General Manager's token is only in its own desk's environment, never in a file. See Keys, records and the guard in Smolcorp's docs.</div>
+            <div class="detail">Desks here run as you, with no wall around them: a desk, or a program it starts, can read and change what you can. What Smolcorp does here instead: the fence and the guard refuse the commands you've barred and keep Claude Code out of your .env files and keys, and a desk can't loosen them while Smolcorp runs. Setup's key stays in Smolcorp's memory, and the setup link works once. Each desk has keys of its own, and Smolcorp keeps only their fingerprints. The General Manager's token is in its own environment and in everything it starts, where any program of yours can read it. See Keys, records and the guard in Smolcorp's docs.</div>
             <p class="choice-line" id="no-sandbox-windows" hidden>On Windows, hires don't run in a sandbox yet; they're held by the guard only. The Windows sandbox comes in a later release.</p>
             <p class="choice-line" id="no-sandbox-linux" hidden>On Linux, hires don't run in a sandbox yet; they're held by the guard only. The Linux sandbox comes in a later release.</p>
             <div id="no-sandbox-desks"></div>
@@ -1397,6 +1403,11 @@
         <div class="field pad">
           <span class="text">Allow a General Manager started by hand<br><small class="hint">Lets <code>smolcorp gm login</code> ask you for a token here, at each start. Each one gets a new token, and the one before stops working. With no General Manager hired, Smolcorp keeps none across a restart: after it starts again, run <code>smolcorp gm login</code> again.</small></span>
           <button class="switch" id="gm-byhand" aria-label="Allow a General Manager started by hand"></button>
+        </div>
+        <!-- The General Manager Smolcorp remembers (gmremember.go), with its Forget: Smolcorp's own window alone. -->
+        <div class="field pad" id="gm-remembered" hidden>
+          <span class="text" id="gm-remembered-line"></span>
+          <button class="btn" id="gm-remembered-forget">Forget</button>
         </div>
         <!-- Allowed by hand with the manager off: every call it makes is a 409 until the manager is on. -->
         <div class="field pad" id="gm-manager-off" hidden>
@@ -2761,6 +2772,7 @@
       const res = await fetch(`/setup/gm/by-hand?enabled=${state.manager.gmByHand ? 0 : 1}`, { method: 'POST', headers: setupHeaders() }).catch(() => null);
       if (res && res.ok) { tell('gm-problem', ''); load(); } else tell('gm-problem', await refusal(res, "That couldn't be changed."));
     };
+    renderRemembered(m.remembered);
     $('gm-rotate-row').hidden = !m.enabled;
     // Allowed by hand with the manager off: what its GM is told, and a button that turns the manager on through its
     // switch's own route, sealed as the switch is. While the records' key can't be read, that route takes it only
@@ -2773,6 +2785,37 @@
       if (res && res.ok) { tell('gm-problem', ''); load(); } else tell('gm-problem', await refusal(res, "The manager couldn't be turned on."));
     };
     if (!$('gm-rotate').dataset.sure) resetRotate(); // the 1.5 s refresh must not undo an armed button
+  }
+
+  /**
+   * The General Manager Smolcorp remembers (gmremember.go), under Allow a General Manager started by hand: what it
+   * lets in without a click, until when, and when it last did, with Forget. On Windows, what started that last one,
+   * as Windows said it. Where nothing counts (a Forget not yet taken by the store, or what was remembered unreadable),
+   * the core's words. Only Smolcorp's own window is told (a browser's Setup gets no remembered), so only it shows the row.
+   */
+  function renderRemembered(r) {
+    const shown = !!r && typeof r === 'object';
+    $('gm-remembered').hidden = !shown;
+    if (!shown) return;
+    const lines = [];
+    if (r.remembered === true) {
+      lines.push(`Remembered: ${r.command} in ${r.folder}. Until ${day(r.until)}.${r.lastLetIn ? ` Last let in ${ago(r.lastLetIn)}.` : ''}`);
+      if (Array.isArray(r.startedFrom) && r.startedFrom.length) lines.push(`Started from: ${r.startedFrom.join(' ← ')}`);
+    }
+    if (typeof r.said === 'string' && r.said) lines.push(r.said);
+    $('gm-remembered-line').replaceChildren(...lines.flatMap((line, i) => {
+      const one = document.createElement(i ? 'small' : 'span');
+      one.textContent = line;
+      if (i) one.className = 'hint';
+      return i ? [document.createElement('br'), one] : [one];
+    }));
+    $('gm-remembered-forget').onclick = async () => {
+      const res = await fetch('/setup/gm/remembered/forget', { method: 'POST', headers: setupHeaders() }).catch(() => null);
+      if (res && res.ok) {
+        tell('gm-problem', await res.json().then((answer) => answer.said).catch(() => ''));
+        load();
+      } else tell('gm-problem', await refusal(res, "That couldn't be changed."));
+    };
   }
 
   /** The General Manager's controls and the team, with a fire (and its options) on each row. */
@@ -3126,7 +3169,7 @@
       renderSandbox(true);
     };
     const n = s.unsandboxed || 0;
-    const shown = desks.filter((d) => !d.sandboxed || d.apply);
+    const shown = desks.filter((d) => !d.sandboxed || d.apply || d.keyMark);
     $('sandbox-count').textContent = n ? `The sandbox doesn't protect Smolcorp's keys while ${n === 1 ? '1 desk runs' : `${n} desks run`} without it:`
       : shown.length ? 'Every desk runs in its sandbox. These started before a change on this Mac:'
       : desks.length ? 'Every desk runs in its sandbox.' : '';
@@ -3137,6 +3180,7 @@
       const rows = shown.map((d) => sandboxDeskRow(d.name, d.apply || d.tag || '', d.restart ? restartButton(d) : null));
       for (let i = 0; i < shown.length; i++) {
         if (!shown[i].restart && shown[i].restartWhy) rows[i].append(Object.assign(document.createElement('small'), { className: 'hint', textContent: ` ${shown[i].restartWhy}` }));
+        if (shown[i].keyMark) rows[i].append(Object.assign(document.createElement('small'), { className: 'hint', textContent: ` ${shown[i].keyMark}` }));
       }
       if (s.gmByHand) rows.push(sandboxDeskRow('Your General Manager started by hand', 'It runs without the sandbox. Quit it when you don’t need it.'));
       list.replaceChildren(...rows);
@@ -5746,6 +5790,11 @@
       el.innerHTML = '<p class="text"><b></b></p><p class="hint who" hidden></p><code class="program" hidden></code><p class="hint from" hidden></p>'
         + '<p class="hint where"></p><code class="folder" hidden></code><p class="hint">Its code:</p><span class="code"></span>'
         + '<p class="hint then"></p><p class="hint also" hidden></p><label class="check"><input type="checkbox"> <span></span></label>'
+        + '<div class="remember" hidden><p class="hint">It runs this command, word by word:</p><span class="words"></span>'
+        + '<div class="scripts" hidden><p class="hint">Its program\'s path has parts outside plain a to z:</p><span class="parts"></span></div><p class="hint conversation"></p>'
+        + '<p class="hint changed" hidden></p><label class="check"><input type="checkbox" class="remember-tick"> Remember this General Manager</label> '
+        + '<select class="remember-days" aria-label="For how long"><option value="7">7 days</option><option value="30" selected>30 days</option>'
+        + '<option value="90">90 days</option></select></div><p class="hint remember-said" hidden></p>'
         + '<button class="btn primary allow" disabled>Allow</button> <button class="btn deny">Don\'t allow</button> <span class="result" role="status"></span>';
       el.querySelector('b').textContent = ask.kind === 'gm'
         ? 'A General Manager you start in Terminal (smolcorp gm login) asks for its token.'
@@ -5780,10 +5829,40 @@
       el.querySelector('.also').hidden = !(ask.kind === 'gm' && managerOff);
       el.querySelector('.also').textContent = el.querySelector('.also').hidden ? '' : ASK_TURNS_MANAGER_ON;
       el.querySelector('label span').textContent = `My terminal shows ${ask.code}`;
+      // Remember this General Manager (gmremember.go): off by default, for 7, 30 or 90 days (30 picked). Offered only
+      // where the core says it can be kept (rememberable: never while a GM is hired, nor with nowhere to keep it) and
+      // the terminal's word is the system's read. First what it keeps: the command word by word, each in a box of its
+      // own, and its conversation, the folder being above. Not offered, the core's words say why where it has some
+      // (rememberSaid: claims that differ, a command too long to show whole); after the smolcorp program changed, its
+      // words, with the box unticked as ever.
+      const words = Array.isArray(ask.argv) ? ask.argv : null;
+      const offer = ask.kind === 'gm' && ask.rememberable === true && !ask.claimsDiffer && !!words;
+      el.querySelector('.remember').hidden = !offer;
+      el.querySelector('.words').replaceChildren(...(offer ? words : []).map((word) => {
+        const one = document.createElement('code');
+        one.textContent = word;
+        if (!word) one.title = 'An empty word';
+        return one;
+      }));
+      // Each part of the program's path that isn't plain ASCII, with its scripts, in a box of its own on a line of its
+      // own (programScripts, "Рома: Cyrillic"), so a folder that looks like another is seen for what it is.
+      const scripts = offer && Array.isArray(ask.programScripts) ? ask.programScripts.filter((part) => typeof part === 'string') : [];
+      el.querySelector('.scripts').hidden = !scripts.length;
+      el.querySelector('.parts').replaceChildren(...scripts.map((part) => Object.assign(document.createElement('code'), { textContent: part })));
+      el.querySelector('.conversation').textContent = offer ? `Its conversation: ${ask.conversation || ''}` : '';
+      const changedSaid = offer && typeof ask.rememberedChangedSaid === 'string' ? ask.rememberedChangedSaid : '';
+      el.querySelector('.changed').hidden = !changedSaid;
+      el.querySelector('.changed').textContent = changedSaid;
+      const rememberSaid = typeof ask.rememberSaid === 'string' ? ask.rememberSaid : '';
+      el.querySelector('.remember-said').hidden = !rememberSaid;
+      el.querySelector('.remember-said').textContent = rememberSaid;
+      const remember = el.querySelector('.remember-tick'), days = el.querySelector('.remember-days');
+      remember.checked = false;
       const tick = el.querySelector('input'), allow = el.querySelector('.allow');
       tick.onchange = () => { allow.disabled = !tick.checked; };
       const answer = async (yes) => {
-        const res = await fetch(`/setup/terminal/answer?id=${encodeURIComponent(ask.id)}&code=${encodeURIComponent(ask.code)}&answer=${yes ? 'allow' : 'deny'}`,
+        const kept = yes && offer && remember.checked ? `&remember=${['7', '30', '90'].includes(days.value) ? days.value : '30'}` : '';
+        const res = await fetch(`/setup/terminal/answer?id=${encodeURIComponent(ask.id)}&code=${encodeURIComponent(ask.code)}&answer=${yes ? 'allow' : 'deny'}${kept}`,
           { method: 'POST', headers: setupHeaders() }).catch(() => null);
         if (res && res.ok) load();
         else el.querySelector('.result').textContent = await refusal(res, "That couldn't be answered.");
@@ -9845,13 +9924,15 @@
         // Not what this computer doesn't have, nor rows drawn for a role or a team member
         if (el.closest('[hidden]') || el.parentElement.closest('.role, .maker, .dress, .inspector, .jumps, #start-here')) continue;
         const heading = el.querySelector(':scope > h2, :scope > .card-head > h2');
-        const title = (el.dataset.search || (el.matches('.step') ? el.querySelector('.title').textContent
+        const title = (el.dataset.search || (el.matches('.step') ? el.querySelector('.title')?.textContent || ''
           : el.matches('.field') ? (el.querySelector(':scope > span:first-child')?.firstChild?.textContent || '')
             : heading ? heading.textContent : '')).trim();
         if (!title) continue;
         // Found by its words: its name, the words it's known by, what it says, and the group it's in
         const group = el.parentElement.closest('.group, .card'), groupName = group && group.querySelector(':scope > h2, :scope > .card-head > h2');
-        const said = el.matches('.step') ? el.querySelector('.detail').textContent
+        // A row says what it does in its .detail, or, with choices of its own (T3 Code, Agent windows), in its choice line.
+        // Neither is read blind: those rows, without a .detail, once threw here, and the search found nothing at all.
+        const said = el.matches('.step') ? (el.querySelector('.detail') || el.querySelector('.choice-line'))?.textContent || ''
           : el.matches('.field') ? (el.querySelector(':scope > span:first-child small')?.textContent || '')
             : (el.querySelector(':scope > .hint, :scope > p.hint, :scope > .card-head .now')?.textContent || '');
         const words = [title, el.dataset.keywords || '', said, groupName ? groupName.textContent : ''].join(' ').toLowerCase();

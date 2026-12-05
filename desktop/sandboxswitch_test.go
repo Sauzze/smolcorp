@@ -179,10 +179,19 @@ func writeRegistryRows(t *testing.T, hires ...Hire) {
 	}
 }
 
+// hiredGMRooted gives d the hired GM's root, as a hired GM's start does on a Mac (gmhandover.go's rootHired): only
+// with it does a GM in its sandbox count as in it (gmEnd).
+func hiredGMRooted(d *Deck) {
+	d.mu.Lock()
+	d.gmRoot = gmRoot{pid: 4243, started: 1, kind: gmRootHired, startID: newGMStartID()}
+	d.mu.Unlock()
+}
+
 // sandboxMail is the mail rig with Rev and Twin in their sandbox, Janitor and Twin's twin outside one, the GM in
-// its sandbox, and every pair of them allowed to write to each other.
+// its sandbox with its root, and every pair of them allowed to write to each other.
 func sandboxMail(t *testing.T) *mailDeck {
 	m := newMailDeck(t)
+	hiredGMRooted(m.d)
 	in := map[string]bool{"a1b2c3": true, "t1": true, "g1": true}
 	if err := updateRegistry(func(f *registryFile) {
 		for i := range f.hires {
@@ -277,6 +286,7 @@ func TestTheGMsBriefIsRefusedAcrossTheSandbox(t *testing.T) {
 // holder is outside.
 func TestAGMStartedByHandIsOutsideTheSandbox(t *testing.T) {
 	d, _, _, _ := macDeck(t)
+	hiredGMRooted(d)
 	inside := []Hire{{ID: "g1", Name: "Boss", Role: gmRole, State: "working", Sandboxed: true}}
 	outside := []Hire{{ID: "g1", Name: "Boss", Role: gmRole, State: "working"}}
 	if end := d.gmEnd(inside); !end.inSandbox || end.eitherSide {
@@ -306,6 +316,7 @@ func TestASandboxedHiredGMWritesToNoDeskWhileAGMStartedByHandIsAllowed(t *testin
 	old := Hire{ID: "old000000001", Name: "Old", Role: "dev", State: "working"}
 	in := Hire{ID: "in0000000001", Name: "Ada", Role: "dev", State: "working", Sandboxed: true}
 	writeRegistryRows(t, gm, old, in)
+	hiredGMRooted(d)
 	toOld, toIn := mailDest{ID: old.ID, Name: "Old"}, mailDest{ID: in.ID, Name: "Ada"}
 	gmMail := mailMessage{From: mailFromGM}
 	if r := d.mailSandboxRefusal(callerGM, nil, toIn); r != nil {
@@ -348,6 +359,52 @@ func TestASandboxedHiredGMWritesToNoDeskWhileAGMStartedByHandIsAllowed(t *testin
 	if d.mailSandboxRefusal(callerGM, nil, toIn) != nil || d.mailSandboxRefusal(callerGM, nil, toOld) == nil ||
 		d.mailDeliveryRefusal(gmMail, in, hires) != "" {
 		t.Error("the setting off again, the hired GM in its sandbox doesn't write as before")
+	}
+}
+
+// With "by hand" off, on a Mac the GM counts as in its sandbox only while its token's root is the hired GM's. A
+// login's root, kept by a holder past "by hand" switched off, never does: the GM's words go into no desk, in its
+// sandbox or not, and no desk's into it. With the hired GM's own root, it writes to the desks in their sandbox again.
+func TestALoginsTokenNeverCountsInsideTheSandboxOnceOff(t *testing.T) {
+	if !gmHandOverHere {
+		t.Skip("the GM's root is known on a Mac alone")
+	}
+	d, _, _, _ := macDeck(t)
+	gm := Hire{ID: "g1", Name: "Boss", Role: gmRole, State: "working", Sandboxed: true}
+	old := Hire{ID: "old000000001", Name: "Old", Role: "dev", State: "working"}
+	in := Hire{ID: "in0000000001", Name: "Ada", Role: "dev", State: "working", Sandboxed: true}
+	writeRegistryRows(t, gm, old, in)
+	toOld, toIn := mailDest{ID: old.ID, Name: "Old"}, mailDest{ID: in.ID, Name: "Ada"}
+	if refused := d.setGMByHand(true); refused != "" {
+		t.Fatal(refused)
+	}
+	login := gmRoot{pid: 4242, started: 1, kind: gmRootByHand, startID: newGMStartID()}
+	d.mu.Lock()
+	d.gmRoot = login
+	d.mu.Unlock()
+	if refused := d.setGMByHand(false); refused != "" {
+		t.Fatal(refused)
+	}
+	d.mu.Lock()
+	d.gmRoot = login // a holder that kept it
+	d.mu.Unlock()
+	if d.mailSandboxRefusal(callerGM, nil, toIn) == nil {
+		t.Fatal("a login's root with the setting off: the GM mails a desk in its sandbox")
+	}
+	for _, dest := range []mailDest{toIn, toOld} {
+		if r := d.mailSandboxRefusal(callerGM, nil, dest); r == nil || r.Status != 403 || r.Message != "The GM can't type or send mail into "+dest.Name+gmUnvouched {
+			t.Errorf("a login's root with the setting off, the GM to %s: %+v", dest.Name, r)
+		}
+	}
+	for _, from := range []Hire{old, in} {
+		if r := d.mailSandboxRefusal(callerHire, &from, mailDest{GM: true, Name: "the GM"}); r == nil || r.Status != 403 ||
+			r.Message != "A desk can't type or send mail into the GM"+gmUnvouched {
+			t.Errorf("a login's root with the setting off, %s to the GM: %+v", from.Name, r)
+		}
+	}
+	hiredGMRooted(d)
+	if d.mailSandboxRefusal(callerGM, nil, toIn) != nil || d.mailSandboxRefusal(callerGM, nil, toOld) == nil {
+		t.Error("the hired GM's own root: the GM in its sandbox doesn't write as before")
 	}
 }
 

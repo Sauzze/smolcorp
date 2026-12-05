@@ -224,9 +224,11 @@ func (s *launcherSandbox) noteConnected() {
 }
 
 // environment is env for the agent in its sandbox: its hooks' relay, its Claude Code's own temp folder, and set (its
-// own sandbox switched off).
+// own sandbox switched off). No desk's key or marker: a launcher run inside a desk's pane has the desk's, which would
+// have the hook ask the core over a socket the sandbox can't reach, in place of the relay (RTDESKKEYSR1 O6).
 func (s *launcherSandbox) environment(env []string, set map[string]string) []string {
-	change := hireStartEnv{Set: map[string]string{hookRelayEnvironment: s.socket}, Unset: []string{hookKeyEnvironment}}
+	change := hireStartEnv{Set: map[string]string{hookRelayEnvironment: s.socket},
+		Unset: []string{hookKeyEnvironment, hookStartEnvironment, hireStartEnvironment}}
 	if s.temp != "" {
 		change.Set[deskTempEnvironment] = s.temp
 	}

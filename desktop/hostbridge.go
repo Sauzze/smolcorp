@@ -412,11 +412,12 @@ const (
 // bridgeSecrets are the Keychain items the app owns that the engine may ask
 // for: the ✨ Summary API key, the GM's token, the portable office's id, key
 // and write secret, the Macs this one joined with their keys (peer-keys: read
-// only as the app added it, and "none" only when there is none), and the VAPID
+// only as the app added it, and "none" only when there is none), the VAPID
 // key notifications are signed with (pushkey.go: on a Mac the core reaches it
-// only this way, never a file or the Keychain itself). In a test copy the app
-// keeps them in files of its own.
-var bridgeSecrets = []string{"summary-key", "gm-token", "viewer-id", "viewer-key", "viewer-write-secret", peerKeysItem, pushKeyItem}
+// only this way, never a file or the Keychain itself), and the General Manager
+// remembered (gmremembermacstore.go: a grant sealed by the core, removed this way).
+// In a test copy the app keeps them in files of its own.
+var bridgeSecrets = []string{"summary-key", "gm-token", "viewer-id", "viewer-key", "viewer-write-secret", peerKeysItem, pushKeyItem, rememberItem}
 
 // bridgeKeychainActions are the requests the Mac app answers from its Keychain (HostBridge.keychainActions, the same
 // list): a Keychain prompt holds one until you answer it, and the update to 1.26 does seconds of Keychain work in

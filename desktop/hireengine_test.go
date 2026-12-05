@@ -4,6 +4,7 @@ package desktop
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"io/fs"
 	"log"
@@ -161,7 +162,8 @@ func TestAnAPIKeyHireThroughTheEngineAlwaysApprovesItsKeyTail(t *testing.T) {
 	if !isApproved("0123456789ABCDEFGHIJ", data) || !isTrusted(hire.Worktree.storedOnly(), data) {
 		t.Fatalf("the API-key hire's key tail or worktree isn't in .claude.json: %s", data)
 	}
-	if plan, _ := issuedPlan(hire.ID); !plan.APIKey || strings.Contains(planText(plan), placeTestKey) {
+	// On a Mac its Claude Code asks for the key through its apiKeyHelper (deskroots.go): the start reads none.
+	if plan, _ := issuedPlan(hire.ID); plan.APIKey == gmHandOverHere || strings.Contains(planText(plan), placeTestKey) {
 		t.Errorf("the key should be read from the secret store when the pane asks, never held before:\n%s", planText(plan))
 	}
 	// With no key in the store nothing is made.
@@ -687,10 +689,18 @@ func TestASocketSpelledThroughALinkIsStillInAHireSocketFolder(t *testing.T) {
 	}
 }
 
-// scriptSendKey is the send key a start script exports, or "".
+// scriptSendKey is the send key a start script exports, or "": on a Mac, the one its start keeps for the desk's asks
+// (planText), with its marker in its environment.
 func scriptSendKey(script string) string {
+	prefix := "export " + hireKeyEnvironment + "='"
+	if gmHandOverHere {
+		if !strings.Contains(script, "export "+hireStartEnvironment+"='") {
+			return ""
+		}
+		prefix = "# handed over when it asks: " + hireKeyEnvironment + "='"
+	}
 	for _, line := range strings.Split(script, "\n") {
-		if rest, ok := strings.CutPrefix(line, "export "+hireKeyEnvironment+"='"); ok {
+		if rest, ok := strings.CutPrefix(line, prefix); ok {
 			return strings.TrimSuffix(rest, "'")
 		}
 	}
@@ -843,6 +853,7 @@ type keyMac struct {
 	mu      sync.Mutex
 	offered bool
 	asked   []string
+	value   string // the key it reads, fakeHireKey for ""
 }
 
 const keyMacRefusal = "There's no Anthropic API key in your Keychain. Save one under Summaries, or hire on a Claude account."
@@ -857,7 +868,7 @@ func (m *keyMac) call(r bridgeRequest) (bridgeAnswer, error) {
 	case r.Action == "api-key-offer":
 		return bridgeAnswer{OK: true, Notice: apiKeyNotice, Refusal: keyMacRefusal}, nil
 	case r.Action == "api-key-read" && m.offered:
-		return bridgeAnswer{OK: true, Found: true, Value: fakeHireKey}, nil
+		return bridgeAnswer{OK: true, Found: true, Value: cmp.Or(m.value, fakeHireKey)}, nil
 	case r.Action == "api-key-read":
 		return bridgeAnswer{Error: keyMacRefusal}, nil
 	}
@@ -931,8 +942,14 @@ func TestUnderTheMacAppAnAPIKeyHireGetsTheKeyThroughTheBridgeAndNowhereElse(t *t
 		t.Errorf("the key's tail isn't approved: %s", data)
 	}
 	script := r.script(hires[0])
-	if !strings.Contains(script, "export ANTHROPIC_API_KEY='"+fakeHireKey+"'") || strings.Contains(script, "secret store") {
+	if !gmHandOverHere && (!strings.Contains(script, "export ANTHROPIC_API_KEY='"+fakeHireKey+"'") || strings.Contains(script, "secret store")) {
 		t.Errorf("the start doesn't set the Mac app's key:\n%s", script)
+	}
+	// On a Mac its Claude Code asks for the key through its apiKeyHelper, which its sealed settings name
+	// (deskroots.go): nothing of the key is in its start.
+	if gmHandOverHere && (strings.Contains(script, fakeHireKey) || strings.Contains(script, "secret store") ||
+		!strings.Contains(scriptSettings(script), `"apiKeyHelper":`) || !strings.Contains(script, "unset ANTHROPIC_API_KEY\n")) {
+		t.Errorf("on a Mac the start holds the key, or its settings name no helper:\n%s", script)
 	}
 	if info, err := os.Stat(hireFolder(supportDir, hires[0].ID)); err != nil || info.Mode().Perm()&0o077 != 0 {
 		t.Errorf("the hire's own folder isn't its owner's alone: %v %v", info, err)

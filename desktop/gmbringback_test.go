@@ -133,9 +133,11 @@ func TestBringBackStartsTheSameGMAgainFromItsOwnSessionForked(t *testing.T) {
 	must(t, os.WriteFile(todo, []byte("[]"), 0o600))
 	// Its own temp folder gone meanwhile (FXCLAUDETMP): the bring back makes it again.
 	must(t, os.Remove(deskTempFolder(supportDir, b.gm.ID)))
-	// Its row names its last start's pane, which the new start's isn't (FXDESKPRUNE).
+	// Its row names its last start's pane, which the new start's isn't (FXDESKPRUNE), and says that start opened the
+	// databases, which this one, with the opt-in off, doesn't (RTRMBFINALR1 N1).
 	must(t, updateRegistry(func(f *registryFile) {
-		f.hires[slices.IndexFunc(f.hires, func(h Hire) bool { return h.ID == b.gm.ID })].TmuxPaneID = "%7"
+		i := slices.IndexFunc(f.hires, func(h Hire) bool { return h.ID == b.gm.ID })
+		f.hires[i].TmuxPaneID, f.hires[i].StartDatabase = "%7", startDatabaseOpen
 	}))
 	offer := d.gmBringBackOffer()
 	if o, _ := offer["offer"].(map[string]any); o == nil || o["id"] != b.gm.ID || offer["refused"] != "" || offer["running"] != false {
@@ -146,7 +148,7 @@ func TestBringBackStartsTheSameGMAgainFromItsOwnSessionForked(t *testing.T) {
 		t.Fatalf("%d %v", status, answer)
 	}
 	row := rowOf(t, b.gm.ID)
-	if row.State != "working" || !row.Sandboxed || row.TmuxServer != 5151 || row.TmuxSocket != deskSocketPath(b.gm.ID, 0) || row.Folder != b.gm.Folder {
+	if row.State != "working" || !row.Sandboxed || row.StartDatabase != startDatabaseShut || row.TmuxServer != 5151 || row.TmuxSocket != deskSocketPath(b.gm.ID, 0) || row.Folder != b.gm.Folder {
 		t.Errorf("the row after: %+v", row)
 	}
 	// Its new pane, as tmux named it, beside its process: what the prune round asks about (FXDESKPRUNE).
@@ -182,7 +184,9 @@ func TestBringBackStartsTheSameGMAgainFromItsOwnSessionForked(t *testing.T) {
 	d.mu.Lock()
 	oldWorks, newToken := d.isGMToken(b.token), d.gmToken
 	d.mu.Unlock()
-	if oldWorks || newToken == "" || newToken == b.token || !strings.Contains(script, newToken) {
+	// Its start as gmStartExport says, for the new token: on a Mac its marker alone, the token handed over when it
+	// asks (gmhandover.go).
+	if oldWorks || newToken == "" || newToken == b.token || gmStartExport(script, newToken) < 0 {
 		t.Errorf("the token: the dead desk's works %v; new %v", oldWorks, newToken != "" && newToken != b.token)
 	}
 	if !b.held() || d.gmBringBackOffer()["running"] != true {

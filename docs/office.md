@@ -395,14 +395,15 @@ your GM's memory, either. A card never becomes memory and never goes into a
 hire's brief.
 
 **Another list beside the GM's.** A list someone else keeps, a script of yours
-or another app, can join the board: put its file under Setup › Office and look
-› Owner's board › **Also show the list in this file**. It's off until you set
-it; leave it empty for none. The file must be a plain `.json` file in your home
-folder, and Setup says how many cards it holds, or why it can't be read. Its
-cards show beside the GM's, oldest first, with their keeper's name under their
-title: *from ada's list* for the file below. Smolcorp looks at the file every
-5 seconds and reads it again when it has changed, but never writes to it. Your
-GM can't mark its cards done, and isn't told of them.
+or another app, can join the board: put its file in Setup › General, under
+**Owner's board: also show a list from a file**, in **Also show the list in
+this file**. It's off until you set it; leave it empty for none. The file must
+be a plain `.json` file in your home folder, and Setup says how many cards it
+holds, or why it can't be read. Its cards show beside the GM's, oldest first,
+with their keeper's name under their title: *from ada's list* for the file
+below. Smolcorp looks at the file every 5 seconds and reads it again when it has
+changed, but never writes to it. Your GM can't mark its cards done, and isn't
+told of them.
 
 For whoever keeps the list, the file looks like this:
 

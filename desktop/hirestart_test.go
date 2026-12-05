@@ -24,12 +24,17 @@ func testHireRole() Role {
 
 func TestTheStartScriptIsTheMacsForAHire(t *testing.T) {
 	isolate(t)
-	script, err := hireStart{Role: testHireRole(), Message: "go", Ports: "4100-4103", SendKey: "k-1_a", DefaultAccount: true}.startText()
+	script, err := hireStart{Role: testHireRole(), Message: "go", Ports: "4100-4103", SendKey: "k-1_a", DefaultAccount: true, StartID: testStartID}.startText()
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "unset SMOLCORP_GM_TOKEN\nunset CLAUDE_CONFIG_DIR\n" +
-		"export SMOLCORP_HIRE_PORTS='4100-4103'\nexport SMOLCORP_HIRE_KEY='k-1_a'\n" +
+	// On a Mac the key is kept for the desk's asks, and its marker is in its environment (deskroots.go).
+	handed := ""
+	if gmHandOverHere {
+		handed = "# handed over when it asks: SMOLCORP_HIRE_KEY='k-1_a'\n"
+	}
+	want := handed + "unset SMOLCORP_GM_TOKEN\nunset CLAUDE_CONFIG_DIR\n" +
+		"export SMOLCORP_HIRE_PORTS='4100-4103'\nexport " + startKeyLine(hireKeyEnvironment, "'k-1_a'", "'"+testStartID+"'") + "\n" +
 		"export DISABLE_AUTOUPDATER='1'\n" +
 		"exec 'claude' '--model=sonnet' '--effort=high' '--' 'go'\n"
 	if script != want {
@@ -71,7 +76,7 @@ func TestAHireNeverGetsTheGMToken(t *testing.T) {
 	t.Setenv("SMOLCORP_GM_TOKEN", testGMToken)
 	for _, apiKey := range []bool{false, true} {
 		script, err := hireStart{Role: testHireRole(), Message: "go", Ports: "4100-4103", SendKey: "k-1_a", APIKey: apiKey,
-			TestPort: 7745, TestSupportDir: "/t"}.startText()
+			TestPort: 7745, TestSupportDir: "/t", StartID: testStartID}.startText()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -103,8 +108,10 @@ func TestAHireNeverGetsTheGMToken(t *testing.T) {
 		if strings.Contains(string(out), "SMOLCORP_GM_TOKEN") || strings.Contains(string(out), testGMToken) {
 			t.Errorf("apiKey=%v: the hire's environment holds the GM token:\n%s", apiKey, out)
 		}
-		if !strings.Contains(string(out), "\n"+hireKeyEnvironment+"=k-1_a\n") && !strings.HasPrefix(string(out), hireKeyEnvironment+"=k-1_a\n") {
-			t.Errorf("apiKey=%v: the hire's own send key is missing:\n%s", apiKey, out)
+		// Its own send key (on a Mac, its marker: the key is handed over when it asks, deskroots.go).
+		line := startKeyLine(hireKeyEnvironment, "k-1_a", testStartID)
+		if !strings.Contains(string(out), "\n"+line+"\n") && !strings.HasPrefix(string(out), line+"\n") || gmHandOverHere && strings.Contains(string(out), "k-1_a") {
+			t.Errorf("apiKey=%v: the hire's own send key (on a Mac, its marker alone) is missing:\n%s", apiKey, out)
 		}
 	}
 }

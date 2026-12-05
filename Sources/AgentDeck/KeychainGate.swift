@@ -2,7 +2,8 @@ import CryptoKit
 import Foundation
 import Security
 
-/// Smolcorp's Keychain items (the API key, the GM's token, the portable office's) are read by this app alone, and
+/// Smolcorp's Keychain items (the API key, the GM's token, the General Manager it remembers, the portable office's)
+/// are read by this app alone, and
 /// only once it holds its support folder's instance lock (`InstanceLock`). A second Smolcorp.app started on the same
 /// folder while yours runs, by a hire say, never takes the lock, so it asks the Keychain nothing. The `smolcorp`
 /// program never asks the Keychain at all: the core gets what it needs from this app, over the bridge.

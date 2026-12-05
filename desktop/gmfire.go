@@ -271,6 +271,7 @@ func (d *Deck) officeEnds(tab string) bool {
 func (d *Deck) afterGMFire(h Hire, launcher string) {
 	if h.Role == gmRole {
 		d.clearFiredGMToken()
+		d.dropRemembered() // gmremember.go
 	}
 	if d.mail != nil {
 		d.mail.failTo(h.ID)

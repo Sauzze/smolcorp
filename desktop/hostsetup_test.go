@@ -766,12 +766,14 @@ func TestTheMacsSwitchesAreKeptHereAndDoneByTheApp(t *testing.T) {
 	}
 	mac.refusing(nil)
 	// What was done, not what was only read: setup's state reads the facts, the bots, the abilities, the login
-	// item and whether a Summary key is kept.
+	// item, whether a Summary key is kept, and whether T3 Code's app is on the Mac (t3-app: asked unless a look
+	// from the last 30 s is kept, t3InstalledRecently's, which only an earlier row in the same run can have made).
 	var done []string
 	mac.mu.Lock()
-	for _, request := range mac.asked {
-		read := request.Action == "secret-read" || request.Action == "login-item" && request.On == nil
-		// The bots looked for in the Grok Bot app, and the record key (records.go), at the deck's start.
+	for _, request := range withoutTheStartsForget(mac.asked) {
+		read := request.Action == "secret-read" || request.Action == "login-item" && request.On == nil || request.Action == "t3-app"
+		// The bots looked for in the Grok Bot app, and the record key (records.go), at the deck's start; the start's
+		// forget of a remembered GM is taken out above (theStartsForget).
 		background := request.Action == "bots-roster" || strings.HasPrefix(request.Action, "record-key-")
 		if !read && !background && request.Action != "facts" && request.Action != "bots-resolve" && request.Action != "abilities" && request.Action != "api-key-offer" {
 			done = append(done, request.Action)
